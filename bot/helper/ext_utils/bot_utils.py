@@ -350,7 +350,7 @@ def arg_parser(items, arg_base):
                         elif not check.startswith("["):
                             break
                     # Stop consuming value tokens if a URL/link appears after a single-value flag
-                    if sub_list and part not in ("-ff", "-opt", "-h", "-meta", "-ns") and _is_link_token(items[j]):
+                    if sub_list and part not in ("-opt", "-h", "-meta", "-ns") and _is_link_token(items[j]):
                         break
                     sub_list.append(items[j])
                 if sub_list:
@@ -766,3 +766,35 @@ def resolve_command(command_str):
     if handler is None:
         LOGGER.warning(f"Unknown command '{cmd_name}' (from '{command_str}')")
     return handler
+
+
+def build_multi_options(input_list, primary_link="", extra_links=None):
+    """Preserve all command flags (quoted safely) for -i multi-task spawning."""
+    from shlex import quote as shlex_quote
+
+    tokens = list(input_list or [])
+    if tokens and tokens[0].startswith("/"):
+        tokens = tokens[1:]
+
+    skip_links = set()
+    if primary_link and isinstance(primary_link, str):
+        skip_links.add(primary_link.strip())
+    for lk in extra_links or ():
+        if isinstance(lk, str) and lk.strip():
+            skip_links.add(lk.strip())
+
+    kept = []
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "-i":
+            idx += 1
+            if idx < len(tokens) and tokens[idx].lstrip("-").isdigit():
+                idx += 1
+            continue
+        if tok in skip_links or _is_link_token(tok):
+            idx += 1
+            continue
+        kept.append(shlex_quote(tok))
+        idx += 1
+    return " ".join(kept)

@@ -136,9 +136,17 @@ def _patch_mega_py():
         pass
 
 
+def _import_mega_py():
+    try:
+        from mega import Mega
+        return Mega
+    except Exception as e:
+        raise RuntimeError(f"Neither MegaSDK nor mega.py is available: {e}") from e
+
+
 def _get_mega_session(email=None, password=None):
     _patch_mega_py()
-    from mega import Mega
+    Mega = _import_mega_py()
     if email and password:
         try:
             return Mega().login(email, password)
@@ -148,7 +156,7 @@ def _get_mega_session(email=None, password=None):
 
 
 def _execute_mega_py_request(m, request_data, email=None, password=None):
-    from mega import Mega
+    Mega = _import_mega_py()
     try:
         return m._api_request(request_data), m
     except Exception as e:
@@ -178,7 +186,7 @@ def _mega_py_download_sync(listener, path, email, password, status_helper=None):
         err_str = str(e)
         if any(err in err_str for err in ("EACCESS", "ESID", "Access violation", "Invalid or expired user session", "-15")):
             LOGGER.warning(f"Mega download_url session error ({e}), retrying unauthenticated...")
-            from mega import Mega
+            Mega = _import_mega_py()
             return Mega().download_url(listener.link, dest_path=path)
         raise e
 

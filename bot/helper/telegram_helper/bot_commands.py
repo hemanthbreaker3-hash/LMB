@@ -113,7 +113,7 @@ class BotCommands:
         suffix = str(getattr(Config, "CMD_SUFFIX", "") or "").strip()
         # Exempt only these exact public command names. Every other alias,
         # including plugin commands, is registered in suffixed form only.
-        exempt = {"start", "cancelall", "statusall", "restart", "r", "restartall"}
+        exempt = {"start", "cancelall", "statusall"}
         for key, cmds in commands.items():
             names = [str(name) for name in (cmds if isinstance(cmds, list) else [cmds])]
             expanded = []

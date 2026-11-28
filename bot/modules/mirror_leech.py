@@ -14,6 +14,7 @@ from bot.core.config_manager import Config
 from .. import DOWNLOAD_DIR, LOGGER, bot_loop, task_dict_lock, user_data
 from ..core.seedr_client import SeedrClient
 from ..helper.ext_utils.bot_utils import (
+    build_multi_options,
     COMMAND_USAGE,
     arg_parser,
     get_content_type,
@@ -442,6 +443,13 @@ class Mirror(TaskListener):
             is_bulk = True
 
         if not is_bulk:
+            if not self.options and self.multi > 1:
+                raw_tokens = shlex_split(text[0]) if text and text[0] else list(input_list)
+                self.options = build_multi_options(
+                    raw_tokens,
+                    primary_link=self.link,
+                    extra_links=getattr(self, "_extra_links", None),
+                )
             # Multiple archive/file URLs on one command with -i N:
             #   /l1 -i 2 -m Name -e -ht https://a.zip https://b.zip
             # Queue them like bulk so every zip is downloaded into the -m folder.

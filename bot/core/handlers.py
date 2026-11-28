@@ -641,60 +641,83 @@ async def add_handlers():
         CallbackQueryHandler(reqff_callback, filters=regex("^reqff"))
     )
     if Config.SET_COMMANDS:
-        global BOT_COMMANDS
+        await register_bot_commands()
 
-        def insert_at(d, k, v, i):
-            return dict(list(d.items())[:i] + [(k, v)] + list(d.items())[i:])
 
-        if Config.JD_EMAIL and Config.JD_PASS:
-            BOT_COMMANDS = insert_at(
-                BOT_COMMANDS,
-                "JdMirror",
-                "[link/file] Mirror to Upload Destination using JDownloader",
-                2,
-            )
-            BOT_COMMANDS = insert_at(
-                BOT_COMMANDS,
-                "JdLeech",
-                "[link/file] Leech files to Upload to Telegram using JDownloader",
-                6,
-            )
+async def register_bot_commands():
+    if not Config.SET_COMMANDS or TgClient.bot is None:
+        return
+    import re
+    from ..helper.ext_utils.help_messages import get_bot_commands
 
-        if len(Config.USENET_SERVERS) != 0:
-            BOT_COMMANDS = insert_at(
-                BOT_COMMANDS,
-                "NzbMirror",
-                "[nzb] Mirror to Upload Destination using Sabnzbd",
-                2,
-            )
-            BOT_COMMANDS = insert_at(
-                BOT_COMMANDS,
-                "NzbLeech",
-                "[nzb] Leech files to Upload to Telegram using Sabnzbd",
-                6,
-            )
+    cmds_dict = get_bot_commands()
 
-        if not Config.DISABLE_SEEDR:
-            BOT_COMMANDS = insert_at(
-                BOT_COMMANDS,
-                "SeedrLink",
-                "[magnet] Get direct Seedr HTTP download links",
-                9,
-            )
+    def insert_at(d, k, v, i):
+        return dict(list(d.items())[:i] + [(k, v)] + list(d.items())[i:])
 
-        if Config.LOGIN_PASS:
-            BOT_COMMANDS = insert_at(
-                BOT_COMMANDS, "Login", "[password] Login to Bot", 14
-            )
-
-        await TgClient.bot.set_bot_commands(
-            [
-                BotCommand(
-                    cmds[0] if isinstance(cmds, list) else cmds,
-                    description,
-                )
-                for cmd, description in BOT_COMMANDS.items()
-                for cmds in [getattr(BotCommands, f"{cmd}Command", None)]
-                if cmds is not None
-            ]
+    if Config.JD_EMAIL and Config.JD_PASS:
+        cmds_dict = insert_at(
+            cmds_dict,
+            "JdMirror",
+            "[link/file] Mirror to Upload Destination using JDownloader",
+            2,
         )
+        cmds_dict = insert_at(
+            cmds_dict,
+            "JdLeech",
+            "[link/file] Leech files to Upload to Telegram using JDownloader",
+            6,
+        )
+
+    if len(Config.USENET_SERVERS) != 0:
+        cmds_dict = insert_at(
+            cmds_dict,
+            "NzbMirror",
+            "[nzb] Mirror to Upload Destination using Sabnzbd",
+            2,
+        )
+        cmds_dict = insert_at(
+            cmds_dict,
+            "NzbLeech",
+            "[nzb] Leech files to Upload to Telegram using Sabnzbd",
+            6,
+        )
+
+    if not Config.DISABLE_SEEDR:
+        cmds_dict = insert_at(
+            cmds_dict,
+            "SeedrLink",
+            "[magnet] Get direct Seedr HTTP download links",
+            9,
+        )
+
+    if Config.LOGIN_PASS:
+        cmds_dict = insert_at(
+            cmds_dict, "Login", "[password] Login to Bot", 14
+        )
+
+    bot_cmd_objs = []
+    seen = set()
+    for cmd_key, description in cmds_dict.items():
+        cmds = getattr(BotCommands, f"{cmd_key}Command", None)
+        if cmds is None:
+            continue
+        primary = (cmds[0] if isinstance(cmds, list) else cmds)
+        cname = re.sub(r"[^a-z0-9_]", "", str(primary).strip().lstrip("/").lower())[:32]
+        if not cname or cname in seen:
+            continue
+        seen.add(cname)
+        desc = str(description or cname).strip()
+        if len(desc) < 3:
+            desc = f"Run {cname}"
+        elif len(desc) > 256:
+            desc = desc[:253] + "..."
+        bot_cmd_objs.append(BotCommand(cname, desc))
+        if len(bot_cmd_objs) >= 100:
+            break
+
+    try:
+        await TgClient.bot.set_bot_commands(bot_cmd_objs)
+    except Exception as e:
+        from .. import LOGGER
+        LOGGER.warning(f"Failed to register bot commands: {e}")

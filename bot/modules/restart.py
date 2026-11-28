@@ -42,9 +42,11 @@ async def restart_bot(_, message):
     args = (message.text or "").split()[1:]
     unknown = [arg for arg in args if arg not in ("-s", "--soft")]
     if unknown:
+        from ..helper.telegram_helper.bot_commands import BotCommands
+        _rcmd = BotCommands.RestartCommand[0] if isinstance(BotCommands.RestartCommand, list) else BotCommands.RestartCommand
         await send_message(
             message,
-            "<b>Restart options</b>\n\n<code>/restart</code> — restart the bot process\n<code>/restart -s</code> — soft reload modules\n\nUnknown option: <code>{}</code>".format(unknown[0].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")),
+            f"<b>Restart options</b>\n\n<code>/{_rcmd}</code> — restart the bot process\n<code>/{_rcmd} -s</code> — soft reload modules\n\nUnknown option: <code>{unknown[0].replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')}</code>",
         )
         return
     mode = "soft" if any(arg in ("-s", "--soft") for arg in args) else "hard"

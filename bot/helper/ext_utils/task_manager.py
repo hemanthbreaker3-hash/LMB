@@ -116,6 +116,14 @@ def _is_bot_almost_down():
     return False
 
 
+def _effective_user_limit(user_dict):
+    u_lim = safe_int((user_dict or {}).get("maxtask") or 0)
+    a_lim = safe_int(Config.USER_MAX_TASKS or 0)
+    if u_lim > 0 and a_lim > 0:
+        return min(u_lim, a_lim)
+    return u_lim or a_lim
+
+
 def _effective_all_task_limit():
     """Return the active global task cap; 0 means unlimited unless configured."""
     import os
@@ -136,7 +144,7 @@ async def check_running_tasks(listener, state="dl"):
         else safe_int(Config.QUEUE_UPLOAD)
     )
     user_dict = user_data.get(listener.user_id, {})
-    user_limit = safe_int(user_dict.get("maxtask") or Config.USER_MAX_TASKS or 0)
+    user_limit = _effective_user_limit(user_dict)
 
     event = None
     is_over_limit = False
@@ -205,7 +213,7 @@ async def _can_start_user_task(mid):
             return True
         user_id = task.listener.user_id
         user_dict = user_data.get(user_id, {})
-        user_limit = safe_int(user_dict.get("maxtask") or Config.USER_MAX_TASKS or 0)
+        user_limit = _effective_user_limit(user_dict)
         if user_limit <= 0:
             return True
         user_running = sum(

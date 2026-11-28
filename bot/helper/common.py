@@ -724,12 +724,12 @@ class TaskConfig:
 
             user_dump = self.user_dict.get("FFMPEG_DUMP") or {}
             global_dump = Config.FFMPEG_DUMP or {}
-            dump_chats = Config.LEECH_DUMP_CHATS or {}
+            dump_chats = dump_chats_for(self.user_id)
             has_preset_dump = False
             for k in keys:
                 d_val = user_dump.get(k) or global_dump.get(k)
                 if d_val:
-                    resolved_dest = dump_chats.get(d_val) or d_val
+                    resolved_dest = dump_chats.get(d_val) or (Config.LEECH_DUMP_CHATS or {}).get(d_val) or d_val
                     if resolved_dest and resolved_dest not in self.key_dump_dests:
                         self.key_dump_dests.append(resolved_dest)
                         has_preset_dump = True

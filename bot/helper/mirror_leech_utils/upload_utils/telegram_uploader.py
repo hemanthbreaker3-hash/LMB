@@ -1,4 +1,4 @@
-from asyncio import Lock, Semaphore, ensure_future, gather, sleep, wait_for
+from asyncio import Condition, Lock, Semaphore, ensure_future, gather, sleep, wait_for
 from logging import getLogger
 from os import path as ospath, walk
 from re import match as re_match, sub as re_sub, I as re_I
@@ -41,7 +41,26 @@ from ...ext_utils.hyperul_utils import HypertgUpload
 from ...ext_utils.media_utils import format_tg_thumbnail
 
 LOGGER = getLogger(__name__)
-_TELEGRAM_UPLOAD_LOCK = Lock()
+_USER_COPY_LOCKS: dict[int, Lock] = {}
+_USER_SEQ_CONDS: dict[int, Condition] = {}
+_USER_SEQ_QUEUES: dict[int, list[int]] = {}
+
+
+def _get_user_copy_lock(user_id: int) -> Lock:
+    lock = _USER_COPY_LOCKS.get(user_id)
+    if lock is None:
+        lock = Lock()
+        _USER_COPY_LOCKS[user_id] = lock
+    return lock
+
+
+def _get_user_seq_state(user_id: int):
+    cond = _USER_SEQ_CONDS.get(user_id)
+    if cond is None:
+        cond = Condition()
+        _USER_SEQ_CONDS[user_id] = cond
+    q = _USER_SEQ_QUEUES.setdefault(user_id, [])
+    return cond, q
 
 
 class TelegramUploader:
@@ -656,6 +675,13 @@ class TelegramUploader:
                 *getattr(self._listener, "cmd_up_dests", ()),
                 *getattr(self._listener, "leech_dests", ()),
             ]
+            for kd in getattr(self._listener, "key_dump_dests", ()) or ():
+                if isinstance(kd, (tuple, list)):
+                    extras.append((kd[0], kd[1] if len(kd) > 1 else None))
+                else:
+                    kd_cid, kd_tid = parse_dest(kd)
+                    if kd_cid:
+                        extras.append((kd_cid, kd_tid))
             # Match /tmv custom dump rules: "." = all files; keyword = match in filename or caption
             if tmv_rules := getattr(self._listener, "tmv_dump_rules", None):
                 from ...ext_utils.bot_utils import parse_dest
@@ -685,6 +711,7 @@ class TelegramUploader:
             async def _copy_to_dump(dest, thread_id):
                 nonlocal delivery_ok
                 try:
+                    await TgClient.ensure_peer(TgClient.bot, dest)
                     kwargs = {
                         "chat_id": dest,
                         "from_chat_id": copy_from_chat,
@@ -817,9 +844,17 @@ class TelegramUploader:
                     await gather(*cache_coros[:8], return_exceptions=True)
         except Exception as e:
             LOGGER.debug(f"Media-info pre-cache skipped: {e}")
-        self._upload_waiting = True
-        async with _TELEGRAM_UPLOAD_LOCK:
-            self._upload_waiting = False
+        user_dict = self._listener.user_dict or {}
+        seq_enabled = bool(user_dict.get("LEECH_SEQUENCE", False))
+        uid = int(self._listener.user_id)
+        seq_cond, seq_q = _get_user_seq_state(uid)
+        if seq_enabled:
+            async with seq_cond:
+                if self._listener.mid not in seq_q:
+                    seq_q.append(self._listener.mid)
+                    seq_q.sort()
+        self._upload_waiting = False
+        try:
             if self._listener.is_cancelled:
                 return
             self._start_time = time()
@@ -919,12 +954,24 @@ class TelegramUploader:
 
             if self._upload_seq:
                 src_chat = self._listener.message.chat
-                await self._sequence_copies(src_chat)
+                if seq_enabled:
+                    async with seq_cond:
+                        while seq_q and seq_q[0] != self._listener.mid and not self._listener.is_cancelled:
+                            await seq_cond.wait()
+                async with _get_user_copy_lock(uid):
+                    if not self._listener.is_cancelled:
+                        await self._sequence_copies(src_chat)
                 self._msgs_dict = {
                     e["link"]: e["file_"]
                     for e in self._upload_seq
                     if e is not None and e.get("link")
                 }
+        finally:
+            if seq_enabled:
+                async with seq_cond:
+                    if self._listener.mid in seq_q:
+                        seq_q.remove(self._listener.mid)
+                    seq_cond.notify_all()
         if self._listener.is_cancelled:
             return
         if self._total_files == 0:

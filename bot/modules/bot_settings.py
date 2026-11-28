@@ -943,20 +943,8 @@ async def edit_variable(_, message, pre_message, key):
         BotCommands.refresh_commands()
         if Config.SET_COMMANDS:
             try:
-                from pyrogram.types import BotCommand
-                from ..helper.ext_utils.help_messages import BOT_COMMANDS
-
-                await TgClient.bot.set_bot_commands(
-                    [
-                        BotCommand(
-                            cmds[0] if isinstance(cmds, list) else cmds,
-                            description,
-                        )
-                        for cmd, description in BOT_COMMANDS.items()
-                        for cmds in [getattr(BotCommands, f"{cmd}Command", None)]
-                        if cmds is not None
-                    ]
-                )
+                from ..core.handlers import register_bot_commands
+                await register_bot_commands()
             except Exception as e:
                 LOGGER.warning(f"Failed to refresh bot commands menu: {e}")
     elif key == "USER_SESSION_STRING":
