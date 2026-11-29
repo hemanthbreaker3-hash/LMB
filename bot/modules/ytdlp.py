@@ -14,6 +14,7 @@ from ..core.config_manager import Config
 from ..helper.ext_utils.bot_utils import (
     COMMAND_USAGE,
     arg_parser,
+    build_multi_options,
     new_task,
     sync_to_async,
 )
@@ -469,6 +470,8 @@ class YtDlp(TaskListener):
             is_bulk = True
 
         if not is_bulk:
+            if not self.options and self.multi > 1:
+                self.options = build_multi_options(input_list, primary_link=self.link)
             if self.multi > 0:
                 if self.folder_name:
                     async with task_dict_lock:

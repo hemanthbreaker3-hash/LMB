@@ -10,6 +10,7 @@ from ..core.config_manager import BinConfig, Config
 from ..helper.ext_utils.bot_utils import (
     COMMAND_USAGE,
     arg_parser,
+    build_multi_options,
     cmd_exec,
     sync_to_async,
 )
@@ -123,6 +124,8 @@ class Clone(TaskListener):
                 bulk_end = dargs[1] or 0
             is_bulk = True
 
+        if not is_bulk and not self.options and self.multi > 1:
+            self.options = build_multi_options(input_list, primary_link=self.link)
         if is_bulk:
             await self.init_bulk(input_list, bulk_start, bulk_end, Clone)
             return

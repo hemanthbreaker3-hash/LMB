@@ -2,6 +2,7 @@ from .. import LOGGER, bot_loop, task_dict_lock, DOWNLOAD_DIR
 from ..core.config_manager import Config
 from ..helper.ext_utils.bot_utils import (
     arg_parser,
+    build_multi_options,
     COMMAND_USAGE,
 )
 from ..helper.ext_utils.links_utils import is_url
@@ -133,6 +134,8 @@ class GalleryDL(TaskListener):
             is_bulk = True
 
         if not is_bulk:
+            if not self.options and self.multi > 1:
+                self.options = build_multi_options(input_list, primary_link=self.link)
             if self.multi > 0:
                 if self.folder_name:
                     async with task_dict_lock:

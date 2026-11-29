@@ -1237,9 +1237,10 @@ class TaskConfig:
             next_link = self.bulk[0]
             cmd0 = input_list[0] if input_list else "/leech"
             opt = self.options if isinstance(self.options, str) else " ".join(self.options or [])
-            msgts = f"{cmd0} {next_link} -i {remaining}"
+            msgts = f"{cmd0} -i {remaining}"
             if opt:
-                msgts = f"{cmd0} {next_link} -i {remaining} {opt}"
+                msgts += f" {opt}"
+            msgts += f" {next_link}"
             if remaining > 1:
                 msgts += f"\n• <b>Cancel Multi:</b> <i>/{BotCommands.CancelTaskCommand[1]}_{self.multi_tag}</i>"
             nextmsg = await send_message(self.message, msgts)
@@ -1426,17 +1427,19 @@ class TaskConfig:
             self.bulk = await extract_bulk_links(self.message, bulk_start, bulk_end)
             if len(self.bulk) == 0:
                 raise ValueError("Bulk Empty!")
+            from shlex import quote as shlex_quote
             b_msg = input_list[:1]
-            self.options = input_list[1:]
-            if "-b" in self.options:
-                index = self.options.index("-b")
-                del self.options[index]
-                if (bulk_start or bulk_end) and index < len(self.options):
-                    del self.options[index]
-            self.options = " ".join(self.options)
-            b_msg.append(f"{self.bulk[0]} -i {len(self.bulk)}")
+            raw_opts = list(input_list[1:])
+            if "-b" in raw_opts:
+                index = raw_opts.index("-b")
+                del raw_opts[index]
+                if (bulk_start or bulk_end) and index < len(raw_opts):
+                    del raw_opts[index]
+            self.options = " ".join(shlex_quote(tok) for tok in raw_opts)
+            b_msg.append(f"-i {len(self.bulk)}")
             if self.options:
                 b_msg.append(self.options)
+            b_msg.append(self.bulk[0])
             msg = " ".join(b_msg)
             if len(self.bulk) > 2:
                 self.multi_tag = token_hex(3)

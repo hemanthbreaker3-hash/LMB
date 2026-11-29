@@ -589,11 +589,12 @@ class TelegramDownloadHelper:
                     if hasattr(media, "file_name") and media.file_name
                     else f"file_{self._listener.mid}"
                 )
-                name_source = self._listener.user_dict.get("NAME_SOURCE", "caption")
-                if name_source == "caption" and message.caption:
-                    self._listener.name = clean_caption_filename(message.caption, fallback_name)
-                elif not self._listener.name:
-                    self._listener.name = fallback_name
+                if not self._listener.name:
+                    name_source = self._listener.user_dict.get("NAME_SOURCE", "caption")
+                    if name_source == "caption" and message.caption:
+                        self._listener.name = clean_caption_filename(message.caption, fallback_name)
+                    else:
+                        self._listener.name = fallback_name
 
                 if path.endswith("/"):
                     path = path + self._listener.name
