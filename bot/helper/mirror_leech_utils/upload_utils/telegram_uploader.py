@@ -30,6 +30,7 @@ from pyrogram.types import (
 
 from ....core.config_manager import Config
 from ....core.tg_client import BOT_MAX_BYTES, TgClient
+from ...common import apply_name_swap
 from ...ext_utils.bot_utils import parse_dest, sync_to_async
 from ...ext_utils.files_utils import get_base_name, is_archive
 from ...ext_utils.status_utils import get_readable_file_size, get_readable_time
@@ -236,6 +237,11 @@ class TelegramUploader:
 
     async def _prepare_file(self, pre_file_, dirpath):
         cap_file_ = file_ = pre_file_
+        _swaps = getattr(self._listener, "name_swap", None)
+        if _swaps:
+            _swapped_f = apply_name_swap(file_, _swaps, preserve_ext=True)
+            if _swapped_f:
+                cap_file_ = file_ = _swapped_f
         lprefix = self._lprefix
         lsuffix = self._lsuffix
         lcaption = self._lcaption
@@ -370,8 +376,8 @@ class TelegramUploader:
                 subtitles=subs,
                 md5_hash=md5_val,
                 mime_type=self._listener.file_details.get("mime_type", "text/plain"),
-                prefilename=self._listener.file_details.get("filename", ""),
-                precaption=self._listener.file_details.get("caption", ""),
+                prefilename=apply_name_swap(self._listener.file_details.get("filename", ""), _swaps, preserve_ext=True) if _swaps else self._listener.file_details.get("filename", ""),
+                precaption=apply_name_swap(self._listener.file_details.get("caption", ""), _swaps, preserve_ext=False) if _swaps else self._listener.file_details.get("caption", ""),
             )
 
             for part in parts[1:]:
@@ -399,6 +405,8 @@ class TelegramUploader:
             "s": "s",
             "u": "u",
         }
+        if cap_mono and _swaps:
+            cap_mono = apply_name_swap(cap_mono, _swaps, preserve_ext=False)
         selected_tag = font_tags.get(str(lfont or "none").strip().lower())
         if cap_mono:
             if selected_tag:
@@ -809,8 +817,17 @@ class TelegramUploader:
         # Pre-cache media info for the primary download path so that after
         # proceed_split removes the original and only .001/.002 parts remain,
         # captions still show languages/quality from the merged source.
+        _cap_needs_probe = bool(
+            self._lcaption
+            and any(
+                tag in str(self._lcaption).lower()
+                for tag in ("{duration}", "{quality}", "{languages}", "{subtitles}", "{lang}")
+            )
+        )
         try:
-            if await aiopath.isfile(self._path):
+            if not _cap_needs_probe:
+                pass
+            elif await aiopath.isfile(self._path):
                 info = await get_media_info(self._path, True)
                 if info:
                     self._media_info_cache[ospath.abspath(self._path)] = info

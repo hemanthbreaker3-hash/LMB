@@ -198,6 +198,104 @@ def parse_reorder_rules(config_str):
     return aud_swaps, sub_swaps
 
 
+
+
+def parse_name_swap_rules(raw_swap):
+    """Parse NAME_SWAP rules from numbered lists, pipe-separated, newline-separated, or colon/slash formats."""
+    if not raw_swap:
+        return []
+    if isinstance(raw_swap, list):
+        return [x for x in raw_swap if x and x[0]]
+    if not isinstance(raw_swap, str):
+        return []
+
+    rules = []
+    for raw_line in raw_swap.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        # Strip optional serial number prefix: "1. text", "2) text", "3 - text", "4: text"
+        line = sub(r"^\s*\d+\s*(?:\.|\)|\s*-\s*|:\s+)\s*", "", line).strip()
+        if not line:
+            continue
+        for chunk in line.split("|"):
+            item = chunk.strip()
+            if not item:
+                continue
+            if ":" in item:
+                parts = item.split(":")
+            elif "/" in item and not item.startswith(("http://", "https://")):
+                s_parts = item.split("/")
+                if len(s_parts) == 2:
+                    parts = [s_parts[0], s_parts[1]]
+                elif len(s_parts) >= 3:
+                    parts = [s_parts[0], s_parts[1], "0", s_parts[2]]
+                else:
+                    parts = [item]
+            else:
+                parts = [item]
+            if parts and parts[0]:
+                rules.append(parts)
+    return rules
+
+
+def apply_name_swap(text, swaps, preserve_ext=True):
+    if not text or not swaps:
+        return text
+    if isinstance(swaps, str):
+        swaps = parse_name_swap_rules(swaps)
+
+    def _swap_segment(seg):
+        for swap in swaps:
+            if not swap or not swap[0]:
+                continue
+            pattern = str(swap[0]).replace(r"\s", " ")
+            res = str(swap[1]).replace(r"\s", " ") if len(swap) > 1 else ""
+            cnt_raw = str(swap[2]).strip() if len(swap) > 2 else "0"
+            sen = str(swap[3]).strip() if len(swap) > 3 else "NOFLAG"
+            try:
+                cnt = 0 if not cnt_raw else int(cnt_raw)
+            except ValueError:
+                cnt = 0
+            flags = getattr(re, sen.upper(), 0)
+            try:
+                if pattern in seg:
+                    seg = sub(re.escape(pattern), res, seg, cnt, flags=flags)
+                else:
+                    seg = sub(rf"{pattern}", res, seg, cnt, flags=flags)
+            except re.error:
+                try:
+                    seg = sub(re.escape(pattern), res, seg, cnt, flags=flags)
+                except Exception as e:
+                    LOGGER.error(f"Swap Error: pattern: {pattern} res: {res}. Error: {e}")
+                    continue
+            except Exception as e:
+                LOGGER.error(f"Swap Error: pattern: {pattern} res: {res}. Error: {e}")
+                continue
+        return sub(r" {2,}", " ", seg).strip() if preserve_ext else sub(r" {2,}", " ", seg).strip(" ")
+
+    if preserve_ext:
+        orig_stem, ext = ospath.splitext(text)
+        stem = sub(r"www\S+", "", orig_stem)
+        stem = _swap_segment(stem)
+        if not stem:
+            stem = orig_stem
+        if len(stem.encode()) > 255:
+            LOGGER.error(f"Name Swap: {stem} is too long")
+            return False
+        return stem + ext
+
+    # Caption / free-text mode: preserve HTML tags while swapping all text segments
+    parts = re.split(r"(<[^>]+>)", text)
+    out = []
+    for part in parts:
+        if part.startswith("<") and part.endswith(">"):
+            out.append(part)
+        else:
+            out.append(_swap_segment(part))
+    return "".join(out)
+
+
 class TaskConfig:
     def __init__(self):
         self.mid = self.message.id
@@ -543,13 +641,14 @@ class TaskConfig:
             raise ValueError("No dump chat selected!")
         return picked
     async def before_start(self):
-        self.name_swap = (
+        raw_swap = (
             self.name_swap
-            or self.user_dict.get("NAME_SWAP", False)
-            or (Config.NAME_SWAP if "NAME_SWAP" not in self.user_dict else "")
+            or self.user_dict.get("NAME_SWAP")
+            or self.user_dict.get("NAME_SUBSTITUTE")
+            or Config.NAME_SWAP
+            or ""
         )
-        if self.name_swap:
-            self.name_swap = [x.split(":") for x in self.name_swap.split("|")]
+        self.name_swap = parse_name_swap_rules(raw_swap)
         ie_val = self.user_dict.get("INCLUDED_EXTENSIONS")
         if ie_val:
             self.included_extensions = [
@@ -1779,29 +1878,10 @@ class TaskConfig:
 
     async def substitute(self, dl_path):
         def perform_swap(name, swaps):
-            name, ext = ospath.splitext(name)
-            name = sub(r"www\S+", "", name)
-            for swap in swaps:
-                pattern, res, cnt, sen = (
-                    swap + ["", "0", "NOFLAG"][min(len(swap) - 1, 2) :]
-                )[0:4]
-                cnt = 0 if len(cnt) == 0 else int(cnt)
-                try:
-                    name = sub(
-                        rf"{pattern}", res, name, cnt, flags=getattr(re, sen.upper(), 0)
-                    )
-                except Exception as e:
-                    LOGGER.error(
-                        f"Swap Error: pattern: {pattern} res: {res}. Error: {e}"
-                    )
-                    return False
-                if len(name.encode()) > 255:
-                    LOGGER.error(f"Name Swap: {name} is too long")
-                    return False
-            return name + ext
+            return apply_name_swap(name, swaps, preserve_ext=True)
 
         if self.is_file:
-            up_dir, name = dl_path.rsplit("/", 1)
+            up_dir, name = ospath.split(dl_path)
             new_name = perform_swap(name, self.name_swap)
             if not new_name or new_name == name:
                 return dl_path
@@ -1814,9 +1894,13 @@ class TaskConfig:
                 for file_ in files:
                     f_path = ospath.join(dirpath, file_)
                     new_name = perform_swap(file_, self.name_swap)
-                    if not new_name:
+                    if not new_name or new_name == file_:
                         continue
-                    await move(f_path, ospath.join(dirpath, new_name))
+                    dest_path = ospath.join(dirpath, new_name)
+                    if await aiopath.exists(dest_path):
+                        base, ext = ospath.splitext(new_name)
+                        dest_path = ospath.join(dirpath, f"{base}_{self.mid}{ext}")
+                    await move(f_path, dest_path)
             return dl_path
 
     async def generate_screenshots(self, dl_path):

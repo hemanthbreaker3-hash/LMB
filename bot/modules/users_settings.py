@@ -362,8 +362,8 @@ A dict works too: <code>{'Movies': -1001234567890}</code></i>
     ),
     "NAME_SWAP": (
         "Pattern Rules",
-        "Filename text substitution rules.",
-        "<blockquote>Send substitution rules in format: <code>word1/word2/s</code>\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>",
+        "Filename & caption text removal/substitution rules (unlimited).",
+        "<blockquote>Send rules in any format:\n• <b>Numbered list:</b>\n<code>1. Remove text here\n2. @ChannelTag\n3. old:new</code>\n• <b>Pipe-separated:</b> <code>text1|text2|old:new</code>\n• <b>One per line</b> (unlimited)\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>",
     ),
     "AUTO_RENAME_FORMAT": (
         "Template String",
@@ -2013,7 +2013,7 @@ The bot does not guess undocumented endpoints.</blockquote>
             ex_ex = ", ".join(ex_ex)
 
         swap = user_dict.get("NAME_SWAP", False)
-        ns_msg = f"<code>{swap}</code>" if swap else "<b>Not Set</b>"
+        ns_msg = f"<code>{escape(str(swap)[:180])}</code>" if swap else "<b>Not Set</b>"
         buttons.data_button("Name Swap", f"{_cb_prefix()} {user_id} menu NAME_SWAP")
 
         auto_rename = user_dict.get("AUTO_RENAME", False) or (
@@ -2850,8 +2850,25 @@ async def get_menu(option, message, user_id, start=0):
             )
         else:
             val = "<b>Not Set</b>"
+    elif option == "NAME_SWAP":
+        if val_setting:
+            preview = str(val_setting)
+            if len(preview) > 1500:
+                preview = preview[:1497] + "..."
+            val = f"\n<pre>{escape(preview)}</pre>"
+        else:
+            val = "<b>Not Set</b>"
     elif option in ["YT_DLP_OPTIONS", "UPLOAD_PATHS"]:
-        val = f"<code>{escape(str(val))}</code>" if val else "<b>Not Set</b>"
+        val = f"<code>{escape(str(val_setting))}</code>" if val_setting else "<b>Not Set</b>"
+    else:
+        if isinstance(val_setting, (list, tuple, set)):
+            val = f"<code>{escape(', '.join(str(x) for x in val_setting))}</code>" if val_setting else "<b>Not Set</b>"
+        elif isinstance(val_setting, dict):
+            val = f"<code>{escape(str(val_setting))}</code>" if val_setting else "<b>Not Set</b>"
+        elif val_setting not in (None, ""):
+            val = f"<code>{escape(str(val_setting))}</code>"
+        else:
+            val = "<b>Not Set</b>"
 
     text = f"""<b>⚙️ Setting Configuration: {option}</b>
 

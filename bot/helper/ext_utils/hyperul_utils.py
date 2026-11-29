@@ -171,7 +171,7 @@ class HypertgUpload(HypertgTransfer):
                             force_document or self._listener.as_doc,
                             u_lang,
                         ),
-                        timeout=4.0,
+                        timeout=2.5,
                     )
                     if not hd_cover and thumb:
                         auto_cov = get_auto_cover(thumb)
@@ -203,7 +203,9 @@ class HypertgUpload(HypertgTransfer):
                 thumb = await get_video_thumbnail(file_path, None)
         elif is_video:
             key = "videos"
-            duration = (await get_media_info(file_path))[0]
+            _mi_cache = getattr(self._obj, "_media_info_cache", {})
+            _cached_mi = _mi_cache.get(ospath.abspath(file_path)) or _mi_cache.get(self._up_file)
+            duration = _cached_mi[0] if _cached_mi else (await get_media_info(file_path))[0]
             if thumb is None and self._listener.thumbnail_layout:
                 thumb = await get_multiple_frames_thumbnail(
                     file_path,
