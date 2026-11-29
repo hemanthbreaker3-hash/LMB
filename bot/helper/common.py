@@ -272,6 +272,7 @@ def apply_name_swap(text, swaps, preserve_ext=True):
             except Exception as e:
                 LOGGER.error(f"Swap Error: pattern: {pattern} res: {res}. Error: {e}")
                 continue
+        seg = sub(r"\[\s*\]|\(\s*\)", "", seg)
         return sub(r" {2,}", " ", seg).strip() if preserve_ext else sub(r" {2,}", " ", seg).strip(" ")
 
     if preserve_ext:
