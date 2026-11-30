@@ -71,6 +71,7 @@ class TgClient:
     stream_loads = {}
     user_bots = {}
     personal_users = {}
+    _verified_peers = set()
     _personal_locks = {}
 
     BNAME = ""
@@ -188,6 +189,10 @@ class TgClient:
             else:
                 target = stripped
 
+        peer_key = (id(client), target)
+        if peer_key in cls._verified_peers:
+            return True
+
         # Self peer shortcut for user accounts
         me = getattr(client, "me", None)
         if me and isinstance(target, int) and target == getattr(me, "id", None):
@@ -197,12 +202,14 @@ class TgClient:
 
         try:
             await client.resolve_peer(target)
+            cls._verified_peers.add(peer_key)
             return True
         except Exception:
             pass
 
         try:
             await client.get_chat(target)
+            cls._verified_peers.add(peer_key)
             return True
         except Exception:
             pass
@@ -852,6 +859,7 @@ class TgClient:
 
     @classmethod
     async def stop(cls):
+        cls._verified_peers.clear()
         from ..helper.telegram_helper.tg_transfer import close_shared_pools
         with suppress(Exception):
             await close_shared_pools()
@@ -885,6 +893,7 @@ class TgClient:
 
     @classmethod
     async def reload(cls):
+        cls._verified_peers.clear()
         from ..helper.telegram_helper.tg_transfer import close_shared_pools
         with suppress(Exception):
             await close_shared_pools()

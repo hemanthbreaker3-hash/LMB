@@ -171,7 +171,7 @@ class HypertgUpload(HypertgTransfer):
                             force_document or self._listener.as_doc,
                             u_lang,
                         ),
-                        timeout=2.5,
+                        timeout=3.0,
                     )
                     if not hd_cover and thumb:
                         auto_cov = get_auto_cover(thumb)

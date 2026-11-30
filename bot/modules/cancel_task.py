@@ -143,14 +143,27 @@ async def cancel_multi(_, query):
 
 
 async def cancel_all(status, user_id):
-    matches = await get_all_tasks(status.strip(), user_id)
+    st = status.strip()
+    cancelled_any = False
+    if st in ("RangeLinks", "All"):
+        from bot import active_range_tasks
+        uid = int(user_id) if str(user_id).strip().isdigit() else None
+        for rt in list(active_range_tasks.values()):
+            if uid is None or rt.get("user_id") == uid:
+                await _cancel_single_range_task(rt)
+                cancelled_any = True
+        if st == "RangeLinks":
+            return cancelled_any
+
+    matches = await get_all_tasks(st, user_id)
     if not matches:
-        return False
+        return cancelled_any
     for task in matches:
         obj = task.task()
         await obj.cancel_task()
         await sleep(2)
-    return True
+        cancelled_any = True
+    return cancelled_any
 
 
 def create_cancel_buttons(is_sudo, user_id=""):
@@ -184,6 +197,7 @@ def create_cancel_buttons(is_sudo, user_id=""):
     )
     buttons.data_button("FFmpeg", f"canall ms {MirrorStatus.STATUS_FFMPEG} {user_id}")
     buttons.data_button("Paused", f"canall ms {MirrorStatus.STATUS_PAUSED} {user_id}")
+    buttons.data_button("Range Links", f"canall ms RangeLinks {user_id}")
     buttons.data_button("All Tasks", f"canall ms All {user_id}")
     if is_sudo:
         if user_id:
@@ -196,9 +210,10 @@ def create_cancel_buttons(is_sudo, user_id=""):
 
 @new_task
 async def cancel_all_buttons(_, message):
+    from bot import active_range_tasks
     async with task_dict_lock:
         count = len(task_dict)
-    if count == 0:
+    if count == 0 and not active_range_tasks:
         await send_message(message, "<b>No active tasks to cancel!</b>")
         return
     is_sudo = await CustomFilters.sudo("", message)
