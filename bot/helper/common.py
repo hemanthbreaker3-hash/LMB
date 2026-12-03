@@ -1734,6 +1734,13 @@ class TaskConfig:
                                 if await aiopath.exists(del_path):
                                     await remove(del_path)
 
+        if not extracted_ok:
+            LOGGER.error(f"Extraction failed for {dl_path} (files={self.files_to_proceed})")
+            if hasattr(self, "on_upload_error"):
+                await self.on_upload_error(
+                    f"Unable to extract archive: {ospath.basename(dl_path)}. Check password or archive format."
+                )
+            return False
         result_path = t_path if (extracted_ok and await aiopath.exists(str(t_path))) else dl_path
         # Second pass if nested archives were unpacked inside a directory
         if extracted_ok and await aiopath.isdir(str(result_path)):

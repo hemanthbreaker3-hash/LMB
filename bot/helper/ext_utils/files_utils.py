@@ -80,7 +80,7 @@ ARCH_EXT = [
 
 
 FIRST_SPLIT_REGEX = (
-    r"\.part0*1\.rar$|\.7z\.0*1$|\.zip\.0*1$|\.rar\.0*1$|\.tar\.0*1$|^(?!.*\.part\d+\.rar$).*\.rar$"
+    r"\.part0*1\.rar$|\.7z\.0*1$|\.zip\.0*1$|\.rar\.0*1$|\.tar\.0*1$|\.\w+\.0*1$|^[^.]+\.0*1$|^(?!.*\.part\d+\.rar$).*\.rar$"
 )
 
 SPLIT_REGEX = r"\.\w+\.\d{3}$|\.r\d+$|\.7z\.\d+$|\.z\d+$|\.zip\.\d+$|\.rar\.\d+$|\.tar\.\d+$|\.part\d+\.rar$"
@@ -398,6 +398,18 @@ class SevenZ:
 
     async def extract(self, f_path, t_path, pswd):
         await aiomakedirs(t_path, exist_ok=True)
+        try:
+            before_entries = set(await listdir(t_path))
+        except Exception:
+            before_entries = set()
+
+        def _has_new_entries():
+            try:
+                import os as _os
+                return len(set(_os.listdir(t_path)) - before_entries) > 0
+            except Exception:
+                return False
+
         cmd = [
             "7z",
             "x",
@@ -413,25 +425,33 @@ class SevenZ:
         ]
         if self._listener.is_cancelled:
             return False
-        self._listener.subproc = await create_subprocess_exec(
-            *cmd,
-            stdin=DEVNULL,
-            stdout=PIPE,
-            stderr=PIPE,
-        )
-        await self._sevenz_progress()
-        _, stderr = await self._listener.subproc.communicate()
-        code = self._listener.subproc.returncode
+        code = 1
+        stderr = b""
+        try:
+            self._listener.subproc = await create_subprocess_exec(
+                *cmd,
+                stdin=DEVNULL,
+                stdout=PIPE,
+                stderr=PIPE,
+            )
+            try:
+                await self._sevenz_progress()
+            except Exception:
+                pass
+            _, stderr = await self._listener.subproc.communicate()
+            code = self._listener.subproc.returncode
+        except FileNotFoundError:
+            code = 127
         if self._listener.is_cancelled:
             return False
         if code == -9:
             self._listener.is_cancelled = True
             return False
         # 7z exit code 1 is a non-fatal warning (files were extracted)
-        if code in (0, 1) and await aiopath.isdir(t_path) and await listdir(t_path):
+        if code in (0, 1) and await aiopath.isdir(t_path) and await sync_to_async(_has_new_entries):
             return 0
 
-        # Fallback to Python zipfile / tarfile if 7z failed on .zip or .tar* archives
+        # Fallback to Python zipfile / unzip / tarfile / unrar if 7z failed
         low_path = f_path.strip().lower()
         if low_path.endswith(".zip"):
             try:
@@ -441,11 +461,22 @@ class SevenZ:
                         pwd_bytes = pswd.encode("utf-8") if pswd else None
                         zf.extractall(t_path, pwd=pwd_bytes)
                 await sync_to_async(_uz)
-                if await aiopath.isdir(t_path) and await listdir(t_path):
+                if await aiopath.isdir(t_path) and await sync_to_async(_has_new_entries):
                     LOGGER.info(f"Extracted {f_path} via zipfile fallback")
                     return 0
             except Exception as z_err:
                 LOGGER.warning(f"zipfile fallback failed for {f_path}: {z_err}")
+            try:
+                u_cmd = ["unzip", "-o", "-q"]
+                if pswd:
+                    u_cmd.extend(["-P", pswd])
+                u_cmd.extend([f_path, "-d", t_path])
+                _, _, u_rc = await cmd_exec(u_cmd)
+                if u_rc in (0, 1) and await sync_to_async(_has_new_entries):
+                    LOGGER.info(f"Extracted {f_path} via unzip fallback")
+                    return 0
+            except Exception:
+                pass
         elif low_path.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):
             try:
                 import tarfile
@@ -453,19 +484,34 @@ class SevenZ:
                     with tarfile.open(f_path, "r:*") as tf:
                         tf.extractall(t_path)
                 await sync_to_async(_utar)
-                if await aiopath.isdir(t_path) and await listdir(t_path):
+                if await aiopath.isdir(t_path) and await sync_to_async(_has_new_entries):
                     LOGGER.info(f"Extracted {f_path} via tarfile fallback")
                     return 0
             except Exception as t_err:
                 LOGGER.warning(f"tarfile fallback failed for {f_path}: {t_err}")
+        elif ".rar" in low_path:
+            for r_bin in ("unrar", "unar"):
+                try:
+                    if r_bin == "unrar":
+                        r_cmd = ["unrar", "x", "-o+", f"-p{pswd or '-'}", f_path, t_path]
+                    else:
+                        r_cmd = ["unar", "-f", "-o", t_path, f_path]
+                        if pswd:
+                            r_cmd[1:1] = ["-p", pswd]
+                    _, _, r_rc = await cmd_exec(r_cmd)
+                    if r_rc == 0 and await sync_to_async(_has_new_entries):
+                        LOGGER.info(f"Extracted {f_path} via {r_bin} fallback")
+                        return 0
+                except Exception:
+                    continue
 
         if code != 0:
             try:
-                stderr = stderr.decode().strip()
+                stderr_txt = stderr.decode().strip() if isinstance(stderr, (bytes, bytearray)) else str(stderr)
             except Exception:
-                stderr = "Unable to decode the error!"
-            LOGGER.error(f"{stderr}. Unable to extract archive!. Path: {f_path}")
-        return code
+                stderr_txt = "Unable to decode the error!"
+            LOGGER.error(f"{stderr_txt}. Unable to extract archive!. Path: {f_path}")
+        return code if code != 0 else 1
 
     async def zip(self, dl_path, up_path, pswd):
         size = await get_path_size(dl_path)
