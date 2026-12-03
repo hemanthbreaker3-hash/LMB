@@ -93,6 +93,7 @@ class Clone(TaskListener):
             "-i": 0,
             "-b": False,
             "-n": "",
+            "-id": "",
             "-up": "",
             "-gc": "",
             "-rcf": "",
@@ -106,6 +107,8 @@ class Clone(TaskListener):
         except Exception:
             self.multi = 0
 
+        if args.get("-id") and not await self.assign_task_user(args["-id"]):
+            return
         self.up_dest = args["-up"]
         self.category = args["-gc"]
         self.rc_flags = args["-rcf"]

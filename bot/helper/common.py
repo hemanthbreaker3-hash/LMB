@@ -301,6 +301,7 @@ class TaskConfig:
     def __init__(self):
         self.mid = self.message.id
         self.user = self.message.from_user or self.message.sender_chat
+        self._admin_user = self.user
         self.user_id = self.user.id
         self.user_dict = user_data.get(self.user_id, {})
         self.tmv_dump_rules = list(getattr(self.message, "_tmv_dump_rules", []) or [])
@@ -314,57 +315,7 @@ class TaskConfig:
                 merged_ud[k] = v
             self.user_dict = merged_ud
         self.metadata_processor = MetadataProcessor()
-        set_all_meta = self.user_dict.get("SET_ALL_METADATA_ENABLE", False) and self.user_dict.get(
-            "SET_ALL_METADATA"
-        )
-        if set_all_meta:
-            v = self.user_dict.get("SET_ALL_METADATA")
-            if isinstance(v, dict):
-                parsed_v = self.metadata_processor.parse_string(v)
-            elif isinstance(v, str) and v.strip():
-                # Plain branding string → expand to every supported field so
-                # Title and all other tags receive the same value.
-                parsed = self.metadata_processor.parse_string(v)
-                if len(parsed) == 1 and "title" in parsed:
-                    brand = parsed["title"]
-                    parsed_v = {
-                        field: brand
-                        for field in MetadataProcessor.ALLOWED_METADATA_FIELDS
-                    }
-                else:
-                    parsed_v = parsed
-            else:
-                parsed_v = {}
-            # Always ensure title is present when any value was configured.
-            if parsed_v and "title" not in {k.lower() for k in parsed_v}:
-                # Prefer writing_library / comment / first value as title fallback.
-                fallback = (
-                    parsed_v.get("writing_library")
-                    or parsed_v.get("comment")
-                    or next(iter(parsed_v.values()), "")
-                )
-                if fallback:
-                    parsed_v["title"] = str(fallback)
-            # Apply the same metadata to container + every stream type.
-            self.default_metadata_dict = dict(parsed_v)
-            self.video_metadata_dict = dict(parsed_v)
-            self.audio_metadata_dict = dict(parsed_v)
-            self.subtitle_metadata_dict = dict(parsed_v)
-        else:
-            # Generic metadata from user settings is the base for every stream.
-            # Stream-specific settings override matching generic keys.
-            raw_default = self.user_dict.get("METADATA", {})
-            default_meta = self.metadata_processor.parse_string(raw_default)
-            raw_audio = self.user_dict.get("AUDIO_METADATA", {})
-            raw_video = self.user_dict.get("VIDEO_METADATA", {})
-            raw_subtitle = self.user_dict.get("SUBTITLE_METADATA", {})
-            audio_meta = self.metadata_processor.parse_string(raw_audio)
-            video_meta = self.metadata_processor.parse_string(raw_video)
-            subtitle_meta = self.metadata_processor.parse_string(raw_subtitle)
-            self.default_metadata_dict = dict(default_meta)
-            self.video_metadata_dict = {**default_meta, **video_meta}
-            self.audio_metadata_dict = {**default_meta, **audio_meta}
-            self.subtitle_metadata_dict = {**default_meta, **subtitle_meta}
+        self._load_user_metadata()
         self.dir = f"{DOWNLOAD_DIR}{self.mid}"
         self.up_dir = ""
         self.link = ""
@@ -641,6 +592,116 @@ class TaskConfig:
         if not picked:
             raise ValueError("No dump chat selected!")
         return picked
+    def _load_user_metadata(self):
+            set_all_meta = self.user_dict.get("SET_ALL_METADATA_ENABLE", False) and self.user_dict.get(
+                "SET_ALL_METADATA"
+            )
+            if set_all_meta:
+                v = self.user_dict.get("SET_ALL_METADATA")
+                if isinstance(v, dict):
+                    parsed_v = self.metadata_processor.parse_string(v)
+                elif isinstance(v, str) and v.strip():
+                    # Plain branding string → expand to every supported field so
+                    # Title and all other tags receive the same value.
+                    parsed = self.metadata_processor.parse_string(v)
+                    if len(parsed) == 1 and "title" in parsed:
+                        brand = parsed["title"]
+                        parsed_v = {
+                            field: brand
+                            for field in MetadataProcessor.ALLOWED_METADATA_FIELDS
+                        }
+                    else:
+                        parsed_v = parsed
+                else:
+                    parsed_v = {}
+                # Always ensure title is present when any value was configured.
+                if parsed_v and "title" not in {k.lower() for k in parsed_v}:
+                    # Prefer writing_library / comment / first value as title fallback.
+                    fallback = (
+                        parsed_v.get("writing_library")
+                        or parsed_v.get("comment")
+                        or next(iter(parsed_v.values()), "")
+                    )
+                    if fallback:
+                        parsed_v["title"] = str(fallback)
+                # Apply the same metadata to container + every stream type.
+                self.default_metadata_dict = dict(parsed_v)
+                self.video_metadata_dict = dict(parsed_v)
+                self.audio_metadata_dict = dict(parsed_v)
+                self.subtitle_metadata_dict = dict(parsed_v)
+            else:
+                # Generic metadata from user settings is the base for every stream.
+                # Stream-specific settings override matching generic keys.
+                raw_default = self.user_dict.get("METADATA", {})
+                default_meta = self.metadata_processor.parse_string(raw_default)
+                raw_audio = self.user_dict.get("AUDIO_METADATA", {})
+                raw_video = self.user_dict.get("VIDEO_METADATA", {})
+                raw_subtitle = self.user_dict.get("SUBTITLE_METADATA", {})
+                audio_meta = self.metadata_processor.parse_string(raw_audio)
+                video_meta = self.metadata_processor.parse_string(raw_video)
+                subtitle_meta = self.metadata_processor.parse_string(raw_subtitle)
+                self.default_metadata_dict = dict(default_meta)
+                self.video_metadata_dict = {**default_meta, **video_meta}
+                self.audio_metadata_dict = {**default_meta, **audio_meta}
+                self.subtitle_metadata_dict = {**default_meta, **subtitle_meta}
+
+    async def assign_task_user(self, raw_target):
+        if not raw_target:
+            return True
+        if not await CustomFilters.authorized("", self.message):
+            await send_message(
+                self.message,
+                "<b>❌ The <code>-id</code> flag is only available to authorized users.</b>",
+            )
+            return False
+
+        raw_str = str(raw_target).strip()
+        target_uid = None
+        resolved_user = None
+
+        if raw_str.lstrip("-").isdigit():
+            target_uid = int(raw_str)
+            try:
+                resolved_user = await self.client.get_users(target_uid)
+            except Exception:
+                resolved_user = None
+        else:
+            uname = raw_str.lstrip("@").strip()
+            if not uname:
+                await send_message(self.message, "<b>❌ Invalid target user for <code>-id</code>.</b>")
+                return False
+            try:
+                resolved_user = await self.client.get_users(uname)
+                target_uid = resolved_user.id
+            except Exception:
+                for uid_cand, udata in list(user_data.items()):
+                    if isinstance(udata, dict):
+                        stored_u = str(udata.get("USERNAME") or udata.get("username") or "").lstrip("@").strip()
+                        if stored_u and stored_u.casefold() == uname.casefold():
+                            target_uid = int(uid_cand)
+                            break
+
+        if not target_uid or target_uid <= 0:
+            await send_message(
+                self.message,
+                f"<b>❌ Could not resolve target user:</b> <code>{escape(raw_str)}</code>",
+            )
+            return False
+
+        ud = user_data.get(target_uid, {})
+
+        self._assigned_by_id = True
+        self.user_id = target_uid
+        self.user_dict = ud if isinstance(ud, dict) else {}
+        if resolved_user is not None:
+            self.user = resolved_user
+            self.tag = resolved_user.mention(style="html")
+        else:
+            self.tag = f"<a href='tg://user?id={target_uid}'>User {target_uid}</a>"
+        self._load_user_metadata()
+        LOGGER.info("User assigned task %s to user %s via -id", self.mid, target_uid)
+        return True
+
     async def before_start(self):
         raw_swap = (
             self.name_swap
@@ -1182,6 +1243,8 @@ class TaskConfig:
                 elif self.thumb.startswith("http"):
                     self.thumb = await download_image_thumb(self.thumb)
     async def get_tag(self, text: list):
+        if getattr(self, "_assigned_by_id", False) and self.user is getattr(self, "_admin_user", None):
+            return
         if len(text) > 1 and text[1].startswith("Tag: "):
             user_info = text[1].split("Tag: ")
             if len(user_info) >= 3:
@@ -1394,10 +1457,11 @@ class TaskConfig:
         nextmsg = await self.client.get_messages(
             chat_id=self.message.chat.id, message_ids=nextmsg.id
         )
+        admin_actor = getattr(self, "_admin_user", self.user)
         if self.message.from_user:
-            nextmsg.from_user = self.user
+            nextmsg.from_user = admin_actor
         else:
-            nextmsg.sender_chat = self.user
+            nextmsg.sender_chat = admin_actor
         setattr(nextmsg, "_is_bulk_subtask", True)
         if self.message.reply_to_message_id is None or getattr(self.message, "_is_interactive_multi", False):
             setattr(nextmsg, "_is_interactive_multi", True)

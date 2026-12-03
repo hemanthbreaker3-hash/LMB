@@ -194,6 +194,7 @@ class Mirror(TaskListener):
             "-sp": 0,
             "link": "",
             "-n": "",
+            "-id": "",
             "-m": "",
             "-meta": "",
             "-up": "",
@@ -269,6 +270,8 @@ class Mirror(TaskListener):
 
         self.select = args["-s"]
         self.seed = args["-d"]
+        if args.get("-id") and not await self.assign_task_user(args["-id"]):
+            return
         self.custom_name = str(args.get("-n") or "").strip()
         self.name = self.custom_name
         self.up_dest = args["-up"]

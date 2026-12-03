@@ -349,6 +349,7 @@ class YtDlp(TaskListener):
             "-meta": "",
             "-opt": {},
             "-n": "",
+            "-id": "",
             "-up": "",
             "-ud": "",
             "-gc": "",
@@ -408,6 +409,8 @@ class YtDlp(TaskListener):
             LOGGER.error(e)
             opt = {}
 
+        if args.get("-id") and not await self.assign_task_user(args["-id"]):
+            return
         self.select = args["-s"]
         self.name = args["-n"]
         self.up_dest = args["-up"]

@@ -73,6 +73,7 @@ class GalleryDL(TaskListener):
             "-m": "",
             "-opt": {},
             "-n": "",
+            "-id": "",
             "-up": "",
             "-rcf": "",
             "-t": "",
@@ -96,6 +97,8 @@ class GalleryDL(TaskListener):
             LOGGER.error(e)
             opt = {}
 
+        if args.get("-id") and not await self.assign_task_user(args["-id"]):
+            return
         self.ffmpeg_cmds = args["-ff"]
         self.name = args["-n"]
         self.up_dest = args["-up"]
