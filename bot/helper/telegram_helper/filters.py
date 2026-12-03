@@ -5,7 +5,6 @@ from pyrogram.enums import ChatType
 
 from ... import auth_chats, sudo_users, user_data
 from ...core.config_manager import Config
-from .tg_utils import chat_info
 
 
 def _source_message(update):
@@ -108,6 +107,7 @@ class CustomFilters:
                 ):
                     continue
                 try:
+                    from .tg_utils import chat_info
                     if await (await chat_info(str(channel_id))).get_member(uid):
                         is_exists = True
                         break

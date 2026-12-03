@@ -9,6 +9,7 @@ from .. import (
     sabnzbd_client,
 )
 from ..core.config_manager import Config
+from ..helper.telegram_helper.filters import is_sudo_id
 from ..core.tg_client import TgClient
 from ..core.torrent_manager import TorrentManager
 from ..helper.ext_utils.bot_utils import (
@@ -60,11 +61,7 @@ async def select(_, message):
         )
         await send_message(message, msg)
         return
-    if (
-        Config.OWNER_ID != user_id
-        and task.listener.user_id != user_id
-        and (user_id not in user_data or not user_data[user_id].get("SUDO"))
-    ):
+    if task.listener.user_id != user_id and not is_sudo_id(user_id):
         await send_message(message, "<blockquote>You do not have permission to modify files for this task!</blockquote>")
         return
     if not iscoroutinefunction(task.status):

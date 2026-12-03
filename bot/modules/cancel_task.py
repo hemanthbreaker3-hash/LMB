@@ -12,7 +12,7 @@ from ..helper.ext_utils.status_utils import (
 from ..core.tg_client import TgClient
 from ..helper.telegram_helper import button_build
 from ..helper.telegram_helper.bot_commands import BotCommands
-from ..helper.telegram_helper.filters import CustomFilters
+from ..helper.telegram_helper.filters import CustomFilters, is_sudo_id
 from ..helper.telegram_helper.message_utils import (
     send_message,
     auto_delete_message,
@@ -43,11 +43,7 @@ async def cancel(_, message):
                 None,
             )
             if range_task is not None:
-                if (
-                    Config.OWNER_ID != user_id
-                    and range_task.get("user_id") != user_id
-                    and (user_id not in user_data or not user_data[user_id].get("SUDO"))
-                ):
+                if range_task.get("user_id") != user_id and not is_sudo_id(user_id):
                     await send_message(message, "<blockquote>You do not have permission to cancel this batch task!</blockquote>")
                     return
                 await _cancel_single_range_task(range_task)
@@ -74,11 +70,7 @@ async def cancel(_, message):
         )
         await send_message(message, msg)
         return
-    if (
-        Config.OWNER_ID != user_id
-        and task.listener.user_id != user_id
-        and (user_id not in user_data or not user_data[user_id].get("SUDO"))
-    ):
+    if task.listener.user_id != user_id and not is_sudo_id(user_id):
         await send_message(message, "<blockquote>You do not have permission to cancel this task!</blockquote>")
         return
     obj = task.task()
@@ -101,11 +93,7 @@ async def cancel_updates(_, query):
         None,
     )
     if range_task is not None:
-        if (
-            Config.OWNER_ID != user_id
-            and range_task.get("user_id") != user_id
-            and not await CustomFilters.sudo("", query)
-        ):
+        if range_task.get("user_id") != user_id and not is_sudo_id(user_id):
             await query.answer("This task is not for you!", show_alert=True)
             return
         await _cancel_single_range_task(range_task)

@@ -29,6 +29,7 @@ from ..helper.ext_utils.status_utils import (
     _STATUS_TMV_FILTER,
 )
 from ..helper.telegram_helper.bot_commands import BotCommands
+from ..helper.telegram_helper.filters import is_sudo_id
 from ..helper.telegram_helper.message_utils import (
     send_message,
     delete_message,
@@ -57,7 +58,7 @@ async def task_status(_, message):
         u_id = message.from_user.id if message.from_user else 0
         target_sid = message.chat.id
         if is_private:
-            is_sudo = u_id == Config.OWNER_ID or (u_id in user_data and user_data[u_id].get("SUDO"))
+            is_sudo = is_sudo_id(u_id)
             target_sid = (
                 int(command_args[1])
                 if len(command_args) > 1
@@ -93,7 +94,7 @@ async def task_status(_, message):
         u_id = message.from_user.id if message.from_user else 0
 
         if is_private:
-            is_sudo = u_id == Config.OWNER_ID or (u_id in user_data and user_data[u_id].get("SUDO"))
+            is_sudo = is_sudo_id(u_id)
             if len(text) > 1 and text[1].lstrip("-").isdigit() and is_sudo:
                 target_user_id = int(text[1])
             else:
@@ -395,7 +396,7 @@ async def tmv_task_status(_, message):
     u_id = message.from_user.id if message.from_user else 0
 
     if is_private:
-        is_sudo = u_id == Config.OWNER_ID or (u_id in user_data and user_data[u_id].get("SUDO"))
+        is_sudo = is_sudo_id(u_id)
         if len(text) > 1 and text[1].lstrip("-").isdigit() and is_sudo:
             target_user_id = int(text[1])
         else:
