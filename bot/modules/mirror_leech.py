@@ -788,7 +788,7 @@ class Mirror(TaskListener):
                     "retries": 10,
                     "file_access_retries": 5,
                     "skip_unavailable_fragments": False,
-                    "concurrent_fragment_downloads": 8,
+                    "concurrent_fragment_downloads": 16,
                     "hls_prefer_native": False,
                     "postprocessors": [
                         {"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}

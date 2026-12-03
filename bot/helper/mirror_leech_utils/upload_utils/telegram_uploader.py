@@ -206,7 +206,7 @@ class TelegramUploader:
             # No leech chat configured — upload directly to User PM via bot only.
             if self._listener.pm_msg is not None:
                 self._sent_msg = self._listener.pm_msg
-            elif self._listener.message.chat.type == ChatType.PRIVATE:
+            elif self._listener.message.chat.type == ChatType.PRIVATE and self._listener.message.chat.id == self._listener.user_id:
                 self._sent_msg = self._listener.message
             else:
                 try:

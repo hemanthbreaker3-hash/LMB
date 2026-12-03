@@ -143,7 +143,7 @@ async def check_running_tasks(listener, state="dl"):
         if state == "dl"
         else safe_int(Config.QUEUE_UPLOAD)
     )
-    user_dict = user_data.get(listener.user_id, {})
+    user_dict = user_data.get(listener.user_id) or getattr(listener, "user_dict", {}) or {}
     user_limit = _effective_user_limit(user_dict)
 
     event = None
@@ -212,7 +212,7 @@ async def _can_start_user_task(mid):
         if not task or not getattr(task, "listener", None):
             return True
         user_id = task.listener.user_id
-        user_dict = user_data.get(user_id, {})
+        user_dict = user_data.get(user_id) or getattr(task.listener, "user_dict", {}) or {}
         user_limit = _effective_user_limit(user_dict)
         if user_limit <= 0:
             return True

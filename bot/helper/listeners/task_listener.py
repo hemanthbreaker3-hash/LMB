@@ -138,7 +138,7 @@ class TaskListener(TaskConfig):
 
     async def on_download_start(self):
         mode_name = "Leech" if self.is_leech else "Mirror"
-        if (self.bot_pm or self.is_leech) and self.is_super_chat:
+        if (self.bot_pm or self.is_leech) and (self.is_super_chat or (getattr(self, '_assigned_by_id', False) and self.message.chat.id != self.user_id)):
             self.pm_msg = await send_message(
                 self.user_id,
                 f"""➲ <b><u>Task Started :</u></b>

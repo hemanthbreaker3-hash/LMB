@@ -72,13 +72,14 @@ async def update_qb_options():
 async def update_aria2_options():
     LOGGER.info("Get aria2 options from server")
     speed_opts = {
-        "split": "16",
-        "min-split-size": "1M",
+        "split": "32",
+        "min-split-size": "512K",
         "piece-length": "1M",
-        "disk-cache": "256M",
+        "disk-cache": "512M",
         "max-file-not-found": "0",
         "stream-piece-selector": "geom",
         "file-allocation": "none",
+        "optimize-concurrent-downloads": "true",
         "continue": "true",
     }
     if not aria2_options:

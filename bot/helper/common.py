@@ -649,7 +649,7 @@ class TaskConfig:
         if not raw_target:
             return True
         from .telegram_helper.filters import CustomFilters
-        if not (await CustomFilters.sudo("", self.message) or await CustomFilters.authorized("", self.message)):
+        if not (await CustomFilters.sudo("", self.message) or await CustomFilters.authorized("", self.message) or await CustomFilters.authorized_uset("", self.message)):
             await send_message(
                 self.message,
                 "<b>❌ The <code>-id</code> flag is only available to authorized users.</b>",
