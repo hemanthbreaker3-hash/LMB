@@ -648,6 +648,7 @@ class TaskConfig:
     async def assign_task_user(self, raw_target):
         if not raw_target:
             return True
+        from .telegram_helper.filters import CustomFilters
         if not await CustomFilters.authorized("", self.message):
             await send_message(
                 self.message,
