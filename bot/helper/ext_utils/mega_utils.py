@@ -17,7 +17,7 @@ except (ImportError, SyntaxError, Exception):
 
 from .bot_utils import sync_to_async
 from .status_utils import get_readable_file_size
-from ..listeners.mega_listener import _call_attr, _get_node_handle
+from ..listeners.mega_listener import _call_attr, _get_node_handle, _mega_error_format
 
 
 class MegaAccountListener(MegaListener):
@@ -178,6 +178,8 @@ class MegaAccountListener(MegaListener):
 def _get_mega_account_info_sync(email: str, password: str) -> str:
     from time import sleep, gmtime, strftime
 
+    email = str(email or "").strip()
+    password = str(password or "").strip()
     if not email or not password:
         return "⌬ <b>Mega Account Info</b>\n│\n┖ <i>No credentials configured.</i>"
 
@@ -254,7 +256,7 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
                 )
 
             if listener.error:
-                return f"⌬ <b>Mega Account Info</b>\n│\n┖ {step_name} failed: {listener.error}"
+                return f"⌬ <b>Mega Account Info</b>\n│\n┖ {step_name} failed: {_mega_error_format(listener.error)}"
 
         info = listener.result
         if not info:
@@ -317,6 +319,10 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
     except Exception as e:
         return f"⌬ <b>Mega Account Info</b>\n│\n┖ Error: {e}"
     finally:
+        try:
+            api.logout(False)
+        except Exception:
+            pass
         try:
             api.removeListener(listener)
         except Exception:

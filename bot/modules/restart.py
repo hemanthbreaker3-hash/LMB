@@ -143,7 +143,8 @@ async def restart_notification():
     if is_restarted:
         try:
             with open(".restartmsg") as f:
-                chat_id, msg_id = map(int, f)
+                parts = f.read().split()
+                chat_id, msg_id = (int(parts[0]), int(parts[1])) if len(parts) >= 2 else (0, 0)
         except Exception:
             chat_id, msg_id = 0, 0
     else:
@@ -363,7 +364,10 @@ async def confirm_restart(_, query):
                 await TorrentManager.remove_all()
             except Exception:
                 pass
-            await TorrentManager.close_all()
+            try:
+                await TorrentManager.close_all()
+            except Exception:
+                pass
 
             if sabnzbd_task is not None:
                 try:
@@ -418,7 +422,7 @@ async def confirm_restart(_, query):
             # Updating the checkout is optional. Never let update.py prevent
             # the bot process from being relaunched.
             try:
-                await wait_for(cmd_exec([executable, "update.py"]), timeout=15.0)
+                await wait_for(cmd_exec([executable, "update.py"]), timeout=45.0)
             except Exception:
                 LOGGER.exception("Restart: update.py failed; continuing restart")
 
@@ -477,7 +481,11 @@ async def _runtime_reload():
         "bot.modules.gallery_dl",
         "bot.modules.leech_del",
         "bot.modules.nzb_search",
+        "bot.helper.common",
         "bot.modules.join",
+        "bot.modules.taskm",
+        "bot.modules.tmv",
+        "bot.modules.gensession",
     ]
 
     for mod_name in modules_to_reload:
@@ -532,6 +540,8 @@ async def _runtime_reload():
             rec.registered = False
             if rec.enabled:
                 manager._attach(rec)
+        from bot.core.handlers import register_bot_commands
+        await register_bot_commands()
     except Exception as e:
         LOGGER.error(f"Plugin re-registration failed: {e}")
 

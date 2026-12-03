@@ -198,13 +198,17 @@ def _ensure_youtube_js_runtime():
 
 
 def _update_packages():
-    pip_cmd = "pip"
+    from sys import executable as py_exe
+    pip_cmd = f'"{py_exe}" -m pip'
     if srun(["which", "uv"], capture_output=True).returncode == 0:
-        pip_cmd = "uv pip"
+        pip_cmd = f'uv pip --python "{py_exe}"'
     scall(f"{pip_cmd} install -U -r requirements.txt", shell=True)
     scall(f'{pip_cmd} uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro || true', shell=True)
     scall(f'{pip_cmd} install -U "cbgram[fast]" cbcrypto', shell=True)
-    scall(f"{pip_cmd} install --no-deps mega.py>=1.0.8", shell=True)
+    # Only keep MegaSDK if present; never shadow MegaApi with mega.py
+    has_megasdk = srun([py_exe, "-c", "from mega import MegaApi"], capture_output=True).returncode == 0
+    if not has_megasdk:
+        _LOGGER.info("MegaSDK not detected in venv; keeping existing Mega configuration")
     _ensure_youtube_js_runtime()
     # One-time (per boot) yt-dlp nightly: YouTube breaks stable builds often
     # ("page needs to be reloaded" / "Requested format is not available").

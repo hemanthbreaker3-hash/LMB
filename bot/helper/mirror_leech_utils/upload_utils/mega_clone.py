@@ -27,6 +27,8 @@ async def add_mega_clone(listener, link, mega_email, mega_password, gid):
         await listener.on_upload_error("MegaSDK not installed or failed to load.")
         return None, 0, 0
 
+    mega_email = str(mega_email or "").strip()
+    mega_password = str(mega_password or "").strip()
     if not mega_email or not mega_password:
         await listener.on_upload_error("Mega credentials not configured for this user.")
         return None, 0, 0

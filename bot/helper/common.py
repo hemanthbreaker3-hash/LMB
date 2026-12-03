@@ -1242,7 +1242,7 @@ class TaskConfig:
                 msgts += f" {opt}"
             msgts += f" {next_link}"
             if remaining > 1:
-                msgts += f"\n• <b>Cancel Multi:</b> <i>/{BotCommands.CancelTaskCommand[1]}_{self.multi_tag}</i>"
+                msgts += f"\n• <b>Cancel Multi:</b> <i>/{(BotCommands.CancelTaskCommand[1] if isinstance(BotCommands.CancelTaskCommand, list) else BotCommands.CancelTaskCommand)}_{self.multi_tag}</i>"
             nextmsg = await send_message(self.message, msgts)
         else:
             # WZML-X style: if replying to consecutive Telegram messages, automatically
@@ -1270,7 +1270,7 @@ class TaskConfig:
                             opt = self.options if isinstance(self.options, str) else " ".join(self.options or [])
                             msgts = f"{cmd0} -i {remaining} {opt}".strip()
                             if remaining > 1:
-                                msgts += f"\n• <b>Cancel Multi:</b> <i>/{BotCommands.CancelTaskCommand[1]}_{self.multi_tag}</i>"
+                                msgts += f"\n• <b>Cancel Multi:</b> <i>/{(BotCommands.CancelTaskCommand[1] if isinstance(BotCommands.CancelTaskCommand, list) else BotCommands.CancelTaskCommand)}_{self.multi_tag}</i>"
                             nextmsg = await send_message(cand, msgts)
                             break
                     except Exception:
@@ -1444,7 +1444,7 @@ class TaskConfig:
             if len(self.bulk) > 2:
                 self.multi_tag = token_hex(3)
                 multi_tags.add(self.multi_tag)
-                msg += f"\n• <b>Cancel Multi:</b> <i>/{BotCommands.CancelTaskCommand[1]}_{self.multi_tag}</i>"
+                msg += f"\n• <b>Cancel Multi:</b> <i>/{(BotCommands.CancelTaskCommand[1] if isinstance(BotCommands.CancelTaskCommand, list) else BotCommands.CancelTaskCommand)}_{self.multi_tag}</i>"
             nextmsg = await send_message(self.message, msg)
             if not isinstance(nextmsg, Message):
                 return

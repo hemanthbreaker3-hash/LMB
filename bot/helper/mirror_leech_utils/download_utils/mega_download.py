@@ -834,8 +834,8 @@ async def add_mega_download(listener, path):
         return
 
     user_dict = user_data.get(listener.user_id, {})
-    mega_email = user_dict.get("MEGA_EMAIL") or Config.MEGA_EMAIL
-    mega_password = user_dict.get("MEGA_PASSWORD") or Config.MEGA_PASSWORD
+    mega_email = str(user_dict.get("MEGA_EMAIL") or Config.MEGA_EMAIL or "").strip()
+    mega_password = str(user_dict.get("MEGA_PASSWORD") or Config.MEGA_PASSWORD or "").strip()
 
     if not await _reserve_link(listener.link):
         await listener.on_download_error(
@@ -885,28 +885,26 @@ async def add_mega_download(listener, path):
         if is_folder:
             async_api.folder_api = folder_api = MegaApi("", mega_dir, "LMB", 4)
 
-            # Authenticate folder API with the configured premium MEGA account.
+            # Authenticate folder API with the configured MEGA account (fallback to anonymous on failure).
             if mega_email and mega_password:
-                LOGGER.info("Mega: authenticating premium account for folder download")
+                LOGGER.info("Mega: authenticating account for folder download")
                 await async_api.login(mega_email, mega_password)
                 if listener.is_cancelled or async_api._mega_listener.is_cancelled:
                     return
                 if async_api._mega_listener.error:
-                    await listener.on_download_error(
-                        _mega_error_format(async_api._mega_listener.error)
+                    LOGGER.warning(
+                        "Mega folder auth failed (%s); continuing unauthenticated",
+                        _mega_error_format(async_api._mega_listener.error),
                     )
-                    return
-
-                account_auth = api.getAccountAuth()
-                if not account_auth:
-                    await listener.on_download_error(
-                        "Failed to obtain MEGA account authentication."
-                    )
-                    return
-
-                folder_api.setAccountAuth(account_auth)
-                LOGGER.info("Mega: premium account auth applied to folder API")
-                del account_auth
+                    async_api._mega_listener.error = None
+                else:
+                    account_auth = api.getAccountAuth()
+                    if account_auth:
+                        folder_api.setAccountAuth(account_auth)
+                        LOGGER.info("Mega: account auth applied to folder API")
+                        del account_auth
+                    else:
+                        LOGGER.warning("Mega: getAccountAuth returned empty; continuing unauthenticated")
 
             folder_listener = MegaFolderListener(async_api, listener)
             async_api._folder_listener = folder_listener
@@ -966,18 +964,21 @@ async def add_mega_download(listener, path):
                 if listener.is_cancelled or mega_listener.is_cancelled:
                     return
                 if mega_listener.error:
-                    await listener.on_download_error(
-                        _mega_error_format(mega_listener.error)
+                    LOGGER.warning(
+                        "Mega file auth failed (%s); continuing unauthenticated",
+                        _mega_error_format(mega_listener.error),
                     )
-                    return
-                await async_api.fetchNodes()
-                if listener.is_cancelled or mega_listener.is_cancelled:
-                    return
-                if mega_listener.error:
-                    await listener.on_download_error(
-                        _mega_error_format(mega_listener.error)
-                    )
-                    return
+                    mega_listener.error = None
+                else:
+                    await async_api.fetchNodes()
+                    if listener.is_cancelled or mega_listener.is_cancelled:
+                        return
+                    if mega_listener.error:
+                        LOGGER.warning(
+                            "Mega fetchNodes failed (%s); continuing unauthenticated",
+                            _mega_error_format(mega_listener.error),
+                        )
+                        mega_listener.error = None
             await async_api.getPublicNode(listener.link)
             if listener.is_cancelled or mega_listener.is_cancelled:
                 return
