@@ -349,6 +349,9 @@ def arg_parser(items, arg_base):
                             break
                         elif not check.startswith("["):
                             break
+                    # -id / -i / -sp only ever take 1 token
+                    if sub_list and part in ("-id", "-i", "-sp"):
+                        break
                     # Stop consuming value tokens if a URL/link appears after a single-value flag
                     if sub_list and part not in ("-opt", "-h", "-meta", "-ns") and _is_link_token(items[j]):
                         break

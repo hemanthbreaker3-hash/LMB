@@ -656,36 +656,67 @@ class TaskConfig:
             )
             return False
 
-        raw_str = str(raw_target).strip()
+        raw_tokens = str(raw_target).strip().split()
+        raw_str = raw_tokens[0] if raw_tokens else ""
         target_uid = None
         resolved_user = None
 
         if raw_str.lstrip("-").isdigit():
             target_uid = int(raw_str)
-            try:
-                resolved_user = await self.client.get_users(target_uid)
-                if isinstance(resolved_user, list):
-                    resolved_user = resolved_user[0] if resolved_user else None
-            except Exception:
-                resolved_user = None
+            for cli in (self.client, getattr(TgClient, "user", None)):
+                if cli is None:
+                    continue
+                try:
+                    resolved_user = await cli.get_users(target_uid)
+                    if isinstance(resolved_user, list):
+                        resolved_user = resolved_user[0] if resolved_user else None
+                    if resolved_user is not None:
+                        break
+                except Exception:
+                    resolved_user = None
         else:
             uname = raw_str.lstrip("@").strip()
             if not uname:
                 await send_message(self.message, "<b>❌ Invalid target user for <code>-id</code>.</b>")
                 return False
-            try:
-                resolved_user = await self.client.get_users(uname)
-                if isinstance(resolved_user, list):
-                    resolved_user = resolved_user[0] if resolved_user else None
-                if resolved_user is not None:
-                    target_uid = resolved_user.id
-            except Exception:
+            for cli in (self.client, getattr(TgClient, "user", None)):
+                if cli is None:
+                    continue
+                try:
+                    resolved_user = await cli.get_users(uname)
+                    if isinstance(resolved_user, list):
+                        resolved_user = resolved_user[0] if resolved_user else None
+                    if resolved_user is not None:
+                        target_uid = resolved_user.id
+                        break
+                except Exception:
+                    resolved_user = None
+            if not target_uid:
                 for uid_cand, udata in list(user_data.items()):
                     if isinstance(udata, dict):
                         stored_u = str(udata.get("USERNAME") or udata.get("username") or "").lstrip("@").strip()
                         if stored_u and stored_u.casefold() == uname.casefold():
                             target_uid = int(uid_cand)
                             break
+            # Fallback: lookup user by username in MongoDB (DATABASE_URL)
+            if not target_uid:
+                try:
+                    from .ext_utils.db_handler import _part, database
+                    if database.db is not None:
+                        row = await database.db.users[_part()].find_one(
+                            {
+                                "$or": [
+                                    {"USERNAME": {"$regex": f"^@?{re.escape(uname)}$", "$options": "i"}},
+                                    {"username": {"$regex": f"^@?{re.escape(uname)}$", "$options": "i"}},
+                                ]
+                            }
+                        )
+                        if row and row.get("_id"):
+                            target_uid = int(row["_id"])
+                            row.pop("_id", None)
+                            user_data.setdefault(target_uid, row)
+                except Exception as db_err:
+                    LOGGER.debug("DB username lookup failed for %s: %s", uname, db_err)
 
         if not target_uid or target_uid <= 0:
             await send_message(
@@ -694,7 +725,19 @@ class TaskConfig:
             )
             return False
 
-        ud = user_data.get(target_uid, {})
+        ud = user_data.get(target_uid)
+        if not isinstance(ud, dict):
+            ud = {}
+            try:
+                from .ext_utils.db_handler import _part, database
+                if database.db is not None:
+                    row = await database.db.users[_part()].find_one({"_id": target_uid})
+                    if isinstance(row, dict):
+                        row.pop("_id", None)
+                        ud = row
+                        user_data[target_uid] = ud
+            except Exception as db_err:
+                LOGGER.debug("DB user_data lookup failed for %s: %s", target_uid, db_err)
 
         self._assigned_by_id = True
         self.user_id = target_uid
