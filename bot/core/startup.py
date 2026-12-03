@@ -71,27 +71,34 @@ async def update_qb_options():
 
 async def update_aria2_options():
     LOGGER.info("Get aria2 options from server")
+    if not TorrentManager.aria2:
+        LOGGER.warning("Aria2 is not initialized. Skipping aria2 options update.")
+        return
     speed_opts = {
         "split": "32",
-        "min-split-size": "512K",
+        "min-split-size": "1M",
         "piece-length": "1M",
-        "disk-cache": "512M",
         "max-file-not-found": "0",
         "stream-piece-selector": "geom",
         "file-allocation": "none",
-        "optimize-concurrent-downloads": "true",
         "continue": "true",
     }
     if not aria2_options:
         op = await TorrentManager.aria2.getGlobalOption()
         aria2_options.update(op)
-        aria2_options.pop("max-connection-per-server", None)
-        aria2_options.update(speed_opts)
+    aria2_options.pop("max-connection-per-server", None)
+    if str(aria2_options.get("min-split-size", "")).upper().endswith("K"):
+        aria2_options["min-split-size"] = "1M"
+    aria2_options.update(speed_opts)
+    try:
         await TorrentManager.aria2.changeGlobalOption(aria2_options)
-    else:
-        aria2_options.pop("max-connection-per-server", None)
-        aria2_options.update(speed_opts)
-        await TorrentManager.aria2.changeGlobalOption(aria2_options)
+    except Exception as e:
+        LOGGER.warning(f"Aria2 bulk changeGlobalOption failed ({e}); applying valid options individually")
+        for k, v in list(aria2_options.items()):
+            try:
+                await TorrentManager.aria2.changeGlobalOption({k: v})
+            except Exception:
+                pass
 
 
 async def update_nzb_options():
