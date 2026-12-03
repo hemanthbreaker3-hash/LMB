@@ -19,7 +19,7 @@ from ..core.tg_client import TgClient
 from ..helper.ext_utils.db_handler import database
 from ..helper.ext_utils.status_utils import get_readable_time
 from ..helper.telegram_helper.button_build import ButtonMaker
-from ..helper.telegram_helper.filters import CustomFilters
+from ..helper.telegram_helper.filters import CustomFilters, is_sudo_id
 from ..helper.telegram_helper.message_utils import edit_message, send_message
 from ..helper.telegram_helper.tg_utils import (
     is_verification_enabled,
@@ -525,7 +525,7 @@ async def verification_guard(_, update):
     user_id = getattr(user, "id", None)
     if not user_id or not is_verification_enabled():
         raise ContinuePropagation
-    if user_id == Config.OWNER_ID or user_id in sudo_users or premium_valid(user_id):
+    if is_sudo_id(user_id) or premium_valid(user_id):
         raise ContinuePropagation
     if user_id in user_data and (user_data[user_id].get("SUDO") or user_data[user_id].get("is_sudo")):
         raise ContinuePropagation

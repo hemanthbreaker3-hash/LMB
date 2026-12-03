@@ -339,9 +339,13 @@ async def update_variables():
                 auth_chats[chat_id] = []
 
     if Config.SUDO_USERS:
-        aid = Config.SUDO_USERS.split()
-        for id_ in aid:
-            sudo_users.append(int(id_.strip()))
+        import re as _re
+        sudo_users.clear()
+        for id_ in _re.split(r"[,\s]+", str(Config.SUDO_USERS).strip()):
+            if id_.strip().lstrip("-").isdigit():
+                uid_val = int(id_.strip())
+                if uid_val not in sudo_users:
+                    sudo_users.append(uid_val)
 
     if Config.INCLUDED_EXTENSIONS:
         included_extensions.clear()

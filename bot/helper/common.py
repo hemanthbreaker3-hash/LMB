@@ -649,7 +649,7 @@ class TaskConfig:
         if not raw_target:
             return True
         from .telegram_helper.filters import CustomFilters
-        if not await CustomFilters.authorized("", self.message):
+        if not (await CustomFilters.sudo("", self.message) or await CustomFilters.authorized("", self.message)):
             await send_message(
                 self.message,
                 "<b>❌ The <code>-id</code> flag is only available to authorized users.</b>",
@@ -664,6 +664,8 @@ class TaskConfig:
             target_uid = int(raw_str)
             try:
                 resolved_user = await self.client.get_users(target_uid)
+                if isinstance(resolved_user, list):
+                    resolved_user = resolved_user[0] if resolved_user else None
             except Exception:
                 resolved_user = None
         else:
@@ -673,7 +675,10 @@ class TaskConfig:
                 return False
             try:
                 resolved_user = await self.client.get_users(uname)
-                target_uid = resolved_user.id
+                if isinstance(resolved_user, list):
+                    resolved_user = resolved_user[0] if resolved_user else None
+                if resolved_user is not None:
+                    target_uid = resolved_user.id
             except Exception:
                 for uid_cand, udata in list(user_data.items()):
                     if isinstance(udata, dict):

@@ -25,10 +25,37 @@ def _chat_context(update):
     return chat.id, thread_id
 
 
+def is_owner_id(uid):
+    try:
+        return int(uid) == int(Config.OWNER_ID or 0) and int(uid) != 0
+    except (TypeError, ValueError):
+        return False
+
+
+def is_sudo_id(uid):
+    if is_owner_id(uid) or uid in sudo_users:
+        return True
+    if uid in user_data and user_data[uid].get("SUDO"):
+        return True
+    raw_sudo = getattr(Config, "SUDO_USERS", "")
+    if raw_sudo:
+        if isinstance(raw_sudo, (list, tuple, set)):
+            tokens = raw_sudo
+        else:
+            tokens = str(raw_sudo).replace(",", " ").split()
+        for tok in tokens:
+            try:
+                if int(str(tok).strip()) == int(uid):
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
+
+
 class CustomFilters:
     async def owner_filter(self, _, update):
         user = update.from_user or update.sender_chat
-        return user.id == Config.OWNER_ID
+        return is_owner_id(user.id)
 
     owner = create(owner_filter)
 
@@ -36,7 +63,7 @@ class CustomFilters:
         uid = (update.from_user or update.sender_chat).id
         chat_id, thread_id = _chat_context(update)
         return bool(
-            uid == Config.OWNER_ID
+            is_sudo_id(uid)
             or (
                 uid in user_data
                 and (
@@ -52,7 +79,7 @@ class CustomFilters:
                     or thread_id in user_data[chat_id].get("thread_ids", [])
                 )
             )
-            or uid in sudo_users
+            or is_sudo_id(uid)
             or uid in auth_chats
             or chat_id in auth_chats
             and (
@@ -92,13 +119,7 @@ class CustomFilters:
 
     async def sudo_user(self, _, update):
         user = update.from_user or update.sender_chat
-        uid = user.id
-        return bool(
-            uid == Config.OWNER_ID
-            or uid in user_data
-            and user_data[uid].get("SUDO")
-            or uid in sudo_users
-        )
+        return is_sudo_id(user.id)
 
     sudo = create(sudo_user)
 

@@ -20,7 +20,7 @@ from ..core.plugin_installer import (
 from ..core.plugin_manager import _version_tuple, get_plugin_manager
 from ..helper.ext_utils.bot_utils import new_task
 from ..helper.telegram_helper.button_build import ButtonMaker
-from ..helper.telegram_helper.filters import CustomFilters
+from ..helper.telegram_helper.filters import CustomFilters, is_owner_id, is_sudo_id
 from ..helper.telegram_helper.message_utils import (
     delete_message,
     edit_message,
@@ -50,16 +50,11 @@ MUTATING = OWNER_ONLY | SUDO_ALLOWED
 
 
 def _is_owner(user_id):
-    try:
-        return int(user_id) == int(Config.OWNER_ID or 0)
-    except (TypeError, ValueError):
-        return str(user_id) == str(Config.OWNER_ID)
+    return is_owner_id(user_id)
 
 
 def _is_sudo(user_id):
-    if _is_owner(user_id):
-        return True
-    return user_id in sudo_users or bool(user_data.get(user_id, {}).get("SUDO"))
+    return is_sudo_id(user_id)
 
 
 def _may(user_id, action):

@@ -10,6 +10,7 @@ from ..core.config_manager import Config
 from ..helper.ext_utils.bot_utils import new_task
 from ..helper.ext_utils.status_utils import get_task_by_gid
 from ..helper.telegram_helper.bot_commands import BotCommands
+from ..helper.telegram_helper.filters import is_sudo_id
 from ..helper.telegram_helper.message_utils import send_message
 from ..helper.ext_utils.task_manager import start_dl_from_queued, start_up_from_queued
 
@@ -40,11 +41,7 @@ async def remove_from_queue(_, message):
 • <code>/{BotCommands.ForceStartCommand[0]} GID fu</code> (Force upload only)</blockquote>"""
         await send_message(message, msg)
         return
-    if (
-        Config.OWNER_ID != user_id
-        and task.listener.user_id != user_id
-        and (user_id not in user_data or not user_data[user_id].get("SUDO"))
-    ):
+    if task.listener.user_id != user_id and not is_sudo_id(user_id):
         await send_message(message, "<blockquote>You do not have permission to force start this task!</blockquote>")
         return
     listener = task.listener

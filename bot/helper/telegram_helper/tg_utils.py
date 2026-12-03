@@ -9,6 +9,7 @@ from ..ext_utils.links_utils import encode_slink
 
 from ... import LOGGER, sudo_users, user_data
 from ...core.config_manager import Config
+from .filters import is_sudo_id
 from ...core.tg_client import TgClient
 from ..ext_utils.shortener_utils import short_url
 from ..ext_utils.status_utils import get_readable_time
@@ -196,11 +197,8 @@ async def make_verification_link(user_id, renew=False):
 
 async def verify_token(user_id, button=None):
     button = ButtonMaker() if button is None else button
-    if premium_valid(user_id) or not is_verification_enabled() or bool(
-        user_id == Config.OWNER_ID
-        or user_id in sudo_users
-        or user_id in user_data
-        and (user_data[user_id].get("SUDO") or user_data[user_id].get("is_sudo"))
+    if premium_valid(user_id) or not is_verification_enabled() or is_sudo_id(user_id) or bool(
+        user_id in user_data and user_data[user_id].get("is_sudo")
     ):
         return None, button
     user_data.setdefault(user_id, {})

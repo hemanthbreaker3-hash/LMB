@@ -6,6 +6,7 @@ from pyrogram.errors import FloodWait, RPCError
 
 from .. import auth_chats, sudo_users, user_data
 from ..helper.ext_utils.bot_utils import new_task
+from ..helper.telegram_helper.filters import is_sudo_id
 from ..helper.telegram_helper.message_utils import send_message
 
 
@@ -28,7 +29,7 @@ async def mention_all(_, message):
         is_admin = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
     except RPCError:
         is_admin = False
-    if not is_admin and actor.id not in sudo_users:
+    if not is_admin and not is_sudo_id(actor.id):
         return await send_message(message, "Only a group admin can use /mention.")
 
     target = message.reply_to_message

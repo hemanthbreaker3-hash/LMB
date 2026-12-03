@@ -18,7 +18,7 @@ from bot import (
 )
 from bot.core.config_manager import Config
 from bot.core.tg_client import TgClient
-from bot.helper.telegram_helper.filters import CustomFilters
+from bot.helper.telegram_helper.filters import CustomFilters, is_owner_id, is_sudo_id
 from bot.helper.ext_utils.bot_utils import new_task, safe_int, update_user_ldata
 from bot.helper.ext_utils.db_handler import database
 from bot.helper.telegram_helper.bot_commands import BotCommands
@@ -124,11 +124,7 @@ async def taskm_command(client, message):
         return
 
     user_id = message.from_user.id if message.from_user else 0
-    sudo_users = getattr(Config, "SUDO_USERS", [])
-    if isinstance(sudo_users, str):
-        sudo_users = [int(x.strip()) for x in sudo_users.split(",") if x.strip().isdigit()]
-
-    if user_id != Config.OWNER_ID and user_id not in sudo_users:
+    if not is_sudo_id(user_id):
         await send_message(
             message,
             "<blockquote>The <code>/taskm</code> command is restricted to Owner and Sudo users only!</blockquote>",
@@ -153,11 +149,7 @@ async def taskm_callback(client, query):
     data = query.data.split()
     action = data[1]
 
-    sudo_users = getattr(Config, "SUDO_USERS", [])
-    if isinstance(sudo_users, str):
-        sudo_users = [int(x.strip()) for x in sudo_users.split(",") if x.strip().isdigit()]
-
-    if user_id != Config.OWNER_ID and user_id not in sudo_users:
+    if not is_sudo_id(user_id):
         return await query.answer("This menu is restricted to Owner and Sudo users!", show_alert=True)
 
     if action == "close":
@@ -166,7 +158,7 @@ async def taskm_callback(client, query):
         return
 
     target_user_id = int(data[2]) if len(data) > 2 and data[2].isdigit() else user_id
-    if user_id != target_user_id and user_id != Config.OWNER_ID:
+    if user_id != target_user_id and not is_owner_id(user_id):
         return await query.answer("This menu is not for you!", show_alert=True)
 
     if action == "ref":

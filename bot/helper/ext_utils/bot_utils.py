@@ -427,11 +427,11 @@ def fetch_drive_cat(user_id, force=False):
     return {}
 
 
-async def cmd_exec(cmd, shell=False):
+async def cmd_exec(cmd, shell=False, env=None):
     if shell:
-        proc = await create_subprocess_shell(cmd, stdout=PIPE, stderr=PIPE)
+        proc = await create_subprocess_shell(cmd, stdout=PIPE, stderr=PIPE, env=env)
     else:
-        proc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
+        proc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE, env=env)
     stdout, stderr = await proc.communicate()
     try:
         stdout = stdout.decode().strip()
