@@ -20,6 +20,33 @@ def _bot_id():
     return Config.BOT_TOKEN.split(":", 1)[0]
 
 
+
+_LOCAL_STREAM_FILE = ".streams_store.json"
+
+
+def _local_load():
+    try:
+        from json import load as _jload
+        from os.path import isfile as _isfile
+        if _isfile(_LOCAL_STREAM_FILE):
+            with open(_LOCAL_STREAM_FILE, "r", encoding="utf-8") as fh:
+                data = _jload(fh)
+                if isinstance(data, dict):
+                    return data
+    except Exception:
+        pass
+    return {"streams": {}, "playlists": {}}
+
+
+def _local_save(data):
+    try:
+        from json import dump as _jdump
+        with open(_LOCAL_STREAM_FILE, "w", encoding="utf-8") as fh:
+            _jdump(data, fh)
+    except Exception:
+        pass
+
+
 def _expired(doc):
     exp = doc.get("exp")
     return bool(exp) and time() >= exp
@@ -300,7 +327,6 @@ class DbManager:
             {"$set": {"dump_msg_id": dump_msg_id, "dump_chat": dump_chat}},
         )
 
-    @_safe_db()
     async def add_stream(
         self, token, chat_id, msg_id, poster=None, exp=None, pl=None, pi=0
     ):
@@ -315,11 +341,19 @@ class DbManager:
         if pl:
             doc["pl"] = pl
             doc["pi"] = int(pi)
-        await self.db.streams[_part()].update_one(
-            {"_id": token},
-            {"$set": doc},
-            upsert=True,
-        )
+        if self._return or self.db is None:
+            data = _local_load()
+            data["streams"][token] = doc
+            _local_save(data)
+            return
+        try:
+            await self.db.streams[_part()].update_one({"_id": token}, {"$set": doc}, upsert=True)
+        except Exception as e:
+            LOGGER.warning(f"MongoDB operation add_stream failed ({e}); using local fallback.")
+            data = _local_load()
+            data["streams"][token] = doc
+            _local_save(data)
+        return
 
     @_safe_db(default_return=None)
     async def get_stream_art(self, token):
@@ -352,16 +386,31 @@ class DbManager:
         items = owner.get("items") or []
         return (owner["_id"], items.index(token) if token in items else 0)
 
-    @_safe_db(default_return=None)
     async def find_stream(self, chat_id, msg_id):
-        doc = await self.db.streams[_part()].find_one(
-            {"cid": int(chat_id), "mid": int(msg_id), "exp": {"$exists": False}}
-        )
-        return doc["_id"] if doc else None
+        if not (self._return or self.db is None):
+            try:
+                doc = await self.db.streams[_part()].find_one(
+                    {"cid": int(chat_id), "mid": int(msg_id), "exp": {"$exists": False}}
+                )
+                if doc:
+                    return doc["_id"]
+            except Exception as e:
+                LOGGER.warning(f"MongoDB operation find_stream failed ({e}); checking local fallback.")
+        data = _local_load()
+        for tok, doc in data.get("streams", {}).items():
+            if doc.get("cid") == int(chat_id) and doc.get("mid") == int(msg_id) and not doc.get("exp"):
+                return tok
+        return None
 
-    @_safe_db(default_return=None)
     async def get_stream(self, token):
-        doc = await self.db.streams[_part()].find_one({"_id": token})
+        doc = None
+        if not (self._return or self.db is None):
+            try:
+                doc = await self.db.streams[_part()].find_one({"_id": token})
+            except Exception as e:
+                LOGGER.warning(f"MongoDB operation get_stream failed ({e}); checking local fallback.")
+        if doc is None:
+            doc = _local_load().get("streams", {}).get(token)
         if not doc:
             return None
         if _expired(doc):
@@ -369,9 +418,16 @@ class DbManager:
             return None
         return (doc["cid"], doc["mid"])
 
-    @_safe_db()
     async def rm_stream(self, token):
-        await self.db.streams[_part()].delete_one({"_id": token})
+        data = _local_load()
+        if token in data.get("streams", {}):
+            data["streams"].pop(token, None)
+            _local_save(data)
+        if not (self._return or self.db is None):
+            try:
+                await self.db.streams[_part()].delete_one({"_id": token})
+            except Exception as e:
+                LOGGER.warning(f"MongoDB operation rm_stream failed ({e}).")
 
     @_safe_db()
     async def add_playlist(self, token, name, items, poster=None, exp=None):

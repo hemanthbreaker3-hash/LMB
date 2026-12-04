@@ -999,6 +999,16 @@ class TaskConfig:
                 ):
                     self.up_dest = "mega:"
 
+                _uphoster_names = {
+                    "uphoster", "ddl", "gofile", "gf", "buzzheavier", "bh",
+                    "pixeldrain", "pd", "devuploads", "vikingfile", "gdflix",
+                    "hubcloud", "filepress", "lulustream", "streamtape",
+                    "filemoon", "uploadhub", "filestreams", "terabox", "tbx",
+                }
+                if self.up_dest and not self.is_uphoster:
+                    parts_up = [x.strip().lower() for x in str(self.up_dest).split(",") if x.strip()]
+                    if parts_up and all(x in _uphoster_names for x in parts_up):
+                        self.is_uphoster = True
                 if self.is_uphoster and not self.up_dest:
                     uphoster_service = self.user_dict.get("UPHOSTER_SERVICE", "gofile")
                     services = uphoster_service.split(",")

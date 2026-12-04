@@ -11,7 +11,7 @@ from functools import partial, wraps
 from hashlib import sha256
 from hmac import new as hmac_new
 from os import path as ospath
-from re import compile as re_compile
+from re import compile as re_compile, match as re_match
 from secrets import token_bytes
 
 from aiofiles import open as aiopen

@@ -82,39 +82,7 @@ async def gen_stream_link(chat_id, msg_id):
 
 
 async def _dump_copy(message):
-    dump = Config.LEECH_LOG_CHAT
-    if not dump:
-        return message.chat.id, message.id
-    raw_dump = str(dump).strip()
-    thread_id = None
-    if "|" in raw_dump:
-        raw_chat, raw_thread = raw_dump.split("|", 1)
-        try:
-            thread_id = int(raw_thread.strip())
-        except (TypeError, ValueError):
-            thread_id = None
-    else:
-        raw_chat = raw_dump
-    try:
-        dump_id = int(raw_chat.strip())
-    except (TypeError, ValueError):
-        return message.chat.id, message.id
-    if message.chat.id == dump_id:
-        return dump_id, message.id
-    try:
-        kwargs = {
-            "chat_id": dump_id,
-            "from_chat_id": message.chat.id,
-            "message_id": message.id,
-            "disable_notification": True,
-        }
-        if thread_id:
-            kwargs["message_thread_id"] = thread_id
-        copied = await TgClient.bot.copy_message(**kwargs)
-        return dump_id, copied.id
-    except Exception as e:
-        LOGGER.warning(f"Stream dump copy failed, using source message: {e}")
-        return message.chat.id, message.id
+    return message.chat.id, message.id
 
 
 def parse_stream_args(parts):

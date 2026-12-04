@@ -2204,7 +2204,7 @@ async def send_user_settings(_, message):
             _set_ud(user_id, key, parsed_val)
             updated.append((key, parsed_val))
         if updated:
-            if DATABASE_URL:
+            if Config.DATABASE_URL:
                 await database.update_user_data(user_id)
             summary = "\n".join(
                 f"• <code>{k}</code> → <code>{v if v != '' else 'Cleared'}</code>"

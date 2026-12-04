@@ -556,7 +556,7 @@ class SevenZ:
                         if ospath.isfile(src):
                             zf.write(src, arcname=ospath.basename(src))
                         else:
-                            base_parent = ospath.dirname(src.rstrip(os.sep))
+                            base_parent = ospath.dirname(src.rstrip(ospath.sep))
                             for r, _, fs in walk(src):
                                 for fn in fs:
                                     fp = ospath.join(r, fn)
