@@ -7,7 +7,8 @@ services:
     ports:
       - "${BASE_URL_PORT:-8080}:${BASE_URL_PORT:-8080}"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       BASE_URL_PORT: ${BASE_URL_PORT:-8080}
       CBGRAM_RUST_CORE: ${CBGRAM_RUST_CORE:-1}

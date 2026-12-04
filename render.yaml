@@ -1,14 +1,12 @@
-# Render runs the Telegram bot as a background worker. The website is deployed separately from /vercel.
+# Render deployment blueprint (Docker runtime includes ffmpeg, aria2c, 7z, rclone, qBittorrent, SABnzbd).
 services:
   - type: worker
     name: lmb-bot
-    runtime: python
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: bash start.sh
     plan: starter
-    buildCommand: pip install -r requirements.txt
-    startCommand: python -m bot
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.10.14
       - key: BOT_TOKEN
         sync: false
       - key: OWNER_ID
@@ -20,4 +18,6 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: BASE_URL
+        sync: false
+      - key: USER_SESSION_STRING
         sync: false

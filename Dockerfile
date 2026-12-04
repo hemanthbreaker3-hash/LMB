@@ -29,4 +29,5 @@ RUN apt-get update -qq && apt-get install -y --reinstall \
 
 COPY . .
 
+EXPOSE 8080
 CMD ["bash", "start.sh"]

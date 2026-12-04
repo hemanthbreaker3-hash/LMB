@@ -92,17 +92,23 @@ Set user preferences directly from chat without navigating menus:
 
 ## Deployment
 
-### Docker Compose (Recommended)
+LMB supports Docker, VPS, Heroku, Koyeb, Render, Railway, and CapRover out of the box:
 
-```bash
-docker compose up -d --build
-```
+| Platform | Configuration / Entry Point | Command |
+| :--- | :--- | :--- |
+| **Docker Compose** | `docker-compose.yml` + `Dockerfile` | `docker compose up -d --build` |
+| **VPS (Ubuntu/Debian)** | `deploy.vps` / `deploy-user.vps` | `bash deploy.vps` |
+| **Heroku (Container)** | `heroku.yml` + `Procfile` + `app.json` | `bash deploy-heroku.sh YOUR_APP_NAME` |
+| **Koyeb** | `koyeb.yaml` + `Dockerfile` | Deploy via Koyeb CLI or GitHub (`koyeb.yaml`) |
+| **Render** | `render.yaml` + `Dockerfile` | Connect repo as Render Blueprint (`render.yaml`) |
+| **Railway** | `railway.toml` + `Dockerfile` | `railway up` or connect GitHub repo |
+| **CapRover** | `captain-definition` + `Dockerfile` | Deploy tarball or Git repo via CapRover |
 
-### VPS Quick Setup
-
-```bash
-bash deploy.vps
-```
+### Required Environment / Config Variables
+- `BOT_TOKEN` — Telegram bot token from `@BotFather`
+- `OWNER_ID` — Your numeric Telegram user ID
+- `TELEGRAM_API` & `TELEGRAM_HASH` — From `my.telegram.org`
+- `DATABASE_URL` — MongoDB URI (recommended for persistent settings & task limits)
 
 ### Performance Environment Defaults (`start.sh`)
 

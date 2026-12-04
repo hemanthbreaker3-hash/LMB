@@ -1,6 +1,6 @@
 {
-  "name": "VIDEO-TOOL Telegram Bot",
-  "description": "Container-based Telegram download and media processing bot.",
+  "name": "LMB — Telegram Leech & Mirror Bot",
+  "description": "High-speed Telegram Leech & Mirror Bot powered by cbgram + cbcrypto with multi-cloud, debrid, and media tools.",
   "stack": "container",
   "formation": {
     "worker": {
@@ -10,7 +10,7 @@
   },
   "env": {
     "BOT_TOKEN": {
-      "description": "Telegram bot token from BotFather. Keep this secret.",
+      "description": "Telegram bot token from @BotFather.",
       "required": true
     },
     "OWNER_ID": {
@@ -22,11 +22,31 @@
       "required": true
     },
     "TELEGRAM_HASH": {
-      "description": "Telegram API hash from my.telegram.org. Keep this secret.",
+      "description": "Telegram API hash from my.telegram.org.",
       "required": true
     },
     "DATABASE_URL": {
-      "description": "Recommended: MongoDB connection string for persistent settings.",
+      "description": "MongoDB connection string for persistent settings and tasks.",
+      "required": false
+    },
+    "USER_SESSION_STRING": {
+      "description": "Pyrogram/cbgram user session string for >2 GiB leech uploads.",
+      "required": false
+    },
+    "BASE_URL": {
+      "description": "Public URL for web selector and streaming.",
+      "required": false
+    },
+    "LEECH_LOG_CHAT": {
+      "description": "Chat ID for bot leech dump routing.",
+      "required": false
+    },
+    "GDRIVE_ID": {
+      "description": "Default Google Drive folder or Team Drive ID.",
+      "required": false
+    },
+    "RCLONE_PATH": {
+      "description": "Default Rclone remote:path upload destination.",
       "required": false
     }
   }
