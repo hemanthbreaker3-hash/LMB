@@ -537,6 +537,7 @@
             inset: 0;
         }
 
+        movi-player,
         video-player,
         video-minimal-skin {
             display: block;
@@ -544,10 +545,12 @@
             height: 100%;
         }
 
+        movi-player,
         video-player {
             position: relative;
         }
 
+        .shell movi-player,
         .shell video {
             display: block;
             width: 100%;
@@ -1041,6 +1044,7 @@
                 border-radius: 14px;
             }
 
+            movi-player,
             video-player {
                 --media-scale-unit: 13px;
             }
@@ -2414,17 +2418,9 @@
                 bindMedia(vid, false);
                 vid.addEventListener("error", function () {
                     el("loading").classList.add("gone");
-                    var e = vid.error;
-                    if (e && e.code === 4) {
-                        stall("Switching decoder",
-                            "This browser cannot decode the file natively. Loading "
-                            + "the advanced decoder.");
-                        startLibmedia(Math.max(0, vid.currentTime || 0));
-                    } else {
-                        stall("Playback stopped",
-                            "The connection dropped or the link expired. Reload " +
-                            "the page, or pick a player below.");
-                    }
+                    stall("Playback stopped",
+                        "The connection dropped or the link expired. Reload " +
+                        "the page, or pick a player below.");
                 });
 
                 var _attachMovi = function () {

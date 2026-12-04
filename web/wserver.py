@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager
 from logging import INFO, WARNING, FileHandler, StreamHandler, basicConfig, getLogger
 
 from aioaria2 import Aria2HttpClient
+from aiohttp import ClientTimeout
 from aiohttp.client_exceptions import ClientError
 from aioqbt.client import create_client
 from fastapi import FastAPI, Request, HTTPException
@@ -202,7 +203,7 @@ async def lifespan(app: FastAPI):
         qbittorrent = await create_client("http://localhost:8090/api/v2/")
     except Exception as e:
         LOGGER.warning(f"Qbittorrent connection failed in lifespan: {e}")
-    http_session = ClientSession(auto_decompress=True)
+    http_session = ClientSession(auto_decompress=True, timeout=ClientTimeout(total=None, sock_connect=15, sock_read=120))
     yield
     if aria2:
         try:
