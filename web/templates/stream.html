@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="referrer" content="no-referrer">
     <meta name="theme-color" content="#000003">
-    <title>Stream · HTR-X</title>
+    <title>Stream · LMB</title>
     <link rel="icon"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22.5' fill='%23F5F7FF'/%3E%3Cpath d='M 19.4 42.6 C 20.0 55.4 22.4 66.4 29.8 68.3 C 37.0 70.1 43.2 61.0 45.2 48.8 C 47.5 61.0 53.4 66.6 61.0 68.3 C 68.6 70.0 75.6 55.5 80.6 35.3' fill='none' stroke='%233D87FF' stroke-width='11.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,6 +15,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Tektur:wght@500;600;700&display=swap"
         rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/movi-player/dist/element.global.js"></script>
     <style>
         @property --ang {
             syntax: '<angle>';
@@ -1103,7 +1104,7 @@
                     d="M 19.4 42.6 C 20.0 55.4 22.4 66.4 29.8 68.3 C 37.0 70.1 43.2 61.0 45.2 48.8 C 47.5 61.0 53.4 66.6 61.0 68.3 C 68.6 70.0 75.6 55.5 80.6 35.3"
                     fill="none" stroke="#3D87FF" stroke-width="11.1" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span class="wordmark"><a href="/">HTR-X</a></span>
+            <span class="wordmark"><a href="/">LMB</a></span>
             <span class="now" id="now"></span>
         </header>
     </div>
@@ -1113,12 +1114,8 @@
             <div class="frame" id="frame">
                 <div class="shell">
                     <div class="fill">
-                        <video-player>
-                            <video-minimal-skin>
-                                <video id="player" playsinline webkit-playsinline preload="metadata"></video>
-                            </video-minimal-skin>
-                            <div class="subs" id="subs"><span id="subsText"></span></div>
-                        </video-player>
+                        <movi-player id="player" controls playsinline preload="auto" style="width:100%;height:100%;display:block;--movi-accent:#3D87FF;--movi-bg:#000003;"></movi-player>
+                        <div class="subs" id="subs"><span id="subsText"></span></div>
                     </div>
                     <div class="stall">
                         <div class="stall-box" id="stallText"></div>
@@ -1666,7 +1663,7 @@
 
             function fatal(head, body) {
                 el("root").innerHTML = '<div class="err"><h2></h2><p></p>' +
-                    '<a class="btn primary" href="/">Back to HTR-X</a></div>';
+                    '<a class="btn primary" href="/">Back to LMB</a></div>';
                 el("root").querySelector("h2").textContent = head;
                 el("root").querySelector("p").textContent = body;
             }
@@ -2294,6 +2291,11 @@
                     q.rate = m.playbackRate;
                     savePrefs(q);
                 });
+                ["loadedmetadata", "loadeddata", "canplay", "playing"].forEach(function (evt) {
+                    m.addEventListener(evt, function () {
+                        el("loading").classList.add("gone");
+                    });
+                });
                 m.addEventListener("loadedmetadata", function () {
                     el("loading").classList.add("gone");
                     if (metaShown) return;
@@ -2343,7 +2345,7 @@
                     if (vid && !vid.paused) return;
                     document.documentElement.style.setProperty(
                         "--art", 'url("' + POSTER + '")');
-                    if (vid && vid.tagName.toLowerCase() === "video") {
+                    if (vid) {
                         vid.setAttribute("poster", POSTER);
                     }
                 };
@@ -2369,10 +2371,33 @@
                 }
             }
 
+            function scrubMoviBranding() {
+                try {
+                    var p = el("player");
+                    if (!p || !p.shadowRoot) return;
+                    var walker = document.createTreeWalker(p.shadowRoot, NodeFilter.SHOW_TEXT, null, false);
+                    var n;
+                    while ((n = walker.nextNode())) {
+                        if (/movi[-\s]?player/i.test(n.nodeValue)) {
+                            n.nodeValue = n.nodeValue.replace(/movi[-\s]?player/gi, "LMB");
+                        }
+                    }
+                    p.shadowRoot.querySelectorAll("[title],[aria-label]").forEach(function (node) {
+                        ["title", "aria-label"].forEach(function (attr) {
+                            var v = node.getAttribute(attr);
+                            if (v && /movi[-\s]?player/i.test(v)) {
+                                node.setAttribute(attr, v.replace(/movi[-\s]?player/gi, "LMB"));
+                            }
+                        });
+                    });
+                } catch (_) {}
+            }
+            setInterval(scrubMoviBranding, 800);
+
             function start(info) {
                 FILE = info.name || "Untitled";
                 MIME = info.mime || "";
-                document.title = FILE + " · HTR-X";
+                document.title = FILE + " · LMB";
                 el("title").textContent = FILE;
                 el("title").title = FILE;
                 el("now").textContent = FILE;
@@ -2386,7 +2411,7 @@
                 if (MIME) addMeta(MIME);
                 wireNav(info.playlist);
 
-                bindMedia(vid, true);
+                bindMedia(vid, false);
                 vid.addEventListener("error", function () {
                     el("loading").classList.add("gone");
                     var e = vid.error;
@@ -2402,14 +2427,22 @@
                     }
                 });
 
-                if (nativeHopeless()) {
-                    lmLog("native cannot open " + MIME + ", decoding directly");
-                    warmDecoder();
-                    el("loadingText").textContent = "Starting the decoder";
-                    startLibmedia(0);
+                var _attachMovi = function () {
+                    if (typeof scrubMoviBranding === "function") scrubMoviBranding();
+                    try {
+                        if (vid && vid.shadowRoot && !vid._lmbObserver) {
+                            vid._lmbObserver = new MutationObserver(scrubMoviBranding);
+                            vid._lmbObserver.observe(vid.shadowRoot, { childList: true, subtree: true, characterData: true });
+                        }
+                    } catch (_) {}
+                    if (MIME) vid.setAttribute("type", MIME);
+                    vid.setAttribute("src", STREAM);
+                    try { vid.src = STREAM; } catch (_) {}
+                };
+                if (window.customElements && customElements.whenDefined) {
+                    customElements.whenDefined("movi-player").then(_attachMovi).catch(_attachMovi);
                 } else {
-                    vid.setAttribute("type", MIME);
-                    vid.src = STREAM;
+                    _attachMovi();
                 }
 
                 setTimeout(function () {

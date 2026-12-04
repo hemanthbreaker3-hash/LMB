@@ -545,7 +545,7 @@ class YtDlp(TaskListener):
             from ..helper.video_utils.selector import SelectMode
             self.vidMode = await SelectMode(self, False).get_buttons()
             if not self.vidMode or getattr(self, "is_cancelled", False):
-                await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
+                await send_message(self.message, "<blockquote>LMBs cancelled or timed out; download was not started.</blockquote>")
                 await self.remove_from_same_dir()
                 await delete_links(self.message)
                 return

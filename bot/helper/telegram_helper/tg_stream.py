@@ -92,32 +92,34 @@ _PROFILE_CACHE = {}
 
 def profile(name):
     if not _PROFILE_CACHE:
-        bulk_window = max(4, min(16, int(Config.STREAM_PIPELINE or 8) * 2))
+        pool_count = max(1, min(8, len(TgClient.stream_bots) or len(TgClient.helper_bots) or 1))
+        play_window = max(16, min(32, int(Config.STREAM_PIPELINE or 16)))
+        bulk_window = max(24, min(48, int(Config.STREAM_PIPELINE or 16) * 2))
         bulk_chunk = max(MIN_ALIGN, min(MAX_CHUNK, int(Config.STREAM_CHUNK or MB)))
         for p in (
             StreamProfile(
                 name="playback",
-                first_chunk=32 * KB,
-                max_chunk=512 * KB,
-                window=4,
-                clients=1,
-                invoke_timeout=8.0,
+                first_chunk=256 * KB,
+                max_chunk=MAX_CHUNK,
+                window=play_window,
+                clients=pool_count,
+                invoke_timeout=15.0,
                 sleep_threshold=0,
-                cdn=False,
-                max_per_client=max(1, int(Config.STREAM_PER_CLIENT or 6)),
-                retries=2,
+                cdn=True,
+                max_per_client=max(16, int(Config.STREAM_PER_CLIENT or 16)),
+                retries=4,
             ),
             StreamProfile(
                 name="bulk",
                 first_chunk=bulk_chunk,
                 max_chunk=bulk_chunk,
                 window=bulk_window,
-                clients=4,
-                invoke_timeout=15.0,
+                clients=pool_count,
+                invoke_timeout=20.0,
                 sleep_threshold=10,
                 cdn=True,
-                max_per_client=2,
-                retries=2,
+                max_per_client=max(24, int(Config.STREAM_PER_CLIENT or 24)),
+                retries=4,
             ),
         ):
             _PROFILE_CACHE[p.name] = p

@@ -1143,7 +1143,7 @@ def _build_settings_mode_ui(uid: int):
         f"<b>⚙️ /tmv Settings Mode</b>\n\n"
         f"<blockquote>"
         f"• <b>Active Mode:</b> <b>{'Independent' if mode == 'independent' else 'User Settings'}</b>\n\n"
-        f"• <b>Independent:</b> Configure a complete, isolated set of settings (Leech, Mirror, Uphoster, Video Tools, FFmpeg, Metadata, and more) dedicated to <code>/tmv</code>.\n"
+        f"• <b>Independent:</b> Configure a complete, isolated set of settings (Leech, Mirror, Uphoster, LMBs, FFmpeg, Metadata, and more) dedicated to <code>/tmv</code>.\n"
         f"• <b>User Settings:</b> Automatically use your main <code>/{BotCommands.UserSetCommand[0]}</code> configuration for all <code>/tmv</code> tasks."
         f"</blockquote>"
     )

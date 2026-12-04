@@ -660,7 +660,7 @@ async def get_user_settings(from_user, stype="main"):
         buttons.data_button("☁️ Mirror Settings", f"{_cb_prefix()} {user_id} mirror")
         buttons.data_button("📦 Leech Settings", f"{_cb_prefix()} {user_id} leech")
         buttons.data_button("🎬 ENC & COM & WATERMARK", f"{_cb_prefix()} {user_id} enc_com_wm")
-        buttons.data_button("🎬 Video Tools", f"{_cb_prefix()} {user_id} vtools")
+        buttons.data_button("🎬 LMBs", f"{_cb_prefix()} {user_id} vtools")
         buttons.data_button("🌐 Uphoster Settings", f"{_cb_prefix()} {user_id} uphoster")
         buttons.data_button("🎞️ FF Media Settings", f"{_cb_prefix()} {user_id} ffset")
         buttons.data_button(

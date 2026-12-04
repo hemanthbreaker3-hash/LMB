@@ -1716,7 +1716,7 @@ async def apply_thumbnail_watermark(thumb_path: str, user_dict: dict) -> str:
 
 
 class FFProgress:
-    """Progress reader for Video Tools ffmpeg commands that report on stderr."""
+    """Progress reader for LMBs ffmpeg commands that report on stderr."""
     def __init__(self):
         self.is_cancel = False
         self._duration = 0
