@@ -176,7 +176,11 @@ class Mirror(TaskListener):
             "-bt": False,
             "-ut": False,
             "-ad": False,
+            "-bh": False,
             "-tb": False,
+            "-zim": False,
+            "-zipimages": False,
+            "-mv": False,
             "-ses": False,
             "-yt": False,
             "-vt": False,
@@ -196,6 +200,7 @@ class Mirror(TaskListener):
             "-n": "",
             "-id": "",
             "-m": "",
+            "-sd": "",
             "-meta": "",
             "-up": "",
             "-ud": "",
@@ -268,6 +273,17 @@ class Mirror(TaskListener):
             await send_message(self.message, "<blockquote>FFmpeg commands are currently disabled.</blockquote>")
             return
 
+        if Config.DISABLE_TORRENTS and (
+            self.is_qbit
+            or (isinstance(args.get("link"), str) and (args["link"].startswith("magnet:") or args["link"].lower().endswith(".torrent")))
+        ):
+            await send_message(self.message, "<blockquote>Torrent downloads are currently disabled.</blockquote>")
+            return
+
+        if Config.DISABLE_MEGA and isinstance(args.get("link"), str) and is_mega_link(args["link"]):
+            await send_message(self.message, "<blockquote>Mega downloads are currently disabled.</blockquote>")
+            return
+
         self.select = args["-s"]
         self.seed = args["-d"]
         if args.get("-id") and not await self.assign_task_user(args["-id"]):
@@ -300,7 +316,14 @@ class Mirror(TaskListener):
         self.thumbnail_layout = args["-tl"]
         self.as_doc = args["-doc"]
         self.as_med = args["-med"]
+        if not args["-m"] and args.get("-sd"):
+            args["-m"] = args["-sd"]
         self.folder_name = f"/{args['-m']}".rstrip("/") if len(args["-m"]) > 0 else ""
+        self.buzzheavier = args["-bh"]
+        if self.buzzheavier and not self.up_dest:
+            self.up_dest = "buzzheavier"
+        self.zip_images = bool(args["-zim"] or args["-zipimages"])
+        self.merge_videos = args["-mv"]
         self.bot_trans = args["-bt"]
         self.user_trans = args["-ut"]
         self.is_alldebrid = args["-ad"]

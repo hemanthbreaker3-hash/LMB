@@ -29,7 +29,7 @@ Reply to the first link or file with:
 
 Works together with <code>-m</code>, <code>-vt</code>, and <code>-ht</code> so every sibling task shares the same folder / merge / trim settings."""
 
-same_dir = """<b>📁 Same-Folder / Merge Group:</b> -m
+same_dir = """<b>📁 Same-Folder / Merge Group:</b> -m / -sd
 
 Combine multiple links or files into one output folder. Works with <code>-i</code>, <code>-b</code>, and <code>-ht</code>.
 
@@ -66,7 +66,7 @@ upload = """<b>Upload Destination:</b> -up
 • Drive ID: <code>-up Gdrive_id</code>
 • Telegram Chat: <code>-up id/@username</code> or <code>-up id/@username|topic_id</code>
 
-Use <b>mrcc:</b> for user rclone config or <b>mtp:</b> for user gdrive token.</blockquote>"""
+Use <b>mrcc:</b> for user rclone config, <b>mtp:</b> for user gdrive token, or <b>mt:</b> auto-prefix.</blockquote>"""
 
 user_download = """<b>User Account Download:</b>
 
@@ -259,6 +259,31 @@ track_manager_help = """<b>Audio & Subtitle Track Manager:</b> -tm
 • Use <b>Apply to All</b> to match tracks by detected language and reuse selection/order, metadata edits, and default/forced choices across files.
 • Changes are remuxed without re-encoding; press <b>Done</b> to apply or <b>Cancel</b> to keep the source unchanged.</blockquote>"""
 
+
+buzzheavier_arg = """<b>BuzzHeavier Upload:</b> -bh
+
+<code>/cmd link -bh</code>
+
+<blockquote>Routes finished download directly to BuzzHeavier (using configured <code>BUZZHEAVIER_API</code> / <code>BUZZHEAVIER_ACCOUNT_ID</code> / <code>BUZZHEAVIER_FOLDER_ID</code>).</blockquote>"""
+
+zip_images_arg = """<b>Zip Images Only:</b> -zim / -zipimages
+
+<code>/cmd link -zim</code>
+
+<blockquote>Packs all image files in the task folder into <code>Images.zip</code> while keeping videos and other files normal.</blockquote>"""
+
+merge_videos_arg = """<b>Merge Videos:</b> -mv
+
+<code>/cmd -i 3 -m Pack -mv</code>
+
+<blockquote>Automatically merges multiple video files in the folder into a single <code>.mkv</code> via FFmpeg concat before upload.</blockquote>"""
+
+user_dumps_arg = """<b>Selective Dump Routing:</b> -ud
+
+<code>/cmd link -ud name1,name2</code> or <code>-ud all</code>
+
+<blockquote>Selects which configured user dump destinations receive the leeched files.</blockquote>"""
+
 MIRROR_HELP_DICT = {
     "main": mirror,
     "New-Name": new_name,
@@ -291,7 +316,11 @@ MIRROR_HELP_DICT = {
     "Metadata": metadata,
     "HLS-to-MP4": hls_help,
     "AllDebrid": alldebrid_arg,
+    "BuzzHeavier": buzzheavier_arg,
     "Seedr": seedr_arg,
+    "Zip-Images": zip_images_arg,
+    "Merge-Videos": merge_videos_arg,
+    "User-Dumps": user_dumps_arg,
 }
 
 CLONE_HELP_DICT = {

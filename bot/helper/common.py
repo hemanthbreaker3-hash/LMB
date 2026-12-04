@@ -364,6 +364,9 @@ class TaskConfig:
         self.is_alldebrid = False
         self._alldebrid_magnet_id = 0
         self.equal_splits = False
+        self.buzzheavier = False
+        self.zip_images = False
+        self.merge_videos = False
         self.transmission_mode = "bot"
         self.extract = False
         self.compress = False
@@ -453,7 +456,15 @@ class TaskConfig:
 
         self.mode = (in_mode, out_mode)
 
+    @staticmethod
+    def _normalize_mt_prefix(val):
+        if isinstance(val, str) and val.startswith("mt:"):
+            rest = val[3:]
+            return f"mrcc:{rest}" if ":" in rest else f"mtp:{rest}"
+        return val
+
     def get_token_path(self, dest):
+        dest = self._normalize_mt_prefix(dest)
         if dest.startswith("mtp:"):
             return f"tokens/{self.user_id}.pickle"
         elif dest.startswith("sa:") or (
@@ -464,6 +475,7 @@ class TaskConfig:
             return "token.pickle"
 
     def get_config_path(self, dest):
+        dest = self._normalize_mt_prefix(dest)
         return (
             f"rclone/{self.user_id}.conf" if dest.startswith("mrcc:") else "rclone.conf"
         )
@@ -752,6 +764,12 @@ class TaskConfig:
         return True
 
     async def before_start(self):
+        if isinstance(self.link, str) and self.link.startswith("mt:"):
+            self.link = self._normalize_mt_prefix(self.link)
+        if isinstance(self.up_dest, str) and self.up_dest.startswith("mt:"):
+            self.up_dest = self._normalize_mt_prefix(self.up_dest)
+        if self.buzzheavier and not self.up_dest:
+            self.up_dest = "buzzheavier"
         raw_swap = (
             self.name_swap
             or self.user_dict.get("NAME_SWAP")
@@ -2346,6 +2364,38 @@ class TaskConfig:
             with suppress(Exception):
                 await remove(img_path)
 
+        return dl_path
+
+    async def proceed_zip_images(self, dl_path, gid):
+        if not dl_path or not await aiopath.exists(dl_path) or await aiopath.isfile(dl_path):
+            return dl_path
+        image_exts = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".avif", ".heic", ".heif"}
+        img_files = []
+        for dirpath, _, files in await sync_to_async(walk, dl_path, topdown=False):
+            for file_ in files:
+                if ospath.splitext(file_)[1].lower() in image_exts:
+                    img_files.append(ospath.join(dirpath, file_))
+        if not img_files:
+            return dl_path
+        out_zip = ospath.join(dl_path, "Images.zip")
+        if await aiopath.exists(out_zip):
+            out_zip = ospath.join(dl_path, f"Images_{gid[:6]}.zip")
+        import zipfile
+        def _pack_images(files_list, dst_zip, base_dir):
+            with zipfile.ZipFile(dst_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                for fp in sorted(files_list):
+                    zf.write(fp, arcname=ospath.relpath(fp, base_dir))
+        try:
+            await sync_to_async(_pack_images, img_files, out_zip, dl_path)
+            if await aiopath.exists(out_zip) and await get_path_size(out_zip) > 0:
+                for fp in img_files:
+                    try:
+                        await remove(fp)
+                    except Exception:
+                        pass
+                LOGGER.info(f"Packed {len(img_files)} images into {out_zip}")
+        except Exception as e:
+            LOGGER.error(f"proceed_zip_images failed: {e}")
         return dl_path
 
     async def proceed_compress(self, dl_path, gid):
