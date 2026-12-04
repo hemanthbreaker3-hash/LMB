@@ -199,11 +199,28 @@ async def get_fid(ci, client, chat_id, msg_id, force=False):
         hit = _fid_cache.get(key)
         if hit and not force and monotonic() - hit[1] < _FID_TTL:
             return hit[0]
-        msg = await client.get_messages(chat_id, msg_id)
+        msg = None
+        last_err = None
+        for probe_client in (client, TgClient.bot if client is not TgClient.bot else None):
+            if probe_client is None:
+                continue
+            try:
+                msg = await probe_client.get_messages(chat_id, msg_id)
+                if msg is not None and not getattr(msg, "empty", False):
+                    break
+            except Exception as e:
+                last_err = e
+                continue
         if msg is None or getattr(msg, "empty", False):
             _fid_cache.pop(key, None)
-            raise StreamGone(f"msg {msg_id} missing from {chat_id}")
-        media = media_of(msg)
+            if last_err is not None:
+                LOGGER.warning(f"get_fid failed for {chat_id}/{msg_id}: {last_err}")
+            raise StreamGone(f"msg {msg_id} missing or inaccessible in {chat_id}")
+        try:
+            media = media_of(msg)
+        except ValueError as e:
+            _fid_cache.pop(key, None)
+            raise StreamGone(str(e)) from None
         fid = FileId.decode(media.file_id)
         fid.file_size = getattr(media, "file_size", 0)
         fid.mime_type = getattr(media, "mime_type", "") or ""
@@ -288,7 +305,7 @@ class StreamPool:
             cand = [
                 i
                 for i in clients
-                if i > 0
+                if i >= 0
                 and self._cooldown.get(i, 0) < now
                 and loads.get(i, 0) < prof.max_per_client
             ]

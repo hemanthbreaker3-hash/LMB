@@ -252,6 +252,9 @@ async def _meta(request):
         raise web.HTTPNotFound(text="file is gone") from None
     except NoClientAvailable as e:
         raise web.HTTPServiceUnavailable(text=str(e)) from None
+    except Exception as e:
+        LOGGER.error(f"stream meta error for {cid}/{mid}: {e}", exc_info=True)
+        raise web.HTTPBadGateway(text=f"stream meta unavailable: {e}") from None
     mime = info["mime"]
     info["playable"] = mime.startswith(_PLAYABLE)
     try:
@@ -278,6 +281,9 @@ async def _serve(request, kind):
             raise web.HTTPNotFound(text="file is gone") from None
         except NoClientAvailable as e:
             raise web.HTTPServiceUnavailable(text=str(e)) from None
+        except Exception as e:
+            LOGGER.error(f"stream HEAD error for {cid}/{mid}: {e}", exc_info=True)
+            raise web.HTTPBadGateway(text=f"stream unavailable: {e}") from None
         return web.Response(
             status=200,
             headers={
@@ -299,6 +305,12 @@ async def _serve(request, kind):
         raise web.HTTPServiceUnavailable(text=str(e), headers={"Retry-After": "10"})
     except StreamAbort as e:
         raise web.HTTPBadGateway(text=str(e)) from None
+    except Exception as e:
+        LOGGER.error(f"open_stream error for {cid}/{mid}: {e}", exc_info=True)
+        raise web.HTTPBadGateway(text=f"stream open failed: {e}") from None
+    if not st.size or st.size <= 0:
+        await st._release()
+        raise web.HTTPNotFound(text="empty media")
 
     rng = parse_range(request.headers.get("Range"), st.size)
     if rng is None:
