@@ -201,9 +201,11 @@ async def _resolve(request):
 
 def _disposition(name, inline):
     kind = "inline" if inline else "attachment"
-    if not name:
+    clean = (name or ("LMB_Download" if not inline else "")).replace('"', "").replace("\r", "").replace("\n", "").strip()
+    if not clean:
         return kind
-    return f"{kind}; filename*=UTF-8''{quote(name, safe='')}"
+    ascii_name = clean.encode("ascii", "ignore").decode("ascii").strip() or "LMB_Download"
+    return f'{kind}; filename="{ascii_name}"; filename*=UTF-8''{quote(clean, safe="")}'
 
 
 async def _neighbours(token):
@@ -288,11 +290,13 @@ async def _serve(request, kind):
             status=200,
             headers={
                 "Content-Length": str(info["size"]),
-                "Content-Type": info["mime"] or "application/octet-stream",
+                "Content-Type": (info["mime"] or "application/octet-stream") if inline else "application/octet-stream",
                 "Accept-Ranges": "bytes",
                 "Content-Disposition": _disposition(info["name"], inline),
                 "Cache-Control": "private, max-age=86400, immutable",
                 "ETag": f'"{info["unique_id"]}"',
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Expose-Headers": "Content-Length, Content-Range, Content-Disposition, Accept-Ranges",
             },
         )
 
@@ -327,11 +331,14 @@ async def _serve(request, kind):
     start, end = rng if partial else (0, st.size - 1)
 
     headers = {
-        "Content-Type": st.mime or "application/octet-stream",
+        "Content-Type": (st.mime or "application/octet-stream") if inline else "application/octet-stream",
         "Content-Length": str(end - start + 1),
         "Accept-Ranges": "bytes",
         "Content-Disposition": _disposition(st.name, inline),
         "Cache-Control": "private, max-age=86400, immutable",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Length, Content-Range, Content-Disposition, Accept-Ranges",
+        "X-Accel-Buffering": "no",
     }
     if st.unique_id:
         headers["ETag"] = f'"{st.unique_id}"'
@@ -770,6 +777,11 @@ async def start_stream_server():
                 wserver.STREAM_BASE = f"http://127.0.0.1:{port}"
             except Exception as sync_error:
                 LOGGER.warning(f"Could not update frontend stream URL: {sync_error}")
+        try:
+            with open("/tmp/lmb_stream_port.txt", "w") as _pf:
+                _pf.write(str(port))
+        except Exception:
+            pass
         LOGGER.info(f"Stream server listening on 127.0.0.1:{port}")
     except Exception as e:
         if _runner is not None:
