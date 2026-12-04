@@ -143,6 +143,10 @@ class GalleryDL(TaskListener):
         self.folder_name = f"/{args['-m']}".rstrip("/") if len(args["-m"]) > 0 else ""
         self.bot_trans = args["-bt"]
         self.user_trans = args["-ut"]
+        if meta := args.get("-meta"):
+            self.metadata_dict = self.metadata_processor.merge_dicts(
+                self.default_metadata_dict, self.metadata_processor.parse_string(meta)
+            )
 
         is_bulk = args["-b"]
 

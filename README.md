@@ -20,7 +20,7 @@ A production-ready, high-throughput Telegram Leech & Mirror Bot powered by **cbg
 | :--- | :--- |
 | **Mirror** | `/mirror` (`/m`), `/qbmirror` (`/qm`), `/jdmirror` (`/jm`), `/nzbmirror` (`/nm`), `/ytdl` (`/y`), `/gallerydl` (`/gdl`) |
 | **Leech** | `/leech` (`/l`), `/qbleech` (`/ql`), `/jdleech` (`/jl`), `/nzbleech` (`/nl`), `/ytdlleech` (`/yl`), `/gallerydlleech` (`/gdlleech`) |
-| **Cloud & Tools** | `/clone`, `/count`, `/del`, `/mediainfo`, `/tmv`, `/join`, `/stream`, `/slink` |
+| **Cloud & Tools** | `/clone`, `/count`, `/del`, `/mediainfo`, `/tmv`, `/join`, `/stream` (`/sl`, `/dl`), `/slink` |
 | **Settings & Admin** | `/usetting` (`/us`), `/bsetting` (`/bs`), `/status`, `/cancel`, `/cancelall`, `/shell`, `/exec`, `/restart`, `/update` |
 
 > All commands respect `CMD_SUFFIX` when configured.

@@ -2576,6 +2576,63 @@ class TaskConfig:
             return ospath.dirname(dl_path)
         return dl_path
 
+    async def proceed_merge_videos(self, dl_path, gid, custom_name=""):
+        if not dl_path or not await aiopath.exists(dl_path):
+            return dl_path
+        work_dir = ospath.dirname(dl_path) if self.is_file else dl_path
+        all_files = []
+        if self.is_file:
+            all_files.append(dl_path)
+        if await aiopath.isdir(work_dir):
+            for dirpath, _, files in await sync_to_async(walk, work_dir, topdown=False):
+                for file_ in files:
+                    fp = ospath.join(dirpath, file_)
+                    if fp not in all_files:
+                        all_files.append(fp)
+
+        video_exts = (".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v", ".ts", ".3gp")
+        v_files = []
+        for fp in all_files:
+            if ospath.splitext(fp)[1].lower() in video_exts or (await get_document_type(fp))[0]:
+                v_files.append(fp)
+
+        def _nat_key(text):
+            return [int(c) if c.isdigit() else c.lower() for c in re.split(r"(\d+)", text)]
+
+        v_files.sort(key=lambda x: _nat_key(ospath.basename(x)))
+        if len(v_files) < 2:
+            LOGGER.info("Merge videos (-mv) skipped: found %d video(s), need >= 2.", len(v_files))
+            return dl_path
+
+        out_base = custom_name or self.name or ospath.basename(v_files[0])
+        out_base = ospath.splitext(out_base)[0] if ospath.splitext(out_base)[1].lower() in video_exts else out_base
+        if not out_base:
+            out_base = "Merged_Video"
+        out_filename = f"{out_base}.mkv"
+        output_file = ospath.join(work_dir, out_filename)
+        if output_file in v_files:
+            out_filename = f"{out_base}_merged.mkv"
+            output_file = ospath.join(work_dir, out_filename)
+
+        self.name = out_filename
+        ffmpeg = FFMpeg(self)
+        async with task_dict_lock:
+            task_dict[self.mid] = FFmpegStatus(self, ffmpeg, gid, "Merge")
+
+        LOGGER.info("Merging %d videos (-mv) into %s via FFmpeg concat", len(v_files), output_file)
+        self.progress = True
+        res = await ffmpeg.merge_tracks(v_files, [], [], output_file, gid)
+        if res and await aiopath.exists(output_file) and await get_path_size(output_file) > 0:
+            save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
+            if not save_files:
+                for vf in v_files:
+                    if vf != output_file:
+                        with suppress(Exception):
+                            await remove(vf)
+            self.is_file = True
+            return output_file
+        return dl_path
+
     async def proceed_merge(self, dl_path, gid, custom_name=""):
         all_files = []
         if self.is_file:

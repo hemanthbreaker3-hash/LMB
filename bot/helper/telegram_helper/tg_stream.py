@@ -252,7 +252,11 @@ class StreamPool:
     def resolve(self):
         if TgClient.stream_bots:
             return dict(TgClient.stream_bots), TgClient.stream_loads, True
-        return dict(TgClient.helper_bots), get_global_work_loads(), False
+        if TgClient.helper_bots:
+            return dict(TgClient.helper_bots), get_global_work_loads(), False
+        if TgClient.bot:
+            return {0: TgClient.bot}, {0: 0}, False
+        return {}, {}, False
 
     def ensure_pool(self, clients):
         if self._pool is None or self._clients.keys() != clients.keys():

@@ -109,7 +109,7 @@ class Clone(TaskListener):
 
         if args.get("-id") and not await self.assign_task_user(args["-id"]):
             return
-        self.up_dest = args["-up"]
+        self.up_dest = self._normalize_mt_prefix(args["-up"])
         self.category = args["-gc"]
         self.rc_flags = args["-rcf"]
         self.link = args["link"]

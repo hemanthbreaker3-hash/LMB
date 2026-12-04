@@ -889,15 +889,17 @@ class TaskListener(TaskConfig):
         # and BEFORE compress / split / upload.
         if getattr(self, "auto_merge", False) or getattr(self, "manual_merge", False) or getattr(self, "merge_videos", False):
             LOGGER.info(
-                "Merge after process (before upload): path=%s name=%s",
+                "Merge after process (before upload): path=%s name=%s mv=%s",
                 up_path,
                 getattr(self, "merge_custom_name", "") or self.name,
+                getattr(self, "merge_videos", False),
             )
-            up_path = await self._postprocess_or_keep(
-                "Merge",
-                self.proceed_merge(up_path, gid, getattr(self, "merge_custom_name", "")),
-                up_path,
+            merge_coro = (
+                self.proceed_merge_videos(up_path, gid, getattr(self, "merge_custom_name", ""))
+                if getattr(self, "merge_videos", False)
+                else self.proceed_merge(up_path, gid, getattr(self, "merge_custom_name", ""))
             )
+            up_path = await self._postprocess_or_keep("Merge", merge_coro, up_path)
             if self.is_cancelled or not up_path:
                 return
             self.is_file = await aiopath.isfile(up_path)

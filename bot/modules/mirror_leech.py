@@ -1118,6 +1118,11 @@ class Mirror(TaskListener):
             "as_med": self.as_med,
             "compress": self.compress,
             "extract": self.extract,
+            "join": self.join,
+            "split_ext_suffix": self.split_ext_suffix,
+            "buzzheavier": getattr(self, "buzzheavier", False),
+            "zip_images": getattr(self, "zip_images", False),
+            "merge_videos": getattr(self, "merge_videos", False),
             "name": self.name,
             "custom_name": getattr(self, "custom_name", ""),
             "folder_name": self.folder_name,
@@ -1210,6 +1215,11 @@ class Mirror(TaskListener):
                     sub_task.as_med = self.as_med
                     sub_task.compress = self.compress
                     sub_task.extract = self.extract
+                    sub_task.join = self.join
+                    sub_task.split_ext_suffix = self.split_ext_suffix
+                    sub_task.buzzheavier = getattr(self, "buzzheavier", False)
+                    sub_task.zip_images = getattr(self, "zip_images", False)
+                    sub_task.merge_videos = getattr(self, "merge_videos", False)
                     sub_task.vt_requested = getattr(self, "vt_requested", False)
                     sub_task.vt_mode = getattr(self, "vt_mode", None)
                     if getattr(self, "vidMode", None):

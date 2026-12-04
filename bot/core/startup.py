@@ -462,6 +462,10 @@ async def load_configurations():
             LOGGER.error(f"Failed to configure qBittorrent: {e}")
         await TorrentManager._auth_qbit()
 
+    from ..helper.ext_utils.tunnel_monitor import apply_tunnel_url_once
+
+    await apply_tunnel_url_once()
+
     PORT = getenv("PORT", "") or getenv("BASE_URL_PORT", "") or str(getattr(Config, "BASE_URL_PORT", "") or "8080")
     if PORT:
         access_pwd = getenv("WEB_ACCESS_PASSWORD", "") or Config.WEB_ACCESS_PASSWORD
@@ -484,6 +488,4 @@ async def load_configurations():
 
         spawn_stream_server()
 
-    from ..helper.ext_utils.tunnel_monitor import apply_tunnel_url_once
 
-    await apply_tunnel_url_once()

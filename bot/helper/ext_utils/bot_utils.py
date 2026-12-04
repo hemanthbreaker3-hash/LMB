@@ -232,7 +232,12 @@ def _is_link_token(token):
     low = t.lower()
     if low in ("rcl", "gdl") or "://" in low:
         return True
-    if low.startswith(("http://", "https://", "magnet:", "tg://", "ftp://", "ftps://", "mega:", "www.")):
+    if low.startswith((
+        "http://", "https://", "magnet:", "tg://", "ftp://", "ftps://", "mega:", "www.",
+        "mtp:", "tp:", "sa:", "mrcc:", "mt:",
+    )):
+        return True
+    if re_match(r"^[a-zA-Z][a-zA-Z0-9_.-]*:(?:/|\S+)", t):
         return True
     return False
 
@@ -279,6 +284,8 @@ def arg_parser(items, arg_base):
         "-zim",
         "-zipimages",
         "-mv",
+        "-ses",
+        "-tb",
     }
     always_bool_flags = {
         "-s",
@@ -308,6 +315,8 @@ def arg_parser(items, arg_base):
         "-zim",
         "-zipimages",
         "-mv",
+        "-ses",
+        "-tb",
     }
     optional_val_bool_flags = {"-e", "-z", "-b", "-d", "-sv", "-ss"}
 
@@ -378,7 +387,15 @@ def arg_parser(items, arg_base):
                             arg_base[part] = " ".join(sub_list)
                             i += len(sub_list)
                     else:
-                        arg_base[part] = " ".join(sub_list)
+                        joined = " ".join(sub_list)
+                        if (
+                            part not in ("-opt", "-ff")
+                            and len(joined) >= 2
+                            and joined[0] == joined[-1]
+                            and joined[0] in ('"', "'")
+                        ):
+                            joined = joined[1:-1]
+                        arg_base[part] = joined
                         i += len(sub_list)
                 elif part in bool_arg_set:
                     arg_base[part] = True

@@ -73,7 +73,7 @@ cd "$APP_DIR"
 # shellcheck disable=SC1091
 source ./.cdmlx-user.env
 export PYTHONUNBUFFERED=1
-exec "$APP_DIR/venv/bin/python" -u -m bot "$@"
+exec bash "$APP_DIR/start.sh" "$@"
 RUN
 chmod 700 run-user.sh
 # Restart any previous user-mode instance owned by this account, then start one.
