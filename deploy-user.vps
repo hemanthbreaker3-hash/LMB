@@ -1,37 +1,115 @@
 #!/usr/bin/env bash
+# Non-root / user-local LMB deployment (never uses sudo).
 set -Eeuo pipefail
 APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$APP_DIR"
 fail(){ echo "ERROR: $*" >&2; exit 1; }
+info(){ echo "[LMB-nonroot] $*"; }
+
 sed -i 's/\r$//' start.sh deploy.vps deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
 chmod +x start.sh deploy.vps deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
-[[ -f config.py ]] || fail "config.py is missing from $APP_DIR"
+
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p "$HOME/.local/bin"
+
 [[ -f requirements.txt ]] || fail "requirements.txt is missing from $APP_DIR"
+[[ -f config.py ]] || printf '# LMB config (environment variables in .env / shell take precedence)\n' > config.py
+
 PYTHON="$(command -v python3 || true)"
 [[ -n "$PYTHON" ]] || fail "python3 is unavailable. Ask the VPS administrator to provide Python 3 and venv support."
-# Resolve config.py values without executing it as shell. Existing caller exports win.
+
+# Load config.py -> .env -> exported shell variables (exported shell vars always win).
 while IFS=$'\t' read -r key value; do
   [[ -n "$key" ]] || continue
-  if [[ ! -v "$key" ]]; then printf -v "$key" '%s' "$value"; export "$key"; fi
+  if [[ ! -v "$key" || -z "${!key:-}" ]]; then
+    printf -v "$key" '%s' "$value"
+    export "$key"
+  fi
 done < <("$PYTHON" - <<'PYCFG'
-import runpy, os, shlex
-try: ns=runpy.run_path('config.py')
-except Exception as e: raise SystemExit(f'Cannot load config.py: {e}')
-for k,v in ns.items():
- if k.isupper() and not k.startswith('__') and v is not None:
-  if isinstance(v,(dict,list,tuple)): v=repr(v)
-  print(k+'\t'+str(v).replace('\\','\\\\').replace('\t','\\t').replace('\n','\\n'))
+import json, pathlib, re, runpy
+
+values = {}
+cfg_path = pathlib.Path('config.py')
+if cfg_path.exists():
+    try:
+        ns = runpy.run_path(str(cfg_path))
+        for k, v in ns.items():
+            if k.isupper() and not k.startswith('__') and v is not None:
+                if isinstance(v, (dict, list, tuple)):
+                    values[k] = repr(v)
+                elif isinstance(v, bool):
+                    values[k] = 'True' if v else 'False'
+                else:
+                    values[k] = str(v)
+    except Exception as e:
+        raise SystemExit(f'Cannot load config.py: {e}')
+
+env_path = pathlib.Path('.env')
+if env_path.exists():
+    for raw in env_path.read_text(encoding='utf-8', errors='ignore').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[7:].lstrip()
+        if '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key, value = key.strip(), value.strip()
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key):
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            if value[0] == '"':
+                try:
+                    value = json.loads(value)
+                except Exception:
+                    value = value[1:-1]
+            else:
+                value = value[1:-1]
+        if str(value).strip() != '' or key == 'CMD_SUFFIX':
+            values[key] = str(value)
+
+for k, v in sorted(values.items()):
+    print(k + '\t' + str(v).replace('\\', '\\\\').replace('\t', '\\t').replace('\n', '\\n'))
 PYCFG
 )
-: "${BOT_TOKEN:?ERROR: Set/export BOT_TOKEN or configure it in config.py}"
+
+# Normalize common env aliases.
+if [[ -z "${TELEGRAM_API:-}" ]]; then
+  TELEGRAM_API="${API_ID:-${APP_ID:-}}"
+  export TELEGRAM_API
+fi
+if [[ -z "${TELEGRAM_HASH:-}" && -n "${API_HASH:-}" ]]; then
+  export TELEGRAM_HASH="$API_HASH"
+fi
+if [[ -z "${DATABASE_URL:-}" ]]; then
+  DATABASE_URL="${MONGODB_URI:-${DATABASE_URI:-}}"
+  export DATABASE_URL
+fi
+if [[ -z "${BASE_URL_PORT:-}" && -n "${PORT:-}" ]]; then
+  export BASE_URL_PORT="$PORT"
+fi
+if [[ -z "${CMD_SUFFIX:-}" && -n "${cmd_suffix:-}" ]]; then
+  export CMD_SUFFIX="$cmd_suffix"
+fi
+
+: "${BOT_TOKEN:?ERROR: Set/export BOT_TOKEN or configure it in config.py or .env}"
+: "${TELEGRAM_API:?ERROR: Set/export TELEGRAM_API (or API_ID) or configure it in config.py or .env}"
+: "${TELEGRAM_HASH:?ERROR: Set/export TELEGRAM_HASH (or API_HASH) or configure it in config.py or .env}"
+: "${OWNER_ID:?ERROR: Set/export OWNER_ID or configure it in config.py or .env}"
 if [[ "$BOT_TOKEN" != *:* ]]; then fail "BOT_TOKEN does not look valid"; fi
-if [[ ! -x venv/bin/python ]]; then "$PYTHON" -m venv venv || fail "Could not create venv. Python venv/ensurepip may need administrator installation."; fi
+
+if [[ ! -x venv/bin/python ]]; then
+  "$PYTHON" -m venv venv || fail "Could not create venv. Python venv/ensurepip may need administrator installation."
+fi
+
 venv/bin/python -m pip install --upgrade pip setuptools wheel
 venv/bin/python -m pip install -r requirements.txt
 venv/bin/python -m pip uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro >/dev/null 2>&1 || true
 PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 venv/bin/python -m pip install --upgrade 'cbgram[fast]' cbcrypto imdbinfo pycountry aiofiles pyyaml 'numpy>=1.26,<3'
 venv/bin/python -m pip install --upgrade --pre 'yt-dlp[default,curl-cffi]' yt-dlp-ejs
 venv/bin/python -m pip install --upgrade 'bgutil-ytdlp-pot-provider==2.0.2' || echo 'WARNING: optional PO-token plugin could not be installed.' >&2
+
 venv/bin/python - <<'PY_DEPENDENCY_PREFLIGHT'
 import importlib
 for module in ("numpy", "PIL", "aiofiles", "imdbinfo", "yaml"):
@@ -39,45 +117,116 @@ for module in ("numpy", "PIL", "aiofiles", "imdbinfo", "yaml"):
 print("Core + IMDb/MediaInfo Python dependency preflight: OK")
 PY_DEPENDENCY_PREFLIGHT
 venv/bin/python -m py_compile config.py
-mkdir -p downloads thumbnails tokens rclone cookies Images configs/sabnzbd
+
+mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/sabnzbd logs
+chmod 700 .sessions 2>/dev/null || true
+
+# Install user-local cloudflared (no sudo) if missing so start.sh can auto-generate trycloudflare BASE_URL.
+if ! command -v cloudflared >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  ARCH="$(uname -m || true)"
+  CF_ARCH=""
+  case "$ARCH" in
+    x86_64|amd64) CF_ARCH="amd64" ;;
+    aarch64|arm64) CF_ARCH="arm64" ;;
+    armv7l|armhf) CF_ARCH="arm" ;;
+  esac
+  if [[ -n "$CF_ARCH" ]]; then
+    info "Installing user-local cloudflared into $HOME/.local/bin (no sudo)..."
+    curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" -o "$HOME/.local/bin/cloudflared" && \
+      chmod +x "$HOME/.local/bin/cloudflared" || rm -f "$HOME/.local/bin/cloudflared"
+  fi
+fi
+
 # Persist values in a private shell-compatible environment file for restart commands.
 venv/bin/python - <<'PYENV'
-import os, runpy, shlex
-from pathlib import Path
-ns=runpy.run_path('config.py')
-keys={k for k in ns if k.isupper() and not k.startswith('__')}
-keys.update(('BOT_TOKEN','OWNER_ID','TELEGRAM_API','TELEGRAM_HASH','DATABASE_URL','CMD_SUFFIX','START_REPO_URL','START_REPO_BUTTON','START_UPDATE_URL','START_UPDATE_BUTTON','START_DEV_URL','START_DEV_BUTTON'))
-lines=[]
+import json, os, pathlib, re, runpy, shlex
+
+ns = {}
+try:
+    ns = runpy.run_path('config.py')
+except Exception:
+    ns = {}
+
+env_vals = {}
+env_path = pathlib.Path('.env')
+if env_path.exists():
+    for raw in env_path.read_text(encoding='utf-8', errors='ignore').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[7:].lstrip()
+        if '=' not in line:
+            continue
+        k, v = line.split('=', 1)
+        k, v = k.strip(), v.strip()
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', k):
+            continue
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+            if v[0] == '"':
+                try:
+                    v = json.loads(v)
+                except Exception:
+                    v = v[1:-1]
+            else:
+                v = v[1:-1]
+        env_vals[k] = str(v)
+
+keys = {k for k in ns if k.isupper() and not k.startswith('__')}
+keys.update(env_vals.keys())
+keys.update((
+    'BOT_TOKEN', 'OWNER_ID', 'TELEGRAM_API', 'TELEGRAM_HASH', 'DATABASE_URL',
+    'USER_SESSION_STRING', 'AUTHORIZED_CHATS', 'SUDO_USERS', 'LEECH_LOG_CHAT',
+    'LEECH_DUMP_CHAT', 'BASE_URL', 'BASE_URL_PORT', 'CMD_SUFFIX',
+    'START_REPO_URL', 'START_REPO_BUTTON', 'START_UPDATE_URL', 'START_UPDATE_BUTTON',
+    'START_DEV_URL', 'START_DEV_BUTTON',
+    'CBGRAM_RUST_CORE', 'CBGRAM_UVLOOP', 'CBGRAM_MAX_CONCURRENT', 'CBGRAM_WORKERS', 'CBGRAM_SESSION_DIR',
+    'BOT_THREAD_POOL_SIZE', 'BOT_HARD_TASK_LIMIT',
+))
+
+lines = []
 for k in sorted(keys):
- v=os.environ.get(k)
- if v is None:
-  v=ns.get(k)
- if v is None: continue
- if isinstance(v,(dict,list,tuple)): v=repr(v)
- lines.append(f'export {k}={shlex.quote(str(v))}')
-p=Path('.cdmlx-user.env'); p.write_text('\n'.join(lines)+'\n',encoding='utf-8'); p.chmod(0o600)
+    v = os.environ.get(k)
+    if v is None or (str(v).strip() == '' and k != 'CMD_SUFFIX'):
+        v = env_vals.get(k)
+    if v is None:
+        v = ns.get(k)
+    if v is None:
+        continue
+    if isinstance(v, (dict, list, tuple)):
+        v = repr(v)
+    elif isinstance(v, bool):
+        v = 'True' if v else 'False'
+    lines.append(f'export {k}={shlex.quote(str(v))}')
+
+p = pathlib.Path('.cdmlx-user.env')
+p.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+p.chmod(0o600)
 PYENV
+
 # Check core external programs; don't pretend user mode can apt-install them.
 missing=()
 for cmd in ffmpeg aria2c 7z rclone mediainfo; do command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd"); done
 if ((${#missing[@]})); then
   echo "WARNING: system tools not found: ${missing[*]}"
-  echo "The VPS administrator may need to install these tools; this script cannot use apt without root."
+  echo "The VPS administrator may need to install these tools; non-root mode cannot use apt/sudo."
 fi
+
 cat > run-user.sh <<'RUN'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$APP_DIR"
-[[ -f .cdmlx-user.env ]] || { echo 'Run ./one-click-deploy.sh first.' >&2; exit 1; }
+export PATH="$HOME/.local/bin:$PATH"
+[[ -f .cdmlx-user.env ]] || { echo 'Run ./deploy-user.vps (or ACCESS=nonroot ./deploy.vps) first.' >&2; exit 1; }
 # shellcheck disable=SC1091
 source ./.cdmlx-user.env
 export PYTHONUNBUFFERED=1
 exec bash "$APP_DIR/start.sh" "$@"
 RUN
 chmod 700 run-user.sh
+
 # Restart any previous user-mode instance owned by this account, then start one.
-mkdir -p logs
 if [[ -f .cdmlx-user.pid ]] && kill -0 "$(cat .cdmlx-user.pid)" 2>/dev/null; then
   kill "$(cat .cdmlx-user.pid)" || true
   sleep 2
@@ -86,7 +235,7 @@ nohup ./run-user.sh >> logs/user-bot.log 2>&1 </dev/null &
 echo $! > .cdmlx-user.pid
 sleep 5
 if kill -0 "$(cat .cdmlx-user.pid)" 2>/dev/null; then
-  echo 'User-local deployment launched.'
+  echo 'User-local deployment launched (non-root mode, no sudo used).'
   echo "PID: $(cat .cdmlx-user.pid)"
   echo 'Logs: tail -f logs/user-bot.log'
   echo 'Stop: kill "$(cat .cdmlx-user.pid)"'

@@ -97,7 +97,8 @@ LMB supports Docker, VPS, Heroku, Koyeb, Render, Railway, and CapRover out of th
 | Platform | Configuration / Entry Point | Command |
 | :--- | :--- | :--- |
 | **Docker Compose** | `docker-compose.yml` + `Dockerfile` | `docker compose up -d --build` |
-| **VPS (Ubuntu/Debian)** | `deploy.vps` / `deploy-user.vps` | `bash deploy.vps` |
+| **VPS (Ubuntu/Debian, sudo)** | `deploy.vps` (`export ACCESS=sudo`) | `export ACCESS=sudo && ./deploy.vps` |
+| **VPS (Non-root / no sudo)** | `deploy.vps` / `deploy-user.vps` (`export ACCESS=nonroot`) | `export ACCESS=nonroot && ./deploy.vps` |
 | **Heroku (Container)** | `heroku.yml` + `Procfile` + `app.json` | `bash deploy-heroku.sh YOUR_APP_NAME` |
 | **Koyeb** | `koyeb.yaml` + `Dockerfile` | Deploy via Koyeb CLI or GitHub (`koyeb.yaml`) |
 | **Render** | `render.yaml` + `Dockerfile` | Connect repo as Render Blueprint (`render.yaml`) |
