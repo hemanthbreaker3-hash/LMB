@@ -15,7 +15,6 @@ from ..helper.ext_utils.bot_utils import (
     COMMAND_USAGE,
     arg_parser,
     build_multi_options,
-    parse_yt_opt,
     new_task,
     sync_to_async,
 )
@@ -336,10 +335,6 @@ class YtDlp(TaskListener):
             "-bt": False,
             "-ut": False,
             "-vt": False,
-            "-bh": False,
-            "-zim": False,
-            "-zipimages": False,
-            "-mv": False,
             "-as": False,
             "-audosplit": False,
             "-trackmanager": False,
@@ -351,7 +346,6 @@ class YtDlp(TaskListener):
             "-sp": 0,
             "link": "",
             "-m": "",
-            "-sd": "",
             "-meta": "",
             "-opt": {},
             "-n": "",
@@ -408,7 +402,9 @@ class YtDlp(TaskListener):
             LOGGER.error(e)
 
         try:
-            opt = parse_yt_opt(args["-opt"]) if args["-opt"] else {}
+            opt = literal_eval(args["-opt"]) if args["-opt"] else {}
+            if not isinstance(opt, dict):
+                raise ValueError("yt-dlp options must be a dict")
         except Exception as e:
             LOGGER.error(e)
             opt = {}
@@ -451,14 +447,7 @@ class YtDlp(TaskListener):
         self.thumbnail_layout = args["-tl"]
         self.as_doc = args["-doc"]
         self.as_med = args["-med"]
-        if not args["-m"] and args.get("-sd"):
-            args["-m"] = args["-sd"]
         self.folder_name = f"/{args['-m']}".rstrip("/") if len(args["-m"]) > 0 else ""
-        self.buzzheavier = args["-bh"]
-        if self.buzzheavier and not self.up_dest:
-            self.up_dest = "buzzheavier"
-        self.zip_images = bool(args["-zim"] or args["-zipimages"])
-        self.merge_videos = args["-mv"]
         self.bot_trans = args["-bt"]
         self.user_trans = args["-ut"]
         self.metadata_dict = self.default_metadata_dict.copy()
@@ -545,7 +534,7 @@ class YtDlp(TaskListener):
             from ..helper.video_utils.selector import SelectMode
             self.vidMode = await SelectMode(self, False).get_buttons()
             if not self.vidMode or getattr(self, "is_cancelled", False):
-                await send_message(self.message, "<blockquote>LMBs cancelled or timed out; download was not started.</blockquote>")
+                await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
                 await self.remove_from_same_dir()
                 await delete_links(self.message)
                 return

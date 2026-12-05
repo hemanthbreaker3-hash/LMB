@@ -22,7 +22,6 @@ from contextlib import asynccontextmanager
 from logging import INFO, WARNING, FileHandler, StreamHandler, basicConfig, getLogger
 
 from aioaria2 import Aria2HttpClient
-from aiohttp import ClientTimeout
 from aiohttp.client_exceptions import ClientError
 from aioqbt.client import create_client
 from fastapi import FastAPI, Request, HTTPException
@@ -203,7 +202,7 @@ async def lifespan(app: FastAPI):
         qbittorrent = await create_client("http://localhost:8090/api/v2/")
     except Exception as e:
         LOGGER.warning(f"Qbittorrent connection failed in lifespan: {e}")
-    http_session = ClientSession(auto_decompress=True, timeout=ClientTimeout(total=None, sock_connect=15, sock_read=120))
+    http_session = ClientSession(auto_decompress=True)
     yield
     if aria2:
         try:
@@ -702,27 +701,6 @@ def _stream_offline():
     )
 
 
-def _stream_base():
-    try:
-        with open("/tmp/lmb_stream_port.txt") as _pf:
-            p = _pf.read().strip()
-            if p.isdigit():
-                return f"http://127.0.0.1:{p}"
-    except Exception:
-        pass
-    return STREAM_BASE
-
-
-async def _get_http_session():
-    global http_session
-    if http_session is None or http_session.closed:
-        http_session = ClientSession(
-            auto_decompress=True,
-            timeout=ClientTimeout(total=None, sock_connect=15, sock_read=120),
-        )
-    return http_session
-
-
 async def stream_proxy(
     token: str, request: Request, upstream_path: str, params: dict = None
 ):
@@ -736,11 +714,10 @@ async def stream_proxy(
         headers["If-Range"] = inm
     headers["X-Viewer"] = _client_ip(request)
 
-    session = await _get_http_session()
     try:
-        upstream = await session.request(
+        upstream = await http_session.request(
             request.method,
-            f"{_stream_base()}{upstream_path}/{token}",
+            f"{STREAM_BASE}{upstream_path}/{token}",
             headers=headers,
             params=params or None,
             allow_redirects=False,
@@ -755,8 +732,6 @@ async def stream_proxy(
     out.setdefault("Cache-Control", "private, max-age=86400, immutable")
     out["Referrer-Policy"] = "no-referrer"
     out["X-Content-Type-Options"] = "nosniff"
-    out["Access-Control-Allow-Origin"] = "*"
-    out["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Content-Disposition, Accept-Ranges"
 
     if request.method == "HEAD" or upstream.status in (204, 304, 416):
         body = await upstream.read()
@@ -769,7 +744,7 @@ async def stream_proxy(
 
     async def _pump():
         try:
-            async for chunk in upstream.content.iter_chunked(1048576):
+            async for chunk in upstream.content.iter_chunked(262144):
                 yield chunk
         finally:
             upstream.release()
@@ -802,7 +777,7 @@ async def playlist_api(token: str, request: Request):
     if not _SAFE_TOKEN.match(token or ""):
         raise HTTPException(status_code=404, detail="Unknown link")
     try:
-        async with (await _get_http_session()).get(f"{_stream_base()}/_playlist/{token}") as upstream:
+        async with http_session.get(f"{STREAM_BASE}/_playlist/{token}") as upstream:
             body = await upstream.read()
             cache = upstream.headers.get("Cache-Control", "no-store")
             tag = upstream.headers.get("ETag")
@@ -828,8 +803,8 @@ async def poster_route(token: str, request: Request):
     if tag := request.headers.get("if-none-match"):
         forward["If-None-Match"] = tag
     try:
-        async with (await _get_http_session()).get(
-            f"{_stream_base()}/_poster/{token}", headers=forward
+        async with http_session.get(
+            f"{STREAM_BASE}/_poster/{token}", headers=forward
         ) as upstream:
             status = upstream.status
             body = b""
@@ -886,8 +861,8 @@ async def subs_route(token: str, track: str, request: Request):
         forward["If-None-Match"] = tag
 
     try:
-        upstream = await (await _get_http_session()).get(
-            f"{_stream_base()}/_subs/{token}/{idx}", headers=forward
+        upstream = await http_session.get(
+            f"{STREAM_BASE}/_subs/{token}/{idx}", headers=forward
         )
     except ClientError as e:
         raise _stream_offline() from e
@@ -924,7 +899,7 @@ async def tracks_route(token: str, request: Request):
     if not _SAFE_TOKEN.match(token or ""):
         raise HTTPException(status_code=404, detail="Unknown link")
     try:
-        async with (await _get_http_session()).get(f"{_stream_base()}/_tracks/{token}") as upstream:
+        async with http_session.get(f"{STREAM_BASE}/_tracks/{token}") as upstream:
             body = await upstream.read()
             cache = upstream.headers.get("Cache-Control", "no-store")
             tag = upstream.headers.get("ETag")
@@ -946,7 +921,7 @@ async def stream_meta(token: str, request: Request):
     if not _SAFE_TOKEN.match(token or ""):
         raise HTTPException(status_code=404, detail="Unknown link")
     try:
-        async with (await _get_http_session()).get(f"{_stream_base()}/_meta/{token}") as upstream:
+        async with http_session.get(f"{STREAM_BASE}/_meta/{token}") as upstream:
             body = await upstream.read()
             status = upstream.status
     except ClientError as e:

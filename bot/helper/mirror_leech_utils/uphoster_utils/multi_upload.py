@@ -37,10 +37,6 @@ SERVICE_MAP = {
     "uploadhub": HttpApiUpload,
     "filestreams": HttpApiUpload,
     "terabox": HttpApiUpload,
-    "tbx": HttpApiUpload,
-    "bh": BuzzHeavierUpload,
-    "gf": GoFileUpload,
-    "pd": PixelDrainUpload,
 }
 
 
@@ -62,8 +58,7 @@ class MultiUphosterUpload:
             uploader_cls = SERVICE_MAP.get(service)
             if uploader_cls:
                 proxy = ProxyListener(self, service)
-                if service == "tbx": service = "terabox"
-                if service in {"gdflix","hubcloud","filepress","lulustream","streamtape","filemoon","uploadhub","filestreams","terabox","tbx"}:
+                if service in {"gdflix","hubcloud","filepress","lulustream","streamtape","filemoon","uploadhub","filestreams","terabox"}:
                     self.uploaders.append(
                         uploader_cls(proxy, path, self.folder_name, service=service)
                     )

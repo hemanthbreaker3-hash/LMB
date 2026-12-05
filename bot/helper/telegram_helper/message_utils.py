@@ -477,57 +477,18 @@ async def get_tg_link_message(link, range_mode="normal", user_id=None, user_dict
     )
 
 
-_RICH_SESSION = None
-_RICH_COOLDOWN = {}
-_RICH_SUPPORTED = True
-
-
-class _RichTransientError(RuntimeError):
-    pass
-
-
-async def _get_rich_session():
-    global _RICH_SESSION
-    if _RICH_SESSION is None or _RICH_SESSION.closed:
-        connector = aiohttp.TCPConnector(limit=16, ttl_dns_cache=300)
-        timeout = aiohttp.ClientTimeout(total=30, connect=10)
-        _RICH_SESSION = aiohttp.ClientSession(connector=connector, timeout=timeout)
-    return _RICH_SESSION
-
-
 async def _rich_api(method, payload):
     """Call Telegram Bot API Rich Messages methods (Bot API 10.1+)."""
-    from time import monotonic as _monotonic
     token = Config.BOT_TOKEN
-    global _RICH_SUPPORTED
-    if not _RICH_SUPPORTED:
-        raise _RichTransientError("Rich API unsupported on this Bot API server")
     if not token:
         raise RuntimeError("BOT_TOKEN is not configured")
-    chat_key = str(payload.get("chat_id", ""))
-    until = _RICH_COOLDOWN.get(chat_key, 0.0)
-    now = _monotonic()
-    if until > now:
-        raise _RichTransientError(f"Rich API cooling down for {until - now:.1f}s")
     url = f"https://api.telegram.org/bot{token}/{method}"
-    session = await _get_rich_session()
-    try:
+    timeout = aiohttp.ClientTimeout(total=20)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(url, json=payload) as response:
             data = await response.json(content_type=None)
-    except (TimeoutError, aiohttp.ClientError) as e:
-        raise _RichTransientError(str(e) or type(e).__name__) from e
     if not data.get("ok"):
-        desc = data.get("description", f"{method} failed")
-        code = data.get("error_code")
-        if code == 429:
-            retry = float((data.get("parameters") or {}).get("retry_after") or 5)
-            if chat_key:
-                _RICH_COOLDOWN[chat_key] = _monotonic() + retry + 0.5
-            raise _RichTransientError(desc)
-        if code == 404 or "not found" in desc.lower() or "rich_message" in desc.lower():
-            _RICH_SUPPORTED = False
-            raise _RichTransientError(desc)
-        raise RuntimeError(desc)
+        raise RuntimeError(data.get("description", f"{method} failed"))
     return data.get("result")
 
 
@@ -610,10 +571,8 @@ async def _send_rich_status(chat_id, text, markup=None, reply_to=None):
             message.text = text
             return message
         raise RuntimeError("Telegram sent the rich status message but it could not be fetched")
-    except _RichTransientError as e:
-        LOGGER.debug("Rich status send skipped (%s); using HTML fallback", e)
-    except Exception as e:
-        LOGGER.warning("Rich status send failed (%s); trying the regular HTML message API", e)
+    except Exception:
+        LOGGER.warning("Rich status send failed; trying the regular HTML message API", exc_info=True)
         # If Rich Message sending succeeded but the client could not fetch the Message,
         # remove that copy before sending the compatibility fallback.
         if sent_id is not None:
@@ -646,12 +605,19 @@ async def _edit_rich_status(message, text, markup=None):
         if keyboard:
             payload["reply_markup"] = keyboard
         await _rich_api("editMessageText", payload)
+        try:
+            updated = await TgClient.bot.get_messages(int(message.chat.id), int(message.id))
+        except Exception:
+            # The API edit already succeeded. Keep the existing object usable by callers.
+            message.text = text
+            return message
+        if updated and not getattr(updated, "empty", False):
+            updated.text = text
+            return updated
         message.text = text
         return message
-    except _RichTransientError as e:
-        LOGGER.debug("Rich status edit skipped (%s); using HTML fallback", e)
-    except Exception as e:
-        LOGGER.warning("Rich status edit failed (%s); trying a regular HTML edit", e)
+    except Exception:
+        LOGGER.warning("Rich status edit failed; trying a regular HTML edit", exc_info=True)
 
     try:
         updated = await edit_message(message, text, markup)
