@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Non-root / user-local LMB deployment (never uses sudo).
+# Non-root / user-local LMB VPS deployment (never uses sudo).
 set -Eeuo pipefail
 APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$APP_DIR"
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 info(){ echo "[LMB-nonroot] $*"; }
+warn(){ echo "[WARN] $*" >&2; }
 
 sed -i 's/\r$//' start.sh deploy.vps deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
 chmod +x start.sh deploy.vps deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
@@ -16,7 +17,7 @@ mkdir -p "$HOME/.local/bin"
 [[ -f config.py ]] || printf '# LMB config (environment variables in .env / shell take precedence)\n' > config.py
 
 PYTHON="$(command -v python3 || true)"
-[[ -n "$PYTHON" ]] || fail "python3 is unavailable. Ask the VPS administrator to provide Python 3 and venv support."
+[[ -n "$PYTHON" ]] || fail "python3 is unavailable. Ask the VPS administrator to provide Python 3."
 
 # Load config.py -> .env -> exported shell variables (exported shell vars always win).
 while IFS=$'\t' read -r key value; do
@@ -99,8 +100,19 @@ fi
 : "${OWNER_ID:?ERROR: Set/export OWNER_ID or configure it in config.py or .env}"
 if [[ "$BOT_TOKEN" != *:* ]]; then fail "BOT_TOKEN does not look valid"; fi
 
+# Create Python venv without sudo (with automatic virtualenv.pyz fallback if python3-venv is missing).
 if [[ ! -x venv/bin/python ]]; then
-  "$PYTHON" -m venv venv || fail "Could not create venv. Python venv/ensurepip may need administrator installation."
+  if ! "$PYTHON" -m venv venv 2>/dev/null; then
+    rm -rf venv
+    info "python3-venv/ensurepip missing; bootstrapping venv via virtualenv.pyz..."
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL https://bootstrap.pypa.io/virtualenv.pyz -o /tmp/lmb-virtualenv.pyz || fail "Could not download virtualenv.pyz."
+      "$PYTHON" /tmp/lmb-virtualenv.pyz venv || fail "Could not create Python venv without root."
+      rm -f /tmp/lmb-virtualenv.pyz
+    else
+      fail "Could not create venv and curl is unavailable for virtualenv.pyz fallback."
+    fi
+  fi
 fi
 
 venv/bin/python -m pip install --upgrade pip setuptools wheel
@@ -108,7 +120,7 @@ venv/bin/python -m pip install -r requirements.txt
 venv/bin/python -m pip uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro >/dev/null 2>&1 || true
 PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 venv/bin/python -m pip install --upgrade 'cbgram[fast]' cbcrypto imdbinfo pycountry aiofiles pyyaml 'numpy>=1.26,<3'
 venv/bin/python -m pip install --upgrade --pre 'yt-dlp[default,curl-cffi]' yt-dlp-ejs
-venv/bin/python -m pip install --upgrade 'bgutil-ytdlp-pot-provider==2.0.2' || echo 'WARNING: optional PO-token plugin could not be installed.' >&2
+venv/bin/python -m pip install --upgrade 'bgutil-ytdlp-pot-provider==2.0.2' || warn 'Optional PO-token plugin could not be installed.'
 
 venv/bin/python - <<'PY_DEPENDENCY_PREFLIGHT'
 import importlib
@@ -121,25 +133,78 @@ venv/bin/python -m py_compile config.py
 mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/sabnzbd logs
 chmod 700 .sessions 2>/dev/null || true
 
-# Install user-local cloudflared (no sudo) if missing so start.sh can auto-generate trycloudflare BASE_URL.
-if ! command -v cloudflared >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+# Install missing user-local static tools into ~/.local/bin (no sudo required).
+if command -v curl >/dev/null 2>&1; then
   ARCH="$(uname -m || true)"
   CF_ARCH=""
+  FF_ARCH=""
+  SZ_ARCH=""
   case "$ARCH" in
-    x86_64|amd64) CF_ARCH="amd64" ;;
-    aarch64|arm64) CF_ARCH="arm64" ;;
+    x86_64|amd64) CF_ARCH="amd64"; FF_ARCH="linux64"; SZ_ARCH="x64" ;;
+    aarch64|arm64) CF_ARCH="arm64"; FF_ARCH="linuxarm64"; SZ_ARCH="arm64" ;;
     armv7l|armhf) CF_ARCH="arm" ;;
   esac
-  if [[ -n "$CF_ARCH" ]]; then
-    info "Installing user-local cloudflared into $HOME/.local/bin (no sudo)..."
+
+  if ! command -v cloudflared >/dev/null 2>&1 && [[ -n "$CF_ARCH" ]]; then
+    info "Installing user-local cloudflared into $HOME/.local/bin..."
     curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" -o "$HOME/.local/bin/cloudflared" && \
       chmod +x "$HOME/.local/bin/cloudflared" || rm -f "$HOME/.local/bin/cloudflared"
   fi
+
+  if ! command -v rclone >/dev/null 2>&1 && [[ -n "$CF_ARCH" ]]; then
+    info "Installing user-local rclone into $HOME/.local/bin..."
+    if curl -fsSL "https://downloads.rclone.org/rclone-current-linux-${CF_ARCH}.zip" -o /tmp/lmb-rclone.zip; then
+      "$PYTHON" - <<'PYRC' || true
+import os, pathlib, zipfile
+dest = pathlib.Path.home() / '.local' / 'bin' / 'rclone'
+with zipfile.ZipFile('/tmp/lmb-rclone.zip') as zf:
+    for name in zf.namelist():
+        if name.endswith('/rclone'):
+            dest.write_bytes(zf.read(name))
+            os.chmod(dest, 0o755)
+            break
+PYRC
+      rm -f /tmp/lmb-rclone.zip
+    fi
+  fi
+
+  if ! command -v 7z >/dev/null 2>&1 && [[ -n "$SZ_ARCH" ]]; then
+    info "Installing user-local 7zz (7z) into $HOME/.local/bin..."
+    if curl -fsSL "https://www.7-zip.org/a/7z2409-linux-${SZ_ARCH}.tar.xz" -o /tmp/lmb-7z.tar.xz; then
+      tar -xJf /tmp/lmb-7z.tar.xz -C "$HOME/.local/bin" 7zz 2>/dev/null || true
+      if [[ -x "$HOME/.local/bin/7zz" ]]; then
+        chmod +x "$HOME/.local/bin/7zz"
+        ln -sf "$HOME/.local/bin/7zz" "$HOME/.local/bin/7z"
+      fi
+      rm -f /tmp/lmb-7z.tar.xz
+    fi
+  fi
+
+  if ! command -v ffmpeg >/dev/null 2>&1 && [[ -n "$FF_ARCH" ]]; then
+    info "Installing user-local static ffmpeg/ffprobe into $HOME/.local/bin..."
+    if curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-${FF_ARCH}-gpl.tar.xz" -o /tmp/lmb-ffmpeg.tar.xz; then
+      tar -xJf /tmp/lmb-ffmpeg.tar.xz --strip-components=2 -C "$HOME/.local/bin" --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' 2>/dev/null || true
+      chmod +x "$HOME/.local/bin/ffmpeg" "$HOME/.local/bin/ffprobe" 2>/dev/null || true
+      rm -f /tmp/lmb-ffmpeg.tar.xz
+    fi
+  fi
 fi
 
-# Persist values in a private shell-compatible environment file for restart commands.
-venv/bin/python - <<'PYENV'
-import json, os, pathlib, re, runpy, shlex
+# Auto-assign a free BASE_URL_PORT if default 8080 is taken on a shared VPS (unless explicitly set).
+EXPLICIT_PORT_SET="0"
+if [[ -n "${BASE_URL_PORT:-}" || -n "${PORT:-}" ]]; then EXPLICIT_PORT_SET="1"; fi
+
+# Persist values in both .cdmlx-user.env and .env (chmod 600).
+EXPLICIT_PORT_SET="$EXPLICIT_PORT_SET" venv/bin/python - <<'PYENV'
+import json, os, pathlib, re, runpy, shlex, socket
+
+def port_in_use(port_num):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(('0.0.0.0', port_num))
+            return False
+        except OSError:
+            return True
 
 ns = {}
 try:
@@ -184,7 +249,7 @@ keys.update((
     'BOT_THREAD_POOL_SIZE', 'BOT_HARD_TASK_LIMIT',
 ))
 
-lines = []
+merged = {}
 for k in sorted(keys):
     v = os.environ.get(k)
     if v is None or (str(v).strip() == '' and k != 'CMD_SUFFIX'):
@@ -197,19 +262,49 @@ for k in sorted(keys):
         v = repr(v)
     elif isinstance(v, bool):
         v = 'True' if v else 'False'
-    lines.append(f'export {k}={shlex.quote(str(v))}')
+    merged[k] = str(v)
 
-p = pathlib.Path('.cdmlx-user.env')
-p.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-p.chmod(0o600)
+merged.setdefault('CBGRAM_RUST_CORE', '1')
+merged.setdefault('CBGRAM_UVLOOP', '1')
+merged.setdefault('CBGRAM_MAX_CONCURRENT', '512')
+merged.setdefault('CBGRAM_WORKERS', '128')
+
+explicit_port = os.environ.get('EXPLICIT_PORT_SET', '0') == '1'
+try:
+    desired_port = int(str(merged.get('BASE_URL_PORT') or '8080').strip())
+except ValueError:
+    desired_port = 8080
+if not explicit_port and port_in_use(desired_port):
+    candidate = desired_port + 1
+    while candidate < 8200 and port_in_use(candidate):
+        candidate += 1
+    print(f'[INFO] Port {desired_port} is in use; assigning BASE_URL_PORT={candidate} for this user deployment.')
+    desired_port = candidate
+merged['BASE_URL_PORT'] = str(desired_port)
+
+sh_lines = []
+dot_lines = ['# Generated by deploy-user.vps (LMB non-root); contains secrets. Do not commit or share.']
+for k in sorted(merged):
+    val = merged[k]
+    if val == '' and k != 'CMD_SUFFIX':
+        continue
+    sh_lines.append(f'export {k}={shlex.quote(val)}')
+    dot_lines.append(f'{k}={json.dumps(val)}')
+
+p_sh = pathlib.Path('.cdmlx-user.env')
+p_sh.write_text('\n'.join(sh_lines) + '\n', encoding='utf-8')
+p_sh.chmod(0o600)
+
+env_path.write_text('\n'.join(dot_lines) + '\n', encoding='utf-8')
+env_path.chmod(0o600)
 PYENV
 
-# Check core external programs; don't pretend user mode can apt-install them.
+# Check core external programs; warn only for tools that cannot be auto-fetched user-locally.
 missing=()
 for cmd in ffmpeg aria2c 7z rclone mediainfo; do command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd"); done
 if ((${#missing[@]})); then
-  echo "WARNING: system tools not found: ${missing[*]}"
-  echo "The VPS administrator may need to install these tools; non-root mode cannot use apt/sudo."
+  warn "Some system tools are not installed: ${missing[*]}"
+  warn "The VPS administrator may need to install these tools (aria2c/mediainfo); non-root mode cannot use apt/sudo."
 fi
 
 cat > run-user.sh <<'RUN'
@@ -218,7 +313,7 @@ set -Eeuo pipefail
 APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$APP_DIR"
 export PATH="$HOME/.local/bin:$PATH"
-[[ -f .cdmlx-user.env ]] || { echo 'Run ./deploy-user.vps (or ACCESS=nonroot ./deploy.vps) first.' >&2; exit 1; }
+[[ -f .cdmlx-user.env ]] || { echo 'Run ./deploy-user.vps (or export ACCESS=nonroot && ./deploy.vps) first.' >&2; exit 1; }
 # shellcheck disable=SC1091
 source ./.cdmlx-user.env
 export PYTHONUNBUFFERED=1
