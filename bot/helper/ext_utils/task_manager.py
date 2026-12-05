@@ -136,6 +136,18 @@ def _effective_all_task_limit():
     return min(caps) if caps else 0
 
 
+async def _prune_stale_queue_locked():
+    """Remove any task IDs from non_queued_dl/non_queued_up/queued_* that are no longer in task_dict."""
+    async with task_dict_lock:
+        active_mids = set(task_dict.keys())
+    stale_dl = non_queued_dl - active_mids
+    if stale_dl:
+        non_queued_dl.difference_update(stale_dl)
+    stale_up = non_queued_up - active_mids
+    if stale_up:
+        non_queued_up.difference_update(stale_up)
+
+
 async def check_running_tasks(listener, state="dl"):
     all_limit = _effective_all_task_limit()
     state_limit = (
@@ -149,6 +161,7 @@ async def check_running_tasks(listener, state="dl"):
     event = None
     is_over_limit = False
     async with queue_dict_lock:
+        await _prune_stale_queue_locked()
         if state == "up" and listener.mid in non_queued_dl:
             non_queued_dl.remove(listener.mid)
 
@@ -225,6 +238,8 @@ async def _can_start_user_task(mid):
 
 
 async def start_from_queued():
+    async with queue_dict_lock:
+        await _prune_stale_queue_locked()
     if all_limit := _effective_all_task_limit():
         dl_limit = safe_int(Config.QUEUE_DOWNLOAD)
         up_limit = safe_int(Config.QUEUE_UPLOAD)
