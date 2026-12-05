@@ -35,6 +35,8 @@ class GDClean(TaskListener):
                 self.message,
                 "<blockquote>Provide a valid Google Drive link or use <code>/gdclean -gc &lt;category&gt;</code></blockquote>",
             )
+        if isinstance(link, str) and link.startswith("mt:"):
+            link = f"mtp:{link[3:]}"
         self.link = link
         obj = GoogleDriveClean(self)
         if gc_name:
@@ -87,12 +89,17 @@ async def confirm_drive_clean_cb(_, query):
         return await query.answer(text="This task is not for you!", show_alert=True)
     cat_name = data[3]
     if cat_name == "ccancel":
+        await query.answer("Cancelled")
         bot_cache[msg_id][1] = True
         return
     if cat_name == "cstart":
+        await query.answer("Starting clean...")
         if bot_cache[msg_id][0]:
             bot_cache[msg_id][2] = True
         return
+    known_cats = {"Default", *fetch_drive_cat(user_id).keys(), *categories_dict.keys()}
+    if cat_name not in known_cats:
+        cat_name = cat_name.replace("_", " ")
     await query.answer()
     merged = {
         "Default": {

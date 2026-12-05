@@ -26,6 +26,7 @@ from ..helper.ext_utils.bot_utils import (
 from ..helper.ext_utils.db_handler import database
 from ..helper.listeners.mega_listener import mega_cleanup
 from ..helper.telegram_helper import button_build
+from ..helper.telegram_helper.filters import CustomFilters
 from ..helper.telegram_helper.message_utils import (
     delete_message,
     send_message,
@@ -257,6 +258,8 @@ async def _resume_tasks(notifier_dict):
 
 @new_task
 async def confirm_restart(_, query):
+    if not await CustomFilters.sudo("", query):
+        return await query.answer("Only Owner or Sudo users can confirm restart!", show_alert=True)
     data = (query.data or "").split()
     if len(data) < 2:
         return await query.answer("Invalid restart action.", show_alert=True)
@@ -273,9 +276,11 @@ async def confirm_restart(_, query):
     if data[1] == "confirm":
         intervals["stopAll"] = True
         if data[2] == "soft":
-            restart_msg = await send_message(
-                reply_to or message,
-                "<b>🔄 Reloading bot modules...</b>\n\nPlease wait.",
+            restart_msg = await TgClient.bot.send_message(
+                chat_id=message.chat.id,
+                text="<b>🔄 Reloading bot modules...</b>\n\nPlease wait.",
+                reply_to_message_id=reply_to.id if reply_to else None,
+                disable_web_page_preview=True,
             )
             await notify_owner_and_sudos("Soft Reloading")
             try:
@@ -304,9 +309,11 @@ async def confirm_restart(_, query):
             except Exception as e:
                 LOGGER.error(f"Could not update soft-reload status message: {e}")
         else:
-            restart_message = await send_message(
-                reply_to or message,
-                "<b>🔄 Restarting bot process...</b>\n\nPlease wait.",
+            restart_message = await TgClient.bot.send_message(
+                chat_id=message.chat.id,
+                text="<b>🔄 Restarting bot process...</b>\n\nPlease wait.",
+                reply_to_message_id=reply_to.id if reply_to else None,
+                disable_web_page_preview=True,
             )
             await notify_owner_and_sudos("Going to Shut Down / Restart")
 
@@ -411,7 +418,7 @@ async def confirm_restart(_, query):
                     cmd_exec(
                         [
                             "pkill", "-9", "-f",
-                            f"gunicorn|{BinConfig.ARIA2_NAME}|{BinConfig.QBIT_NAME}|{BinConfig.FFMPEG_NAME}|{BinConfig.RCLONE_NAME}|java|{BinConfig.SABNZBD_NAME}|7z|split",
+                            f"gunicorn|{BinConfig.ARIA2_NAME}|{BinConfig.QBIT_NAME}|{BinConfig.FFMPEG_NAME}|{BinConfig.RCLONE_NAME}|java|{BinConfig.SABNZBD_NAME}|7z",
                         ]
                     ),
                     timeout=5.0,

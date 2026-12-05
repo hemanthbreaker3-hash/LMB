@@ -5,7 +5,7 @@ from time import time
 
 from pyrogram.enums import ButtonStyle
 
-from .. import LOGGER
+from .. import LOGGER, user_data
 from ..core.config_manager import Config
 from ..core.tg_client import TgClient
 from ..helper.ext_utils.db_handler import database
@@ -82,22 +82,7 @@ async def gen_stream_link(chat_id, msg_id):
 
 
 async def _dump_copy(message):
-    dump = Config.LEECH_LOG_CHAT
-    if not dump:
-        return message.chat.id, message.id
-    try:
-        dump = int(str(dump).split("|", 1)[0])
-    except (TypeError, ValueError):
-        return message.chat.id, message.id
-    if message.chat.id == dump:
-        return dump, message.id
-    copied = await TgClient.bot.copy_message(
-        chat_id=dump,
-        from_chat_id=message.chat.id,
-        message_id=message.id,
-        disable_notification=True,
-    )
-    return dump, copied.id
+    return message.chat.id, message.id
 
 
 def parse_stream_args(parts):
@@ -152,14 +137,14 @@ def parse_stream_args(parts):
     }
 
 
-async def _expand(link):
-    payload, _ = await get_tg_link_message(link)
+async def _expand(link, user_id=None, user_dict=None):
+    payload, _ = await get_tg_link_message(link, user_id=user_id, user_dict=user_dict)
     if not isinstance(payload, list):
         return ([payload] if payload else []), 1
     found = []
     for one in payload[:_MAX_BATCH]:
         try:
-            msg, _s = await get_tg_link_message(one)
+            msg, _s = await get_tg_link_message(one, user_id=user_id, user_dict=user_dict)
         except Exception as e:
             LOGGER.debug(f"stream batch skipped {one}: {e}")
             continue
@@ -185,9 +170,9 @@ async def _register(message, poster=None, exp=None, pl=None, pi=0):
 def _ready():
     if Config.DISABLE_STREAM:
         return _OFF
-    if not (TgClient.stream_bots or TgClient.helper_bots):
+    if not (TgClient.stream_bots or TgClient.helper_bots or TgClient.bot):
         return (
-            "<blockquote><b>No streaming clients active!</b> Add STREAM_TOKENS or HELPER_TOKENS in bot settings and restart.</blockquote>"
+            "<blockquote><b>No streaming clients active!</b> Add STREAM_TOKENS, HELPER_TOKENS, or BOT_TOKEN and restart.</blockquote>"
         )
     if not Config.BASE_URL:
         return (
@@ -197,8 +182,9 @@ def _ready():
 
 
 def _usage():
-    one, two = BotCommands.StreamCommand[0], BotCommands.StreamCommand[1]
-    return f"""<b>🎬 Stream Link Generation Usage</b>
+    one = BotCommands.StreamCommand[0]
+    aliases = ", ".join(f"<code>/{c}</code>" for c in BotCommands.StreamCommand)
+    return f"""<b>🎬 Stream & Direct Download Usage</b> ({aliases})
 
 <blockquote><b>How to generate stream links:</b>
 • <b>Reply to Media:</b> <code>/{one}</code>
@@ -207,6 +193,7 @@ def _usage():
 • <b>Playlist Page:</b> <code>/{one} -pl Name [tg_link]</code>
 • <b>Cover Photo:</b> <code>/{one} -t [photo_link] [tg_link]</code>
 • <b>Expiring Link:</b> <code>/{one} -ttl 1d2h [tg_link]</code>
+• <b>Direct Filehost URL:</b> <code>/dl [http_url]</code>
 • <b>Delete Link:</b> <code>/{one} [stream_link] -d</code></blockquote>"""
 
 
@@ -296,6 +283,35 @@ async def stream_links(_, message):
         await _delete_link(message, args)
         return
 
+    if not args["link"] and not reply and args["urls"] and not args["playlist"] and not args["poster"]:
+        from ..helper.ext_utils.bot_utils import sync_to_async
+        from ..helper.mirror_leech_utils.download_utils.direct_link_generator import direct_link_generator
+        raw_url = args["urls"][0]
+        status_dl = await send_message(message, "<b>Resolving direct download link...</b>")
+        try:
+            resolved = await sync_to_async(direct_link_generator, raw_url)
+            btns = ButtonMaker()
+            if isinstance(resolved, dict) and resolved.get("contents"):
+                lines = [f"<b>🔗 Direct Download Links ({len(resolved['contents'])})</b>\n"]
+                for idx_c, item in enumerate(resolved["contents"][:20], 1):
+                    fname = escape(str(item.get("filename") or f"File {idx_c}"))
+                    furl = str(item.get("url") or "")
+                    lines.append(f"{idx_c}. <code>{fname}</code>")
+                    if furl.startswith(("http://", "https://")):
+                        btns.url_button(f"⬇️ {fname[:20]}", furl, style=ButtonStyle.SUCCESS)
+                await edit_message(status_dl, "\n".join(lines), btns.build_menu(2))
+            elif isinstance(resolved, str) and resolved.startswith(("http://", "https://")):
+                btns.url_button("⬇️ Direct Download", resolved, style=ButtonStyle.SUCCESS)
+                await edit_message(
+                    status_dl,
+                    f"<b>🔗 Direct Download Link Ready</b>\n\n<code>{escape(resolved)}</code>",
+                    btns.build_menu(1),
+                )
+            else:
+                await edit_message(status_dl, f"<blockquote>Resolved: <code>{escape(str(resolved))}</code></blockquote>")
+        except Exception as e:
+            await edit_message(status_dl, f"<blockquote>Could not resolve direct link: {escape(str(e))}</blockquote>")
+        return
     blocked = _ready()
     if blocked:
         await send_message(message, blocked)
@@ -310,7 +326,9 @@ async def stream_links(_, message):
 
     try:
         if args["link"]:
-            sources, asked = await _expand(args["link"])
+            uid = message.from_user.id if message.from_user else None
+            udict = user_data.get(uid, {}) if uid else {}
+            sources, asked = await _expand(args["link"], user_id=uid, user_dict=udict)
         else:
             sources, asked = [reply], 1
     except Exception as e:
@@ -333,7 +351,7 @@ async def stream_links(_, message):
     if args["poster"]:
         if is_telegram_link(args["poster"]):
             try:
-                pmsg, _s = await get_tg_link_message(args["poster"])
+                pmsg, _s = await get_tg_link_message(args["poster"], user_id=(message.from_user.id if message.from_user else None), user_dict=(user_data.get(message.from_user.id, {}) if message.from_user else {}))
                 if pmsg and not isinstance(pmsg, list):
                     poster = await _dump_copy(pmsg)
             except Exception as e:

@@ -30,16 +30,28 @@ async def _tunnel_monitor_loop():
             url = await _read_tunnel_url()
             if url and Config.BASE_URL != url:
                 Config.BASE_URL = url
+                await _persist_base_url(url)
                 LOGGER.info(f"tunnel_monitor: BASE_URL = {url}")
         except Exception as e:
             LOGGER.error(f"tunnel_monitor: {e}")
         await sleep(5)
 
 
+async def _persist_base_url(url: str):
+    environ["BASE_URL"] = url
+    if getattr(Config, "DATABASE_URL", ""):
+        try:
+            from .db_handler import database
+            await database.update_config({"BASE_URL": url})
+        except Exception as e:
+            LOGGER.debug(f"tunnel_monitor: DB persist skipped: {e}")
+
+
 async def apply_tunnel_url_once():
     url = await _read_tunnel_url()
     if url:
         Config.BASE_URL = url
+        await _persist_base_url(url)
         LOGGER.info(f"tunnel_monitor: initial BASE_URL = {url}")
     return url
 

@@ -3,6 +3,7 @@ from ..core.config_manager import Config
 from ..helper.ext_utils.bot_utils import (
     arg_parser,
     build_multi_options,
+    parse_yt_opt,
     COMMAND_USAGE,
 )
 from ..helper.ext_utils.links_utils import is_url
@@ -57,7 +58,13 @@ class GalleryDL(TaskListener):
             "-doc": False,
             "-med": False,
             "-b": False,
+            "-e": False,
+            "-j": False,
             "-z": False,
+            "-bh": False,
+            "-zim": False,
+            "-zipimages": False,
+            "-mv": False,
             "-ses": False,
             "-sv": False,
             "-ss": False,
@@ -71,10 +78,13 @@ class GalleryDL(TaskListener):
             "-sp": 0,
             "link": "",
             "-m": "",
+            "-sd": "",
+            "-meta": "",
             "-opt": {},
             "-n": "",
             "-id": "",
             "-up": "",
+            "-ud": "",
             "-rcf": "",
             "-t": "",
             "-ca": "",
@@ -92,7 +102,7 @@ class GalleryDL(TaskListener):
             self.multi = 0
 
         try:
-            opt = eval(args["-opt"]) if args["-opt"] else {}
+            opt = parse_yt_opt(args["-opt"]) if args["-opt"] else {}
         except Exception as e:
             LOGGER.error(e)
             opt = {}
@@ -102,9 +112,17 @@ class GalleryDL(TaskListener):
         self.ffmpeg_cmds = args["-ff"]
         self.name = args["-n"]
         self.up_dest = args["-up"]
+        self.dump_dest = args["-ud"]
         self.rc_flags = args["-rcf"]
         self.link = args["link"]
+        self.extract = args["-e"]
+        self.join = args["-j"]
         self.compress = args["-z"]
+        self.buzzheavier = args["-bh"]
+        if self.buzzheavier and not self.up_dest:
+            self.up_dest = "buzzheavier"
+        self.zip_images = bool(args["-zim"] or args["-zipimages"])
+        self.merge_videos = args["-mv"]
         self.split_ext_suffix = args["-ses"]
         self.thumb = args["-t"]
         self.split_size = args["-sp"]
@@ -120,9 +138,15 @@ class GalleryDL(TaskListener):
         self.thumbnail_layout = args["-tl"]
         self.as_doc = args["-doc"]
         self.as_med = args["-med"]
+        if not args["-m"] and args.get("-sd"):
+            args["-m"] = args["-sd"]
         self.folder_name = f"/{args['-m']}".rstrip("/") if len(args["-m"]) > 0 else ""
         self.bot_trans = args["-bt"]
         self.user_trans = args["-ut"]
+        if meta := args.get("-meta"):
+            self.metadata_dict = self.metadata_processor.merge_dicts(
+                self.default_metadata_dict, self.metadata_processor.parse_string(meta)
+            )
 
         is_bulk = args["-b"]
 

@@ -11,7 +11,7 @@ from functools import partial, wraps
 from hashlib import sha256
 from hmac import new as hmac_new
 from os import path as ospath
-from re import compile as re_compile
+from re import compile as re_compile, match as re_match
 from secrets import token_bytes
 
 from aiofiles import open as aiopen
@@ -232,7 +232,12 @@ def _is_link_token(token):
     low = t.lower()
     if low in ("rcl", "gdl") or "://" in low:
         return True
-    if low.startswith(("http://", "https://", "magnet:", "tg://", "ftp://", "ftps://", "mega:", "www.")):
+    if low.startswith((
+        "http://", "https://", "magnet:", "tg://", "ftp://", "ftps://", "mega:", "www.",
+        "mtp:", "tp:", "sa:", "mrcc:", "mt:",
+    )):
+        return True
+    if re_match(r"^[a-zA-Z][a-zA-Z0-9_.-]*:(?:/|\S+)", t):
         return True
     return False
 
@@ -275,6 +280,12 @@ def arg_parser(items, arg_base):
         "-tmv",
         "-as",
         "-audosplit",
+        "-bh",
+        "-zim",
+        "-zipimages",
+        "-mv",
+        "-ses",
+        "-tb",
     }
     always_bool_flags = {
         "-s",
@@ -290,6 +301,7 @@ def arg_parser(items, arg_base):
         "-bt",
         "-yt",
         "-ad",
+        "-bh",
         "-seedr",
         "-ht",
         "-trackmanager",
@@ -300,8 +312,13 @@ def arg_parser(items, arg_base):
         "-vt",
         "-as",
         "-audosplit",
+        "-zim",
+        "-zipimages",
+        "-mv",
+        "-ses",
+        "-tb",
     }
-    optional_val_bool_flags = {"-e", "-z", "-b", "-d"}
+    optional_val_bool_flags = {"-e", "-z", "-b", "-d", "-sv", "-ss"}
 
     if Config.DISABLE_BULK and "-b" in items:
         arg_base["-b"] = False
@@ -321,11 +338,14 @@ def arg_parser(items, arg_base):
             if (i + 1 == total and part in bool_arg_set) or (part in always_bool_flags):
                 arg_base[part] = True
             elif part in optional_val_bool_flags:
-                # -e, -z, -b, -d take at most 1 optional non-link, non-flag argument (e.g. password or range/ratio).
-                # If followed immediately by a URL/magnet/link or another flag, treat as boolean True
-                # so commands like `/l -e https://...` or `/l https://... -e` both work properly.
+                # -e, -z, -b, -d, -sv, -ss take at most 1 optional non-link, non-flag argument.
+                # -sv only consumes <total> or <total:clip> (e.g. 70:5); -ss only consumes an integer count (e.g. 6).
                 next_tok = items[i + 1] if i + 1 < total else None
                 if next_tok is None or next_tok in arg_base or _is_link_token(next_tok):
+                    arg_base[part] = True
+                elif part == "-sv" and not re_match(r"^\d+(?::\d+)?$", next_tok):
+                    arg_base[part] = True
+                elif part == "-ss" and not next_tok.isdigit():
                     arg_base[part] = True
                 else:
                     arg_base[part] = next_tok
@@ -367,7 +387,15 @@ def arg_parser(items, arg_base):
                             arg_base[part] = " ".join(sub_list)
                             i += len(sub_list)
                     else:
-                        arg_base[part] = " ".join(sub_list)
+                        joined = " ".join(sub_list)
+                        if (
+                            part not in ("-opt", "-ff")
+                            and len(joined) >= 2
+                            and joined[0] == joined[-1]
+                            and joined[0] in ('"', "'")
+                        ):
+                            joined = joined[1:-1]
+                        arg_base[part] = joined
                         i += len(sub_list)
                 elif part in bool_arg_set:
                     arg_base[part] = True
@@ -769,6 +797,49 @@ def resolve_command(command_str):
     if handler is None:
         LOGGER.warning(f"Unknown command '{cmd_name}' (from '{command_str}')")
     return handler
+
+
+
+
+def parse_yt_opt(raw_opt):
+    """Safely parse -opt from either a Python dict literal or pipe-separated key:value pairs (with ^ numeric prefix)."""
+    if not raw_opt:
+        return {}
+    if isinstance(raw_opt, dict):
+        return raw_opt
+    from ast import literal_eval
+
+    text = str(raw_opt).strip()
+    if text.startswith("{") and text.endswith("}"):
+        val = literal_eval(text)
+        if not isinstance(val, dict):
+            raise ValueError("yt-dlp/gallery-dl options must be a dict")
+        return val
+    parsed = {}
+    for item in text.split("|"):
+        item = item.strip()
+        if not item or ":" not in item:
+            continue
+        k, v = item.split(":", 1)
+        k = k.strip()
+        v = v.strip()
+        if v.startswith("^"):
+            num_str = v[1:].strip()
+            try:
+                v = literal_eval(num_str)
+            except Exception:
+                try:
+                    v = float(num_str)
+                except Exception:
+                    v = num_str
+        elif v in ("True", "true"):
+            v = True
+        elif v in ("False", "false"):
+            v = False
+        elif v in ("None", "none"):
+            v = None
+        parsed[k] = v
+    return parsed
 
 
 def build_multi_options(input_list, primary_link="", extra_links=None):

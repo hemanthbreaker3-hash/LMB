@@ -244,7 +244,28 @@ if ! "${COMPOSE[@]}" run --rm --no-deps --entrypoint "" lmb test -x /usr/bin/ari
   warn "Cached image is missing /usr/bin/aria2c; forcing clean rebuild (--no-cache)..."
   "${COMPOSE[@]}" build --no-cache
 fi
-"${COMPOSE[@]}" up -d --remove-orphans
+# Always recreate Cloudflare tunnel and clear stale URL so every redeploy gets a brand-new trycloudflare URL.
+"${COMPOSE[@]}" exec -T tunnel rm -f /data/tunnel_url.txt 2>/dev/null || true
+"${COMPOSE[@]}" up -d --no-deps --force-recreate tunnel || true
+CF_TRY_URL=""
+for _ in $(seq 1 30); do
+  CF_TRY_URL="$("${COMPOSE[@]}" exec -T tunnel cat /data/tunnel_url.txt 2>/dev/null | tr -d '\r\n' || true)"
+  if [[ -n "$CF_TRY_URL" ]]; then
+    break
+  fi
+  sleep 1
+done
+if [[ -n "$CF_TRY_URL" ]]; then
+  info "Captured new Cloudflare Try URL: ${CF_TRY_URL}"
+  if [[ -f .env ]]; then
+    grep -v '^BASE_URL=' .env > .env.tmp || true
+    printf 'BASE_URL=%s\n' "$CF_TRY_URL" >> .env.tmp
+    mv .env.tmp .env
+  fi
+else
+  warn "Timed out waiting for new Cloudflare Try URL; continuing with tunnel monitor."
+fi
+"${COMPOSE[@]}" up -d --force-recreate --remove-orphans lmb
 
 PORT_VALUE="$(python3 - <<'PY'
 import json, pathlib

@@ -43,7 +43,7 @@ async def choose_vt_mode(client, message, user_id, timeout=900):
         if action == "select" and len(data) >= 3:
             state["mode"] = data[2]
             await state["reply"].edit_text(
-                "<b>💎 LMB · Video Tools</b>\n\n"
+                "<b>💎 LMB · LMBs</b>\n\n"
                 "<blockquote><b>Selected:</b> ✅ <b>{}</b>\n"
                 "Pick a tool, then press <b>Done</b>.</blockquote>".format(
                     dict((k, v) for k, v in VT_MODES).get(state["mode"], state["mode"])
@@ -69,7 +69,7 @@ async def choose_vt_mode(client, message, user_id, timeout=900):
     try:
         state["reply"] = await send_message(
             message,
-            "<b>💎 LMB · Video Tools</b>\n\n"
+            "<b>💎 LMB · LMBs</b>\n\n"
             "<blockquote>Select a tool before the download starts.\n"
             "The active choice is marked with ✅. Press <b>Done</b> to continue.</blockquote>",
             build(),

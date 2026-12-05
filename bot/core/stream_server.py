@@ -201,9 +201,11 @@ async def _resolve(request):
 
 def _disposition(name, inline):
     kind = "inline" if inline else "attachment"
-    if not name:
+    clean = (name or ("LMB_Download" if not inline else "")).replace('"', "").replace("\r", "").replace("\n", "").strip()
+    if not clean:
         return kind
-    return f"{kind}; filename*=UTF-8''{quote(name, safe='')}"
+    ascii_name = clean.encode("ascii", "ignore").decode("ascii").strip() or "LMB_Download"
+    return f'{kind}; filename="{ascii_name}"; filename*=UTF-8''{quote(clean, safe="")}'
 
 
 async def _neighbours(token):
@@ -252,6 +254,9 @@ async def _meta(request):
         raise web.HTTPNotFound(text="file is gone") from None
     except NoClientAvailable as e:
         raise web.HTTPServiceUnavailable(text=str(e)) from None
+    except Exception as e:
+        LOGGER.error(f"stream meta error for {cid}/{mid}: {e}", exc_info=True)
+        raise web.HTTPBadGateway(text=f"stream meta unavailable: {e}") from None
     mime = info["mime"]
     info["playable"] = mime.startswith(_PLAYABLE)
     try:
@@ -278,15 +283,20 @@ async def _serve(request, kind):
             raise web.HTTPNotFound(text="file is gone") from None
         except NoClientAvailable as e:
             raise web.HTTPServiceUnavailable(text=str(e)) from None
+        except Exception as e:
+            LOGGER.error(f"stream HEAD error for {cid}/{mid}: {e}", exc_info=True)
+            raise web.HTTPBadGateway(text=f"stream unavailable: {e}") from None
         return web.Response(
             status=200,
             headers={
                 "Content-Length": str(info["size"]),
-                "Content-Type": info["mime"] or "application/octet-stream",
+                "Content-Type": (info["mime"] or "application/octet-stream") if inline else "application/octet-stream",
                 "Accept-Ranges": "bytes",
                 "Content-Disposition": _disposition(info["name"], inline),
                 "Cache-Control": "private, max-age=86400, immutable",
                 "ETag": f'"{info["unique_id"]}"',
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Expose-Headers": "Content-Length, Content-Range, Content-Disposition, Accept-Ranges",
             },
         )
 
@@ -299,6 +309,12 @@ async def _serve(request, kind):
         raise web.HTTPServiceUnavailable(text=str(e), headers={"Retry-After": "10"})
     except StreamAbort as e:
         raise web.HTTPBadGateway(text=str(e)) from None
+    except Exception as e:
+        LOGGER.error(f"open_stream error for {cid}/{mid}: {e}", exc_info=True)
+        raise web.HTTPBadGateway(text=f"stream open failed: {e}") from None
+    if not st.size or st.size <= 0:
+        await st._release()
+        raise web.HTTPNotFound(text="empty media")
 
     rng = parse_range(request.headers.get("Range"), st.size)
     if rng is None:
@@ -315,11 +331,14 @@ async def _serve(request, kind):
     start, end = rng if partial else (0, st.size - 1)
 
     headers = {
-        "Content-Type": st.mime or "application/octet-stream",
+        "Content-Type": (st.mime or "application/octet-stream") if inline else "application/octet-stream",
         "Content-Length": str(end - start + 1),
         "Accept-Ranges": "bytes",
         "Content-Disposition": _disposition(st.name, inline),
         "Cache-Control": "private, max-age=86400, immutable",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Length, Content-Range, Content-Disposition, Accept-Ranges",
+        "X-Accel-Buffering": "no",
     }
     if st.unique_id:
         headers["ETag"] = f'"{st.unique_id}"'
@@ -758,6 +777,11 @@ async def start_stream_server():
                 wserver.STREAM_BASE = f"http://127.0.0.1:{port}"
             except Exception as sync_error:
                 LOGGER.warning(f"Could not update frontend stream URL: {sync_error}")
+        try:
+            with open("/tmp/lmb_stream_port.txt", "w") as _pf:
+                _pf.write(str(port))
+        except Exception:
+            pass
         LOGGER.info(f"Stream server listening on 127.0.0.1:{port}")
     except Exception as e:
         if _runner is not None:

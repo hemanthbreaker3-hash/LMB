@@ -1,10 +1,16 @@
-from flask import Flask
-app = Flask(__name__)
+import os
+import uvicorn
+from fastapi import FastAPI
 
-@app.route('/')
-def hello_world():
-    return 'GreyMatters'
+app = FastAPI(title="LMB Health")
 
 
-if name == "__main__":
-    app.run()
+@app.get("/")
+@app.get("/health")
+async def health():
+    return {"status": "ok", "service": "lmb"}
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", os.environ.get("BASE_URL_PORT", 8080)))
+    uvicorn.run(app, host="0.0.0.0", port=port)

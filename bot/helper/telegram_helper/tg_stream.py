@@ -92,32 +92,34 @@ _PROFILE_CACHE = {}
 
 def profile(name):
     if not _PROFILE_CACHE:
-        bulk_window = max(4, min(16, int(Config.STREAM_PIPELINE or 8) * 2))
+        pool_count = max(1, min(8, len(TgClient.stream_bots) or len(TgClient.helper_bots) or 1))
+        play_window = max(16, min(32, int(Config.STREAM_PIPELINE or 16)))
+        bulk_window = max(24, min(48, int(Config.STREAM_PIPELINE or 16) * 2))
         bulk_chunk = max(MIN_ALIGN, min(MAX_CHUNK, int(Config.STREAM_CHUNK or MB)))
         for p in (
             StreamProfile(
                 name="playback",
-                first_chunk=32 * KB,
-                max_chunk=512 * KB,
-                window=4,
-                clients=1,
-                invoke_timeout=8.0,
+                first_chunk=256 * KB,
+                max_chunk=MAX_CHUNK,
+                window=play_window,
+                clients=pool_count,
+                invoke_timeout=15.0,
                 sleep_threshold=0,
-                cdn=False,
-                max_per_client=max(1, int(Config.STREAM_PER_CLIENT or 6)),
-                retries=2,
+                cdn=True,
+                max_per_client=max(16, int(Config.STREAM_PER_CLIENT or 16)),
+                retries=4,
             ),
             StreamProfile(
                 name="bulk",
                 first_chunk=bulk_chunk,
                 max_chunk=bulk_chunk,
                 window=bulk_window,
-                clients=4,
-                invoke_timeout=15.0,
+                clients=pool_count,
+                invoke_timeout=20.0,
                 sleep_threshold=10,
                 cdn=True,
-                max_per_client=2,
-                retries=2,
+                max_per_client=max(24, int(Config.STREAM_PER_CLIENT or 24)),
+                retries=4,
             ),
         ):
             _PROFILE_CACHE[p.name] = p
@@ -197,16 +199,41 @@ async def get_fid(ci, client, chat_id, msg_id, force=False):
         hit = _fid_cache.get(key)
         if hit and not force and monotonic() - hit[1] < _FID_TTL:
             return hit[0]
-        msg = await client.get_messages(chat_id, msg_id)
+        msg = None
+        last_err = None
+        resolved_ci = None
+        candidates = [(ci, client)]
+        if TgClient.bot is not None and TgClient.bot is not client:
+            candidates.append((0, TgClient.bot))
+        if TgClient.user is not None and TgClient.user is not client:
+            candidates.append((-1, TgClient.user))
+        for cand_ci, probe_client in candidates:
+            if probe_client is None:
+                continue
+            try:
+                msg = await probe_client.get_messages(chat_id, msg_id)
+                if msg is not None and not getattr(msg, "empty", False):
+                    resolved_ci = cand_ci
+                    break
+            except Exception as e:
+                last_err = e
+                continue
         if msg is None or getattr(msg, "empty", False):
             _fid_cache.pop(key, None)
-            raise StreamGone(f"msg {msg_id} missing from {chat_id}")
-        media = media_of(msg)
+            if last_err is not None:
+                LOGGER.warning(f"get_fid failed for {chat_id}/{msg_id}: {last_err}")
+            raise StreamGone(f"msg {msg_id} missing or inaccessible in {chat_id}")
+        try:
+            media = media_of(msg)
+        except ValueError as e:
+            _fid_cache.pop(key, None)
+            raise StreamGone(str(e)) from None
         fid = FileId.decode(media.file_id)
         fid.file_size = getattr(media, "file_size", 0)
         fid.mime_type = getattr(media, "mime_type", "") or ""
         fid.file_name = getattr(media, "file_name", "") or ""
         fid.unique_id = getattr(media, "file_unique_id", "") or ""
+        fid._resolved_ci = resolved_ci
         _fid_cache[key] = (fid, monotonic())
         if len(_fid_cache) > _FID_MAX:
             old, _ = _fid_cache.popitem(last=False)
@@ -252,13 +279,34 @@ class StreamPool:
     def resolve(self):
         if TgClient.stream_bots:
             return dict(TgClient.stream_bots), TgClient.stream_loads, True
-        return dict(TgClient.helper_bots), get_global_work_loads(), False
+        if TgClient.helper_bots:
+            return dict(TgClient.helper_bots), get_global_work_loads(), False
+        if TgClient.bot:
+            return {0: TgClient.bot}, {0: 0}, False
+        return {}, {}, False
 
     def ensure_pool(self, clients):
-        if self._pool is None or self._clients.keys() != clients.keys():
+        if self._pool is None:
             self._pool = MtprotoPool(clients)
-            self._clients = clients
+            self._clients = dict(clients)
+        else:
+            for k, v in clients.items():
+                if k not in self._clients or self._clients[k] is not v:
+                    self._clients[k] = v
+                    self._pool._client_map[k] = v
+                    if k not in self._pool._client_order:
+                        self._pool._client_order.append(k)
         return self._pool
+
+    def register_extra(self, ci, client):
+        if self._pool is None:
+            self._pool = MtprotoPool({ci: client})
+            self._clients = {ci: client}
+        elif ci not in self._pool._client_map or self._pool._client_map[ci] is not client:
+            self._clients[ci] = client
+            self._pool._client_map[ci] = client
+            if ci not in self._pool._client_order:
+                self._pool._client_order.append(ci)
 
     async def acquire(self, prof, n=1, sticky_key=None):
         clients, loads, _ = self.resolve()
@@ -282,7 +330,7 @@ class StreamPool:
             cand = [
                 i
                 for i in clients
-                if i > 0
+                if i >= 0
                 and self._cooldown.get(i, 0) < now
                 and loads.get(i, 0) < prof.max_per_client
             ]
@@ -352,6 +400,7 @@ class HypertgStream:
         self._idxs = []
         self._loc = {}
         self._dc = {}
+        self._exec_ci = {}
         self._dead = False
         self._released = False
 
@@ -363,6 +412,12 @@ class HypertgStream:
                 fid = await get_fid(ci, POOL.client(ci), self.chat_id, self.msg_id)
                 self._loc[ci] = (0, HypertgTransfer._location(fid))
                 self._dc[ci] = fid.dc_id
+                rc = getattr(fid, "_resolved_ci", None)
+                if rc is not None and rc != ci:
+                    extra_cl = TgClient.bot if rc == 0 else (TgClient.user if rc == -1 else None)
+                    if extra_cl is not None:
+                        POOL.register_extra(rc, extra_cl)
+                        self._exec_ci[ci] = rc
                 if self.fid is None:
                     self.fid = fid
                     self.size = int(getattr(fid, "file_size", 0) or 0)
@@ -384,11 +439,30 @@ class HypertgStream:
         if self._idxs:
             await POOL.release(self._idxs)
 
-    async def _refresh_loc(self, ci, seen_gen):
+    async def _refresh_loc(self, ci, seen_gen, force_bot=False, force_user=False):
         cur_gen, _ = self._loc[ci]
         if cur_gen != seen_gen:
             return
-        fid = await get_fid(ci, POOL.client(ci), self.chat_id, self.msg_id, force=True)
+        purge_fid(self.chat_id, self.msg_id)
+        if force_user and TgClient.user is not None:
+            use_ci, client_obj = -1, TgClient.user
+        elif force_bot and TgClient.bot is not None:
+            use_ci, client_obj = 0, TgClient.bot
+        else:
+            use_ci = self._exec_ci.get(ci, ci)
+            if use_ci == -1 and TgClient.user is not None:
+                client_obj = TgClient.user
+            elif use_ci == 0 and TgClient.bot is not None:
+                client_obj = TgClient.bot
+            else:
+                client_obj = POOL.client(use_ci)
+        fid = await get_fid(use_ci, client_obj, self.chat_id, self.msg_id, force=True)
+        rc = getattr(fid, "_resolved_ci", use_ci)
+        if rc != ci:
+            extra_cl = TgClient.bot if rc == 0 else (TgClient.user if rc == -1 else None)
+            if extra_cl is not None:
+                POOL.register_extra(rc, extra_cl)
+                self._exec_ci[ci] = rc
         self._dc[ci] = fid.dc_id
         self._loc[ci] = (cur_gen + 1, HypertgTransfer._location(fid))
 
@@ -448,7 +522,8 @@ class HypertgStream:
             gen, loc = self._loc[ci]
             try:
                 async with gate():
-                    sess = await POOL.session(ci, self._dc[ci])
+                    sess_ci = self._exec_ci.get(ci, ci)
+                    sess = await POOL.session(sess_ci, self._dc[ci])
                     r = await sess.invoke(
                         raw.functions.upload.GetFile(
                             precise=True,
@@ -467,10 +542,15 @@ class HypertgStream:
                     continue
                 raise StreamAbort(f"unexpected GetFile response {type(r)}")
             except (FileReferenceExpired, FileReferenceInvalid):
-                if refreshes >= 2:
+                if refreshes >= 3:
                     raise StreamAbort("file reference kept expiring") from None
                 refreshes += 1
-                await self._refresh_loc(ci, gen)
+                await self._refresh_loc(
+                    ci,
+                    gen,
+                    force_bot=(refreshes == 2 and TgClient.bot is not None),
+                    force_user=(refreshes >= 3 and TgClient.user is not None),
+                )
             except FileMigrate as e:
                 await POOL.drop(ci, self._dc[ci])
                 self._dc[ci] = e.value

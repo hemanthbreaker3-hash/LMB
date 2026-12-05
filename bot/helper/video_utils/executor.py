@@ -183,7 +183,7 @@ class VidEcxecutor(FFProgress):
     @staticmethod
     def _build_status_label(mode, data=None):
         data = data or {}
-        label = VID_MODE.get(mode, str(mode or 'Video Tool').replace('_', ' ').title())
+        label = VID_MODE.get(mode, str(mode or 'LMB').replace('_', ' ').title())
         if mode == 'vid_vid':
             merge_mode = str(data.get('merge_mode', 'normal')).strip().lower()
             return f"Video + Video ({'Advanced' if merge_mode == 'advanced' else 'Normal'})"
@@ -358,13 +358,13 @@ class VidEcxecutor(FFProgress):
         """Rename the selected output without invoking the conversion fallback."""
         requested = ospath.basename((self.name or '').strip())
         if not requested or requested in ('.', '..'):
-            LOGGER.warning('Video Tools rename skipped: empty or invalid name')
+            LOGGER.warning('LMBs rename skipped: empty or invalid name')
             return self._up_path
         target_path = self.path
         if self._is_dir:
             target_path = await self._get_video()
             if not target_path:
-                LOGGER.warning('Video Tools rename skipped: no video file found')
+                LOGGER.warning('LMBs rename skipped: no video file found')
                 return self._up_path
         base_dir, old_name = ospath.split(target_path)
         old_ext = ospath.splitext(old_name)[1]
@@ -384,7 +384,7 @@ class VidEcxecutor(FFProgress):
         try:
             await sync_to_async(os_replace, target_path, new_path)
         except Exception:
-            LOGGER.error('Video Tools rename failed', exc_info=True)
+            LOGGER.error('LMBs rename failed', exc_info=True)
             return self._up_path
         if self._is_dir:
             return self._up_path
@@ -2397,7 +2397,7 @@ class VidEcxecutor(FFProgress):
         merge_mode = (self.data or {}).get('merge_mode', 'normal')
         if merge_mode == 'advanced':
             # Reuse the bot's existing -ht Advanced Merge Planner instead of
-            # maintaining a second planner implementation in Video Tools.
+            # maintaining a second planner implementation in LMBs.
             if not await aiopath.isdir(self.path):
                 LOGGER.warning('Advanced Video + Video merge expects an extracted folder: %s', self.path)
                 return self._up_path

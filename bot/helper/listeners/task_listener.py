@@ -399,7 +399,7 @@ class TaskListener(TaskConfig):
                 if not self.vt_queue and isinstance(self.vidMode, list) and len(self.vidMode) > 2 and isinstance(self.vidMode[2], dict):
                     self.vidMode[2]['_multi_vt'] = False
 
-        # Other Video Tools operations use the Vt2 executor. MULTI VT is a
+        # Other LMBs operations use the Vt2 executor. MULTI VT is a
         # sequential chain whose steps were all picked upfront in the -vt
         # menu (self.vt_queue); each runs in order with no further menus.
         if (getattr(self, "vt_requested", False) and getattr(self, "vidMode", None)
@@ -427,10 +427,10 @@ class TaskListener(TaskConfig):
                             self.is_file = await aiopath.isfile(dl_path)
                             await self._set_name_from_path(dl_path, self.up_dir or self.dir)
                             self.size = await get_path_size(dl_path)
-                            LOGGER.info("Video Tools input prepared from archive/folder (mode=%s, path=%s)", mode_name, dl_path)
+                            LOGGER.info("LMBs input prepared from archive/folder (mode=%s, path=%s)", mode_name, dl_path)
                     except Exception:
-                        LOGGER.error("Video Tools archive preparation failed for %s", mode_name, exc_info=True)
-                        await self.on_upload_error("Video Tools could not extract the input archive. Check the archive and make sure extraction tools are installed.")
+                        LOGGER.error("LMBs archive preparation failed for %s", mode_name, exc_info=True)
+                        await self.on_upload_error("LMBs could not extract the input archive. Check the archive and make sure extraction tools are installed.")
                         return
                 privileged_vt_modes = {"compress", "convert", "watermark", "subsync", "video_audio_sync", "remove_ads_names"}
                 is_privileged = await CustomFilters.sudo("", self.message) or await CustomFilters.authorized("", self.message)
@@ -441,7 +441,7 @@ class TaskListener(TaskConfig):
                     source_basename = ospath.basename(dl_path) if mode_name == "audio_track" else None
                     if mode_name in privileged_vt_modes and not is_privileged:
                         LOGGER.warning(
-                            "Blocked restricted Video Tool '%s' for non-sudo user %s",
+                            "Blocked restricted LMB '%s' for non-sudo user %s",
                             mode_name, self.user_id,
                         )
                         await self.on_upload_error(
@@ -453,7 +453,7 @@ class TaskListener(TaskConfig):
                     kwargs.pop('_multi_queue', None)
                     self.vt_mode = mode_name
                     self.vidMode = [mode_name, selected_name, kwargs]
-                    LOGGER.info("Video Tools processing started: %s", mode_name or 'Rename')
+                    LOGGER.info("LMBs processing started: %s", mode_name or 'Rename')
                     result_path = await VidEcxecutor(self, dl_path, gid, False).execute()
                     if result_path and await aiopath.exists(str(result_path)):
                         dl_path = str(result_path)
@@ -474,7 +474,7 @@ class TaskListener(TaskConfig):
                     else:
                         await self.on_upload_error(f"Video tool failed: {mode_name or 'Rename'}")
                         return
-                    LOGGER.info("Video Tools processing completed: %s", mode_name or 'Rename')
+                    LOGGER.info("LMBs processing completed: %s", mode_name or 'Rename')
                     if not multi_vt:
                         break
                     # Preserve the current output as the input to the next tool.
@@ -493,8 +493,8 @@ class TaskListener(TaskConfig):
                     break
                 self.vidMode = None
             except Exception as e:
-                LOGGER.error("Video Tools processing failed", exc_info=True)
-                await self.on_upload_error(f"Video Tools failed: {e}")
+                LOGGER.error("LMBs processing failed", exc_info=True)
+                await self.on_upload_error(f"LMBs failed: {e}")
                 return
         self.size = await get_path_size(dl_path)
         self.is_file = await aiopath.isfile(dl_path)
@@ -887,20 +887,33 @@ class TaskListener(TaskConfig):
 
         # Merge AFTER all processing (extract/encode/trim/meta/rename/convert/…),
         # and BEFORE compress / split / upload.
-        if getattr(self, "auto_merge", False) or getattr(self, "manual_merge", False):
+        if getattr(self, "auto_merge", False) or getattr(self, "manual_merge", False) or getattr(self, "merge_videos", False):
             LOGGER.info(
-                "Merge after process (before upload): path=%s name=%s",
+                "Merge after process (before upload): path=%s name=%s mv=%s",
                 up_path,
                 getattr(self, "merge_custom_name", "") or self.name,
+                getattr(self, "merge_videos", False),
             )
-            up_path = await self._postprocess_or_keep(
-                "Merge",
-                self.proceed_merge(up_path, gid, getattr(self, "merge_custom_name", "")),
-                up_path,
+            merge_coro = (
+                self.proceed_merge_videos(up_path, gid, getattr(self, "merge_custom_name", ""))
+                if getattr(self, "merge_videos", False)
+                else self.proceed_merge(up_path, gid, getattr(self, "merge_custom_name", ""))
             )
+            up_path = await self._postprocess_or_keep("Merge", merge_coro, up_path)
             if self.is_cancelled or not up_path:
                 return
             self.is_file = await aiopath.isfile(up_path)
+            await self._set_name_from_path(up_path, up_dir)
+            self.size = await get_path_size(up_dir)
+            self.clear()
+
+        if getattr(self, "zip_images", False):
+            up_path = await self._postprocess_or_keep(
+                "Zip images", self.proceed_zip_images(up_path, gid), up_path
+            )
+            self.is_file = await aiopath.isfile(up_path)
+            if self.is_cancelled:
+                return
             await self._set_name_from_path(up_path, up_dir)
             self.size = await get_path_size(up_dir)
             self.clear()

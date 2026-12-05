@@ -176,7 +176,11 @@ class Mirror(TaskListener):
             "-bt": False,
             "-ut": False,
             "-ad": False,
+            "-bh": False,
             "-tb": False,
+            "-zim": False,
+            "-zipimages": False,
+            "-mv": False,
             "-ses": False,
             "-yt": False,
             "-vt": False,
@@ -196,6 +200,7 @@ class Mirror(TaskListener):
             "-n": "",
             "-id": "",
             "-m": "",
+            "-sd": "",
             "-meta": "",
             "-up": "",
             "-ud": "",
@@ -268,6 +273,17 @@ class Mirror(TaskListener):
             await send_message(self.message, "<blockquote>FFmpeg commands are currently disabled.</blockquote>")
             return
 
+        if Config.DISABLE_TORRENTS and (
+            self.is_qbit
+            or (isinstance(args.get("link"), str) and (args["link"].startswith("magnet:") or args["link"].lower().endswith(".torrent")))
+        ):
+            await send_message(self.message, "<blockquote>Torrent downloads are currently disabled.</blockquote>")
+            return
+
+        if Config.DISABLE_MEGA and isinstance(args.get("link"), str) and is_mega_link(args["link"]):
+            await send_message(self.message, "<blockquote>Mega downloads are currently disabled.</blockquote>")
+            return
+
         self.select = args["-s"]
         self.seed = args["-d"]
         if args.get("-id") and not await self.assign_task_user(args["-id"]):
@@ -300,7 +316,14 @@ class Mirror(TaskListener):
         self.thumbnail_layout = args["-tl"]
         self.as_doc = args["-doc"]
         self.as_med = args["-med"]
+        if not args["-m"] and args.get("-sd"):
+            args["-m"] = args["-sd"]
         self.folder_name = f"/{args['-m']}".rstrip("/") if len(args["-m"]) > 0 else ""
+        self.buzzheavier = args["-bh"]
+        if self.buzzheavier and not self.up_dest:
+            self.up_dest = "buzzheavier"
+        self.zip_images = bool(args["-zim"] or args["-zipimages"])
+        self.merge_videos = args["-mv"]
         self.bot_trans = args["-bt"]
         self.user_trans = args["-ut"]
         self.is_alldebrid = args["-ad"]
@@ -731,7 +754,7 @@ class Mirror(TaskListener):
                 from ..helper.video_utils.selector import SelectMode
                 self.vidMode = await SelectMode(self, False).get_buttons()
                 if not self.vidMode or getattr(self, "is_cancelled", False):
-                    await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
+                    await send_message(self.message, "<blockquote>LMBs cancelled or timed out; download was not started.</blockquote>")
                     await self.remove_from_same_dir()
                     await delete_links(self.message)
                     return
@@ -1095,6 +1118,11 @@ class Mirror(TaskListener):
             "as_med": self.as_med,
             "compress": self.compress,
             "extract": self.extract,
+            "join": self.join,
+            "split_ext_suffix": self.split_ext_suffix,
+            "buzzheavier": getattr(self, "buzzheavier", False),
+            "zip_images": getattr(self, "zip_images", False),
+            "merge_videos": getattr(self, "merge_videos", False),
             "name": self.name,
             "custom_name": getattr(self, "custom_name", ""),
             "folder_name": self.folder_name,
@@ -1187,6 +1215,11 @@ class Mirror(TaskListener):
                     sub_task.as_med = self.as_med
                     sub_task.compress = self.compress
                     sub_task.extract = self.extract
+                    sub_task.join = self.join
+                    sub_task.split_ext_suffix = self.split_ext_suffix
+                    sub_task.buzzheavier = getattr(self, "buzzheavier", False)
+                    sub_task.zip_images = getattr(self, "zip_images", False)
+                    sub_task.merge_videos = getattr(self, "merge_videos", False)
                     sub_task.vt_requested = getattr(self, "vt_requested", False)
                     sub_task.vt_mode = getattr(self, "vt_mode", None)
                     if getattr(self, "vidMode", None):

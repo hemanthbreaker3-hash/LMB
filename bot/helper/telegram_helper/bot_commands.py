@@ -36,7 +36,7 @@ class BotCommands:
         "CancelAll": ["cancelall", "call"],
         "ForceStart": ["forcestart", "fs"],
         "Status": ["status", "s", "statusall"],
-        "Stream": ["stream", "sl"],
+        "Stream": ["stream", "sl", "dl"],
         "Ping": "ping",
         "Restart": ["restart", "r", "restartall"],
         "RestartSessions": ["restartses", "rses"],

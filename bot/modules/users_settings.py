@@ -660,7 +660,7 @@ async def get_user_settings(from_user, stype="main"):
         buttons.data_button("☁️ Mirror Settings", f"{_cb_prefix()} {user_id} mirror")
         buttons.data_button("📦 Leech Settings", f"{_cb_prefix()} {user_id} leech")
         buttons.data_button("🎬 ENC & COM & WATERMARK", f"{_cb_prefix()} {user_id} enc_com_wm")
-        buttons.data_button("🎬 Video Tools", f"{_cb_prefix()} {user_id} vtools")
+        buttons.data_button("🎬 LMBs", f"{_cb_prefix()} {user_id} vtools")
         buttons.data_button("🌐 Uphoster Settings", f"{_cb_prefix()} {user_id} uphoster")
         buttons.data_button("🎞️ FF Media Settings", f"{_cb_prefix()} {user_id} ffset")
         buttons.data_button(
@@ -2147,9 +2147,77 @@ async def update_user_settings(query, stype="main"):
 
 
 @new_task
+def _parse_direct_us_value(raw_val: str):
+    low = raw_val.strip().lower()
+    if low in ("true", "1", "yes", "on", "enable", "enabled"):
+        return True
+    if low in ("false", "0", "no", "off", "disable", "disabled"):
+        return False
+    if low in ("none", "null", "clear", "reset", "-"):
+        return ""
+    return raw_val
+
+
 async def send_user_settings(_, message):
     from_user = message.from_user
-    handler_dict[from_user.id] = False
+    user_id = from_user.id
+    handler_dict[user_id] = False
+    raw_text = (getattr(message, "text", None) or "").strip()
+    parts = raw_text.split(None, 2)
+    if len(parts) >= 2 and parts[1] == "-s":
+        if len(parts) < 3 or not parts[2].strip():
+            await send_message(
+                message,
+                "<b>⚡ Direct User Settings (<code>/us -s</code>)</b>\n\n"
+                "<b>Usage:</b> <code>/us -s KEY=VALUE</code> (or multiple space-separated pairs)\n"
+                "<b>Examples:</b>\n"
+                "• <code>/us -s AS_DOC=true</code>\n"
+                "• <code>/us -s DEFAULT_UPLOAD=gd</code>\n"
+                "• <code>/us -s LEECH_PREFIX=[LMB] EQUAL_SPLITS=false</code>\n"
+                "• <code>/us -s THUMBNAIL_MODE=auto</code>",
+            )
+            return
+        from shlex import split as shlex_split
+        try:
+            tokens = shlex_split(parts[2])
+        except ValueError:
+            tokens = parts[2].split()
+        updated = []
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                idx += 1
+            elif idx + 1 < len(tokens):
+                k, v = tok, tokens[idx + 1]
+                idx += 2
+            else:
+                idx += 1
+                continue
+            key = k.strip().upper()
+            if not key:
+                continue
+            parsed_val = _parse_direct_us_value(v)
+            if key == "LEECH_SPLIT_SIZE" and isinstance(parsed_val, str) and parsed_val.isdigit():
+                parsed_val = int(parsed_val)
+            _set_ud(user_id, key, parsed_val)
+            updated.append((key, parsed_val))
+        if updated:
+            if Config.DATABASE_URL:
+                await database.update_user_data(user_id)
+            summary = "\n".join(
+                f"• <code>{k}</code> → <code>{v if v != '' else 'Cleared'}</code>"
+                for k, v in updated
+            )
+            btns = ButtonMaker()
+            btns.data_button("⚙️ Open User Settings", f"{_cb_prefix()} {user_id} back")
+            await send_message(
+                message,
+                f"<b>✅ Updated {len(updated)} setting(s):</b>\n\n{summary}",
+                btns.build_menu(1),
+            )
+            return
     msg, button = await get_user_settings(from_user)
     await send_message(message, msg, button)
 

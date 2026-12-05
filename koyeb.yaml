@@ -1,0 +1,31 @@
+name: lmb-bot
+services:
+  - name: lmb-worker
+    type: web
+    docker:
+      dockerfile: Dockerfile
+    ports:
+      - port: 8080
+        protocol: http
+    routes:
+      - path: /
+        port: 8080
+    env:
+      - key: PORT
+        value: "8080"
+      - key: BASE_URL_PORT
+        value: "8080"
+      - key: BOT_TOKEN
+        secret: BOT_TOKEN
+      - key: OWNER_ID
+        secret: OWNER_ID
+      - key: TELEGRAM_API
+        secret: TELEGRAM_API
+      - key: TELEGRAM_HASH
+        secret: TELEGRAM_HASH
+      - key: DATABASE_URL
+        secret: DATABASE_URL
+      - key: BASE_URL
+        secret: BASE_URL
+      - key: USER_SESSION_STRING
+        secret: USER_SESSION_STRING

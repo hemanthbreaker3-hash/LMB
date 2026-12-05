@@ -137,7 +137,7 @@ class SelectMode():
         return 'Step'
 
     def _captions(self, mode: str = None):
-        msg = '<b>💎 LMB · Video Tools Studio</b>\n<blockquote>Fine-tune your media with a clean, guided workflow.</blockquote>'
+        msg = '<b>💎 LMB · LMBs Studio</b>\n<blockquote>Fine-tune your media with a clean, guided workflow.</blockquote>'
         if self.multi_modes:
             chain = '\n'.join(
                 f'{i}. {self._queued_label(m, nm)}'
@@ -667,7 +667,7 @@ async def _cb_vidtools_impl(_, query: CallbackQuery, obj: SelectMode):
         )
         return
     if callback_name not in VID_MODE and callback_name not in VT_CONTROL_CALLBACKS:
-        await query.answer("Unknown Video Tool action. Reopen the -vt menu and try again.", show_alert=True)
+        await query.answer("Unknown LMB action. Reopen the -vt menu and try again.", show_alert=True)
         return
     if data[1] == 'done' and not obj.mode and not obj.newname:
         await query.answer('Select a video tool first!', show_alert=True)
@@ -914,11 +914,11 @@ async def cb_vidtools(_, query: CallbackQuery, obj: SelectMode):
     except Exception as exc:
         import logging
         logging.getLogger(__name__).exception(
-            "Video Tools callback failed (callback_data=%r)", getattr(query, "data", None)
+            "LMBs callback failed (callback_data=%r)", getattr(query, "data", None)
         )
         try:
             await sendMessage(
-                "<b>⚠️ Video Tools button error</b>\n"
+                "<b>⚠️ LMBs button error</b>\n"
                 "<blockquote>The action could not be completed. Reopen the menu or press Cancel, then check the bot logs if it repeats.</blockquote>",
                 obj.listener.message,
             )

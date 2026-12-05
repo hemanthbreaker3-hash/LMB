@@ -2,6 +2,7 @@ FROM mysterysd/wzmlx:wzadv
 COPY --from=mysterysd/wzmlx:m-tools /usr/local /usr/local
 COPY --from=node:20-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
+COPY --from=cloudflare/cloudflared:latest /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 
 WORKDIR /usr/src/app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
@@ -29,4 +30,5 @@ RUN apt-get update -qq && apt-get install -y --reinstall \
 
 COPY . .
 
+EXPOSE 8080
 CMD ["bash", "start.sh"]

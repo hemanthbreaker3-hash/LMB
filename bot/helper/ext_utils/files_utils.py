@@ -544,9 +544,28 @@ class SevenZ:
             LOGGER.info(f"Zip: orig_path: {dl_path}, zip_path: {up_path}")
         if self._listener.is_cancelled:
             return False
-        self._listener.subproc = await create_subprocess_exec(
-            *cmd, stdout=PIPE, stderr=PIPE
-        )
+        try:
+            self._listener.subproc = await create_subprocess_exec(
+                *cmd, stdout=PIPE, stderr=PIPE
+            )
+        except FileNotFoundError:
+            if not pswd and not (self._listener.is_leech and int(size) > self._listener.split_size):
+                import zipfile
+                def _py_zip(src, dst):
+                    with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_STORED) as zf:
+                        if ospath.isfile(src):
+                            zf.write(src, arcname=ospath.basename(src))
+                        else:
+                            base_parent = ospath.dirname(src.rstrip(ospath.sep))
+                            for r, _, fs in walk(src):
+                                for fn in fs:
+                                    fp = ospath.join(r, fn)
+                                    zf.write(fp, arcname=ospath.relpath(fp, base_parent))
+                await sync_to_async(_py_zip, dl_path, up_path)
+                await clean_target(dl_path)
+                return up_path
+            LOGGER.error(f"7z binary not found while zipping: {dl_path}")
+            return dl_path
         await self._sevenz_progress()
         _, stderr = await self._listener.subproc.communicate()
         code = self._listener.subproc.returncode

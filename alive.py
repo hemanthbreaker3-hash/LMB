@@ -1,33 +1,24 @@
+import logging
 import os
 import time
-import logging
+import urllib.request
 
-import requests
+BASE_URL = (os.environ.get("BASE_URL") or "").strip().rstrip("/") or None
+PORT = os.environ.get("PORT")
 
-BASE_URL = os.environ.get("BASE_URL", None)
 
-try:
+def check_status() -> bool:
     if not BASE_URL:
-        raise TypeError
-    BASE_URL = BASE_URL.rstrip("/")
-except TypeError:
-    BASE_URL = None
-
-PORT = os.environ.get("PORT", None)
-
-
-def check_status():
-    try:
-        requests.get(BASE_URL).status_code
-    except Exception as e:
-        logging.error(f"alive.py: {e}")
         return False
-    return True
+    try:
+        req = urllib.request.Request(BASE_URL, method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return 200 <= resp.status < 500
+    except Exception as e:
+        logging.error("alive.py: %s", e)
+        return False
 
 
-if PORT and BASE_URL:
+if __name__ == "__main__" and PORT and BASE_URL:
     while True:
-        if check_status():
-            time.sleep(400)
-        else:
-            time.sleep(2)
+        time.sleep(400 if check_status() else 5)
