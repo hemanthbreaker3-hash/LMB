@@ -743,7 +743,7 @@ class TaskConfig:
             try:
                 from .ext_utils.db_handler import _part, database
                 if database.db is not None:
-                    row = await database.db.users[_part()].find_one({"_id": target_uid})
+                    row = await database.db.users[_part()].find_one({"_id": {"$in": [target_uid, str(target_uid)]}})
                     if isinstance(row, dict):
                         row.pop("_id", None)
                         ud = row
@@ -751,6 +751,7 @@ class TaskConfig:
             except Exception as db_err:
                 LOGGER.debug("DB user_data lookup failed for %s: %s", target_uid, db_err)
 
+        self._operator_id = self.message.from_user.id if getattr(self.message, 'from_user', None) else self.user_id
         self._assigned_by_id = True
         self.user_id = target_uid
         self.user_dict = ud if isinstance(ud, dict) else {}
@@ -2632,6 +2633,49 @@ class TaskConfig:
         LOGGER.info("Merging %d videos (-mv) into %s via FFmpeg concat", len(v_files), output_file)
         self.progress = True
         res = await ffmpeg.merge_tracks(v_files, [], [], output_file, gid)
+        if (not res or not await aiopath.exists(output_file)) and not self.is_cancelled:
+            # Fallback: normalize & concat mixed-codec/resolution videos via filter_complex
+            LOGGER.info("Fast stream-copy concat failed for -mv; retrying with FFmpeg re-encode concat.")
+            from asyncio import create_subprocess_exec as _cse
+            from asyncio.subprocess import PIPE as _PIPE
+            from .ext_utils.media_utils import get_media_info as _gmi
+            from ..core.config_manager import BinConfig as _BC
+            try:
+                first_streams = await ffmpeg.get_streams(v_files[0])
+                v0 = next((s for s in (first_streams or []) if s.get("codec_type") == "video"), {})
+                w = int(v0.get("width") or 1280)
+                h = int(v0.get("height") or 720)
+                w = w if w % 2 == 0 else w + 1
+                h = h if h % 2 == 0 else h + 1
+                has_all_audio = True
+                for vf in v_files:
+                    sts = await ffmpeg.get_streams(vf)
+                    if not any(s.get("codec_type") == "audio" for s in (sts or [])):
+                        has_all_audio = False
+                        break
+                fc_parts = []
+                concat_in = []
+                rcmd = [_BC.FFMPEG_NAME, "-hide_banner", "-loglevel", "error", "-y"]
+                for idx_v, vf in enumerate(v_files):
+                    rcmd.extend(["-i", vf])
+                    fc_parts.append(f"[{idx_v}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v{idx_v}]")
+                    concat_in.append(f"[v{idx_v}]")
+                    if has_all_audio:
+                        fc_parts.append(f"[{idx_v}:a:0]aresample=48000,aformat=channel_layouts=stereo[a{idx_v}]")
+                        concat_in.append(f"[a{idx_v}]")
+                n_v = len(v_files)
+                if has_all_audio:
+                    fc = ";".join(fc_parts) + f";{''.join(concat_in)}concat=n={n_v}:v=1:a=1[outv][outa]"
+                    rcmd.extend(["-filter_complex", fc, "-map", "[outv]", "-map", "[outa]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", output_file])
+                else:
+                    fc = ";".join(fc_parts) + f";{''.join(concat_in)}concat=n={n_v}:v=1:a=0[outv]"
+                    rcmd.extend(["-filter_complex", fc, "-map", "[outv]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", output_file])
+                self.subproc = await _cse(*rcmd, stdout=_PIPE, stderr=_PIPE)
+                _, _err = await self.subproc.communicate()
+                if self.subproc.returncode == 0 and await aiopath.exists(output_file):
+                    res = output_file
+            except Exception as mv_err:
+                LOGGER.error("Re-encode concat fallback for -mv failed: %s", mv_err)
         if res and await aiopath.exists(output_file) and await get_path_size(output_file) > 0:
             save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
             if not save_files:

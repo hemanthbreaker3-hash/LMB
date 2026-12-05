@@ -742,7 +742,7 @@ class Mirror(TaskListener):
             LOGGER.info(self.link)
 
         # Full Vt2 selector: collect operation-specific options before download.
-        if self.vt_requested:
+        if self.vt_requested and not getattr(self, 'vidMode', None):
             saved_vt = None
             if getattr(self, "same_dir", None) and "_vt_config" in self.same_dir:
                 saved_vt = self.same_dir["_vt_config"]
@@ -754,7 +754,7 @@ class Mirror(TaskListener):
                 from ..helper.video_utils.selector import SelectMode
                 self.vidMode = await SelectMode(self, False).get_buttons()
                 if not self.vidMode or getattr(self, "is_cancelled", False):
-                    await send_message(self.message, "<blockquote>LMBs cancelled or timed out; download was not started.</blockquote>")
+                    await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
                     await self.remove_from_same_dir()
                     await delete_links(self.message)
                     return

@@ -2618,13 +2618,13 @@ class VidEcxecutor(FFProgress):
             for file in natsorted(files):
                 file = ospath.join(dirpath, file)
                 is_video, is_sub = (await
-                                    get_document_type(file))[0], file.endswith(
-                                        ('.ass', '.srt', '.vtt'))
+                                    get_document_type(file))[0], file.lower().endswith(
+                                        ('.ass', '.srt', '.vtt', '.sub'))
                 if is_video:
                     if main_video:
                         continue
                     main_video = file
-                if is_sub:
+                elif is_sub:
                     self.size += await get_path_size(file)
                     subtitle_files.append(file)
 
@@ -2639,9 +2639,13 @@ class VidEcxecutor(FFProgress):
                                           get_path_size(main_video))
             self.size += size
             cmd = [FFMPEG_NAME, '-hide_banner', '-ignore_unknown', '-y']
+            output_name = self.name or ospath.basename(main_video)
+            out_ext = ospath.splitext(output_name)[1].lower()
+            if not out_ext or out_ext not in {'.mkv', '.mp4', '.webm', '.mov'}:
+                output_name = f"{ospath.splitext(output_name)[0] or output_name}.mkv"
             # Keep the original media filename while writing into VT_Output;
             # never read and overwrite the same source file.
-            self.outfile, status = ospath.join(base_dir, self.name), 'direct'
+            self.outfile, status = ospath.join(base_dir, output_name), 'direct'
             if kwargs.get('hardsub'):
                 self.path, status = self._files[0], 'prog'
                 cmd.extend(('-i', self.path, '-vf'))
@@ -2680,7 +2684,8 @@ class VidEcxecutor(FFProgress):
                     ('-map', '0:v:0?', '-map', '0:a:?', '-map', '0:s:?'))
                 for j in range(1, (len(self._files))):
                     cmd.extend(('-map', f'{j}:s'))
-                cmd.extend(('-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt',
+                sub_codec = 'mov_text' if ospath.splitext(self.outfile)[1].lower() in {'.mp4', '.m4v', '.mov'} else 'copy'
+                cmd.extend(('-c:v', 'copy', '-c:a', 'copy', '-c:s', sub_codec,
                             self.outfile))
             await self._run_cmd(cmd, status)
             if self.is_cancel:

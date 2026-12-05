@@ -373,7 +373,7 @@ def arg_parser(items, arg_base):
                     if sub_list and part in ("-id", "-i", "-sp"):
                         break
                     # Stop consuming value tokens if a URL/link appears after a single-value flag
-                    if sub_list and part not in ("-opt", "-h", "-meta", "-ns") and _is_link_token(items[j]):
+                    if sub_list and part not in ("-opt", "-h") and _is_link_token(items[j]):
                         break
                     sub_list.append(items[j])
                 if sub_list:

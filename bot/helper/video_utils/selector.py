@@ -83,7 +83,7 @@ class SelectMode():
     @new_thread
     async def _event_handler(self):
         pfunc = partial(cb_vidtools, obj=self)
-        handler = self.listener.client.add_handler(CallbackQueryHandler(pfunc, filters=regex('^vidtool') & user(self.listener.user_id)), group=-1)
+        handler = self.listener.client.add_handler(CallbackQueryHandler(pfunc, filters=regex('^vidtool') & user([u for u in {self.listener.user_id, getattr(self.listener, '_operator_id', None)} if u])), group=-1)
         try:
             await wait_for(self.event.wait(), timeout=900)
         except:
@@ -106,7 +106,8 @@ class SelectMode():
             if getattr(self, '_msg_token', None) != token or self.is_cancelled:
                 return False
             u = event.from_user or event.sender_chat
-            if not u or u.id != self.listener.user_id:
+            allowed_ids = {self.listener.user_id, getattr(self.listener, '_operator_id', None)}
+            if not u or u.id not in allowed_ids:
                 return False
             return event.chat.id in (self.listener.message.chat.id, self.listener.user_id)
 

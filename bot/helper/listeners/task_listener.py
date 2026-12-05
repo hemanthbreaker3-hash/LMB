@@ -388,6 +388,20 @@ class TaskListener(TaskConfig):
         # after archive extraction, symlinking (for seeding), excluded-file cleanup,
         # video merging, metadata injection, and auto-rename/name-swap so that
         # every task type (including unzip -e, zip -z, merge, metadata, rename) works.
+        deferred_vt_mux = None
+        archive_exts_vt = (".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2", ".001")
+        has_archive_for_vt = bool(self.extract or ospath.splitext(dl_path)[1].lower() in archive_exts_vt)
+        if (
+            getattr(self, "vt_requested", False)
+            and getattr(self, "vidMode", None)
+            and not defer_vt_video_merge
+            and not vt_multi_step
+            and has_archive_for_vt
+            and selected_vt_mode in ("vid_aud", "vid_vid_audio", "vid_sub")
+        ):
+            deferred_vt_mux = list(self.vidMode)
+            self.vidMode = None
+
         deferred_audio_split = None
         if getattr(self, "vt_requested", False) and getattr(self, "vidMode", None) and not defer_vt_video_merge:
             if selected_vt_mode == "audio_split" and not self.vt_queue:
@@ -736,6 +750,30 @@ class TaskListener(TaskConfig):
             await self._set_name_from_path(up_path, up_dir)
             self.size = await get_path_size(up_dir)
             self.clear()
+
+        if deferred_vt_mux is not None:
+            try:
+                from secrets import token_urlsafe
+                from ..video_utils.executor import VidEcxecutor
+                mux_gid = gid or token_urlsafe(12)
+                m_mode, m_name, m_kwargs = deferred_vt_mux
+                self.vt_mode = m_mode
+                self.vidMode = [m_mode, m_name, dict(m_kwargs or {})]
+                LOGGER.info("Deferred %s processing started on extracted path: %s", m_mode, up_path)
+                mux_res = await VidEcxecutor(self, up_path, mux_gid, False).execute()
+                self.vidMode = None
+                if self.is_cancelled:
+                    return
+                if mux_res and await aiopath.exists(str(mux_res)):
+                    up_path = str(mux_res)
+                    self.is_file = await aiopath.isfile(up_path)
+                    await self._set_name_from_path(up_path, up_dir)
+                    self.size = await get_path_size(up_dir)
+                    self.clear()
+            except Exception as e:
+                LOGGER.error("Deferred VT mux failed", exc_info=True)
+                await self.on_upload_error(f"Video Tools mux failed: {e}")
+                return
 
         # Intro/Subtitle MUST run before metadata: apply_intro_subtitle overlays
         # the intro via a filter_complex ("[0:v:0][1:v:0]overlay=...[outv]"),
