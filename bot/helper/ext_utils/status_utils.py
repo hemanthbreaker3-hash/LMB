@@ -74,6 +74,33 @@ class EngineStatus:
         self.STATUS_SEEDR = "Seedr"
 
 
+STATUS_ICONS = {
+    MirrorStatus.STATUS_DOWNLOAD: "⬇️",
+    MirrorStatus.STATUS_UPLOAD: "⬆️",
+    MirrorStatus.STATUS_CLONE: "⚡",
+    MirrorStatus.STATUS_QUEUEDL: "⏳",
+    MirrorStatus.STATUS_QUEUEUP: "⏳",
+    MirrorStatus.STATUS_PAUSED: "⏸️",
+    MirrorStatus.STATUS_ARCHIVE: "📦",
+    MirrorStatus.STATUS_EXTRACT: "📂",
+    MirrorStatus.STATUS_SPLIT: "✂️",
+    MirrorStatus.STATUS_CHECK: "🔎",
+    MirrorStatus.STATUS_SEED: "🌱",
+    MirrorStatus.STATUS_SAMVID: "🎞️",
+    MirrorStatus.STATUS_CONVERT: "🔄",
+    MirrorStatus.STATUS_MERGE: "🎬",
+    MirrorStatus.STATUS_ENCODE: "🎞️",
+    MirrorStatus.STATUS_COMPRESS: "🗜️",
+    MirrorStatus.STATUS_WATERMARK: "🖼️",
+    MirrorStatus.STATUS_FFMPEG: "⚙️",
+    MirrorStatus.STATUS_YT: "📺",
+    MirrorStatus.STATUS_METADATA: "📝",
+    MirrorStatus.STATUS_TRACKMGR: "🎛️",
+    MirrorStatus.STATUS_SEEDR: "☁️",
+    MirrorStatus.STATUS_COMPLETED: "✅",
+}
+
+
 STATUSES = {
     "ALL": "All",
     "DL": MirrorStatus.STATUS_DOWNLOAD,
@@ -376,10 +403,11 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
                 msg += f"\n┠ <b>Files:</b> <i>{escape(str(count))}</i>"
             elif hasattr(task, "current_file") and (cur_f := task.current_file()):
                 msg += f"\n┠ <b>File:</b> <code>{escape(str(cur_f))}</code>"
-            msg += f"\n┠ <b>Status:</b> <i>{escape(str(tstatus))}</i>"
-            msg += f"\n┠ <b>Speed:</b> <i>{escape(str(task.speed()))}</i>"
-            msg += f"\n┠ <b>ETA:</b> <i>{escape(str(task.eta()))}</i>"
-            msg += f"\n┠ <b>Elapsed:</b> <i>{escape(str(get_readable_time(elapsed)))}</i>"
+            status_icon = STATUS_ICONS.get(str(tstatus), "✨")
+            msg += f"\n┠ <b>Status:</b> {status_icon} <i>{escape(str(tstatus))}</i>"
+            msg += f"\n┠ <b>Speed:</b> ⚡ <i>{escape(str(task.speed()))}</i>"
+            msg += f"\n┠ <b>ETA:</b> ⏳ <i>{escape(str(task.eta()))}</i>"
+            msg += f"\n┠ <b>Elapsed:</b> ⏱️ <i>{escape(str(get_readable_time(elapsed)))}</i>"
             if tstatus == MirrorStatus.STATUS_DOWNLOAD and (task.listener.is_torrent or task.listener.is_qbit):
                 try:
                     msg += f"\n┠ <b>Seeders:</b> <i>{task.seeders_num()}</i>"
@@ -396,10 +424,10 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
             msg += f"\n┠ <b>Elapsed:</b> <i>{escape(str(get_readable_time(elapsed)))}</i>"
         else:
             msg += f"\n┠ <b>Size:</b> <i>{escape(str(task.size()))}</i>"
-        msg += f"\n┠ <b>Engine:</b> <i>{escape(str(task.engine))}</i>"
+        msg += f"\n┠ <b>Engine:</b> ⚙️ <i>{escape(str(task.engine))}</i>"
         in_mode = str(task.listener.mode[0]).lstrip("#")
         out_mode = str(task.listener.mode[1]).lstrip("#")
-        msg += f"\n┠ <b>Mode:</b> <i>#{escape(in_mode)} ➜ #{escape(out_mode)}</i>"
+        msg += f"\n┠ <b>Mode:</b> 🔀 <i>#{escape(in_mode)} ➜ #{escape(out_mode)}</i>"
 
         from ..telegram_helper.bot_commands import BotCommands
 

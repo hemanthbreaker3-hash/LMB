@@ -9,6 +9,7 @@ from pyrogram.types import Message, InputMediaPhoto, ReplyParameters
 from pyrogram.enums import ButtonStyle, ParseMode
 from pyrogram.errors import (
     FloodWait,
+    MessageIdInvalid,
     MessageNotModified,
     MessageEmpty,
     MessageTooLong,
@@ -193,7 +194,9 @@ async def edit_message(message, text, buttons=None, block=True, photo=None):
             reply_markup=buttons,
         )
     except (MessageNotModified, MessageEmpty):
-        pass
+        return message
+    except MessageIdInvalid:
+        return "MESSAGE_ID_INVALID"
     except EntityBoundsInvalid:
         cleaned = strip_premium_emojis(text)
         if cleaned != text:
@@ -486,6 +489,10 @@ class _RichTransientError(RuntimeError):
     pass
 
 
+class _RichMessageGoneError(RuntimeError):
+    pass
+
+
 async def _get_rich_session():
     global _RICH_SESSION
     if _RICH_SESSION is None or _RICH_SESSION.closed:
@@ -524,7 +531,12 @@ async def _rich_api(method, payload):
             if chat_key:
                 _RICH_COOLDOWN[chat_key] = _monotonic() + retry + 0.5
             raise _RichTransientError(desc)
-        if code == 404 or "not found" in desc.lower() or "rich_message" in desc.lower():
+        low_desc = desc.lower()
+        if "message is not modified" in low_desc:
+            return {"not_modified": True}
+        if "message to edit not found" in low_desc or "message can't be edited" in low_desc:
+            raise _RichMessageGoneError(desc)
+        if code == 404 or "method not found" in low_desc or "rich_message" in low_desc:
             _RICH_SUPPORTED = False
             raise _RichTransientError(desc)
         raise RuntimeError(desc)
@@ -589,12 +601,14 @@ def _rich_status_html(text):
     Messages renderer needs explicit HTML break elements to avoid collapsing
     adjacent status fields into one visual line.
     """
-    return str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+    html_txt = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+    return html_txt[:32760] + "..." if len(html_txt) > 32768 else html_txt
 
 
 async def _send_rich_status(chat_id, text, markup=None, reply_to=None):
     """Prefer Telegram Rich Messages, falling back to a normal HTML message."""
     chat_id = int(chat_id)
+    text = apply_premium_emojis(str(text))
     sent_id = None
     try:
         payload = {"chat_id": chat_id, "rich_message": {"html": _rich_status_html(text)}}
@@ -636,6 +650,7 @@ async def _send_rich_status(chat_id, text, markup=None, reply_to=None):
 
 async def _edit_rich_status(message, text, markup=None):
     """Edit a Rich Message, with an HTML edit/replacement fallback."""
+    text = apply_premium_emojis(str(text))
     try:
         payload = {
             "chat_id": int(message.chat.id),
@@ -648,6 +663,9 @@ async def _edit_rich_status(message, text, markup=None):
         await _rich_api("editMessageText", payload)
         message.text = text
         return message
+    except _RichMessageGoneError:
+        replacement = await _send_rich_status(int(message.chat.id), text, markup)
+        return replacement
     except _RichTransientError as e:
         LOGGER.debug("Rich status edit skipped (%s); using HTML fallback", e)
     except Exception as e:
@@ -655,7 +673,10 @@ async def _edit_rich_status(message, text, markup=None):
 
     try:
         updated = await edit_message(message, text, markup)
-        if updated is not None and not isinstance(updated, str):
+        if updated is None:
+            message.text = text
+            return message
+        if not isinstance(updated, str):
             updated.text = text
             return updated
     except Exception:
