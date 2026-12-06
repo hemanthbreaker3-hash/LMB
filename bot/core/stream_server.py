@@ -205,7 +205,7 @@ def _disposition(name, inline):
     if not clean:
         return kind
     ascii_name = clean.encode("ascii", "ignore").decode("ascii").strip() or "LMB_Download"
-    return f'{kind}; filename="{ascii_name}"; filename*=UTF-8''{quote(clean, safe="")}'
+    return f'{kind}; filename="{ascii_name}"; filename*=UTF-8\x27\x27{quote(clean, safe="")}'
 
 
 async def _neighbours(token):

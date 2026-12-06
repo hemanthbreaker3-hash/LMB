@@ -538,15 +538,13 @@
         }
 
         movi-player,
-        video-player,
         video-minimal-skin {
             display: block;
             width: 100%;
             height: 100%;
         }
 
-        movi-player,
-        video-player {
+        movi-player {
             position: relative;
         }
 
@@ -556,14 +554,6 @@
             width: 100%;
             height: 100%;
             background: #000105;
-        }
-
-        video-player {
-            --media-accent-color: #3D87FF;
-            --media-accent-text-color: #000003;
-            --media-border-radius: 8px;
-            --media-scale-unit: 15px;
-            --media-object-fit: contain;
         }
 
         .loading {
@@ -919,14 +909,6 @@
             flex: none;
         }
 
-        libmedia-video {
-            display: block;
-            position: relative;
-            width: 100%;
-            height: 100%;
-            background: #000105;
-        }
-
         .resume {
             display: none;
             align-items: center;
@@ -1044,8 +1026,7 @@
                 border-radius: 14px;
             }
 
-            movi-player,
-            video-player {
+            movi-player {
                 --media-scale-unit: 13px;
             }
 
@@ -1666,168 +1647,10 @@
                 buildSubStyleMenu();
             }
 
-            var lmEl = null;
-            var lmStreams = [];
             var probeInfo = null;
-            var lmCurAudio = null;
-
-            function lmErr(e) {
-                try { console.error("[wzx] libmedia", e); } catch (x) { }
-            }
-
-            function lmLog(m, extra) {
-                try {
-                    if (extra === undefined) console.info("[wzx] " + m);
-                    else console.info("[wzx] " + m, extra);
-                } catch (x) { }
-            }
-
-            var LM_KIND = { video: [0, "Video"], audio: [1, "Audio"],
-                subtitle: [3, "Subtitle"] };
-
-            function lmByType(kind) {
-                var want = LM_KIND[kind] || [];
-                return lmStreams.filter(function (t) {
-                    return want.indexOf(t.mediaType) !== -1;
-                });
-            }
-
-            function lmLabel(t, i, kind) {
-                var probe = probeInfo && probeInfo[kind];
-                if (probe && probe[i] && probe[i].title) return probe[i].title;
-                var m = t.metadata || {};
-                var bits = [];
-                if (m.title) bits.push(m.title);
-                if (m.language) bits.push(m.language);
-                return bits.length ? bits.join(" \u00b7 ") : "Track " + (i + 1);
-            }
-
-            function lmSwitchAudio(id, label) {
-                return Promise.resolve(lmEl.selectAudio(id))
-                    .then(function () {
-                        lmCurAudio = id;
-                        lmRebuildMenus();
-                        lmLog("selectAudio resolved id=" + id);
-                        if (label) toast("Switched to " + label);
-                    })
-                    .catch(function (e) {
-                        lmErr(e);
-                        toast("That audio track could not be decoded");
-                    });
-            }
-
-            function lmRebuildMenus() {
-                var auds = lmByType("audio"), subs = lmByType("subtitle");
-                if (auds.length > 1) {
-                    if (lmCurAudio === null) lmCurAudio = auds[0].id;
-                    dropdown(el("audDd"), "Audio",
-                        [{ items: auds.map(function (t, i) {
-                            return { label: lmLabel(t, i, "audio"),
-                                value: String(t.id) };
-                        }) }],
-                        String(lmCurAudio),
-                        function (it) {
-                            lmSwitchAudio(Number(it.value), it.label);
-                        });
-                }
-                buildSubMenu();
-            }
-
-            function startLibmedia(atSec, wantAudioNth) {
-                var gesture = typeof wantAudioNth === "number";
-                if (lmEl) {
-                    if (typeof wantAudioNth === "number") {
-                        var have = lmByType("audio");
-                        if (have[wantAudioNth]) {
-                            lmSwitchAudio(have[wantAudioNth].id);
-                        }
-                    }
-                    return Promise.resolve(true);
-                }
-                lmLog("swapping in libmedia-video at=" + atSec);
-                return customElements.whenDefined("libmedia-video").then(function () {
-                    var skin = vid.parentNode;
-                    lmEl = document.createElement("libmedia-video");
-                    lmEl.setAttribute("playsinline", "");
-                    lmEl.setAttribute("crossorigin", "anonymous");
-
-                    lmEl.addEventListener("libmediastreams", function (ev) {
-                        lmStreams = ev.detail || [];
-                        lmLog("streams", lmStreams.map(function (t) {
-                            return { id: t.id, mediaType: t.mediaType };
-                        }));
-                        lmRebuildMenus();
-                        el("loading").classList.add("gone");
-                        clearStall();
-                        var chain = Promise.resolve();
-                        if (gesture) {
-                            chain = chain.then(function () { return lmEl.play(); });
-                        }
-                        if (atSec > 1) {
-                            chain = chain.then(function () {
-                                lmEl.currentTime = atSec;
-                            });
-                        }
-                        if (typeof wantAudioNth === "number") {
-                            chain = chain.then(function () {
-                                var pick = lmByType("audio");
-                                if (pick[wantAudioNth]) {
-                                    return lmSwitchAudio(pick[wantAudioNth].id);
-                                }
-                            });
-                        }
-                        chain.catch(lmErr);
-                    });
-                    lmEl.addEventListener("error", function () {
-                        el("loading").classList.add("gone");
-                        stall("Cannot play this file",
-                            "The decoder could not handle it. Download the file, "
-                            + "or open it in an app below.");
-                    });
-
-                    try { vid.pause(); } catch (e) { }
-                    vid.removeAttribute("src");
-                    try { vid.load(); } catch (e) { }
-                    skin.replaceChild(lmEl, vid);
-                    vid = lmEl;
-                    bindMedia(lmEl, false);
-
-                    el("loading").classList.remove("gone");
-                    el("loadingText").textContent = "Starting the advanced decoder";
-                    lmEl.src = STREAM;
-                    return true;
-                }).catch(function (e) {
-                    lmErr(e);
-                    lmEl = null;
-                    stall("Cannot play this file",
-                        "The advanced decoder is unavailable. Download the file, "
-                        + "or open it in an app below.");
-                    return false;
-                });
-            }
 
             function applyTracks(info) {
                 probeInfo = info || null;
-                if (lmEl) {
-                    lmRebuildMenus();
-                    return;
-                }
-                var auds = (info && info.audio) || [];
-                var subs = (info && info.subtitle) || [];
-                lmLog("probe: " + auds.length + " audio, " + subs.length + " subtitle");
-
-                if (auds.length > 1) {
-                    dropdown(el("audDd"), "Audio",
-                        [{ items: auds.map(function (t, i) {
-                            return { label: t.title, value: String(i) };
-                        }) }],
-                        "0",
-                        function (it) {
-                            startLibmedia(Math.max(0, vid.currentTime || 0),
-                                Number(it.value));
-                        });
-                }
-
                 buildSubMenu();
             }
 
@@ -1909,31 +1732,8 @@
                 m.addEventListener("playing", clearStall);
                 m.addEventListener("playing", dropArt);
                 m.addEventListener("loadstart", clearStall);
-
-                if (watchNative) {
-                    m.addEventListener("loadeddata", function () {
-                        if (!m.videoWidth && !m.videoHeight) {
-                            startLibmedia(Math.max(0, m.currentTime || 0));
-                        }
                     });
                 }
-            }
-
-            function nativeHopeless() {
-                if (!MIME) return false;
-                try {
-                    return document.createElement("video")
-                        .canPlayType(MIME) === "";
-                } catch (e) {
-                    return false;
-                }
-            }
-
-            function warmDecoder() {
-                customElements.whenDefined("libmedia-video").then(function () {
-                    var maker = customElements.get("libmedia-video");
-                    if (maker && maker.preload) maker.preload();
-                }).catch(lmErr);
             }
 
             function dropArt() {
@@ -2026,11 +1826,17 @@
                         if (vid && vid.shadowRoot && !vid._lmbObserver) {
                             vid._lmbObserver = new MutationObserver(scrubMoviBranding);
                             vid._lmbObserver.observe(vid.shadowRoot, { childList: true, subtree: true, characterData: true });
+                            var innerVid = vid.shadowRoot.querySelector("video");
+                            if (innerVid && !innerVid._lmbBound) {
+                                innerVid._lmbBound = true;
+                                bindMedia(innerVid, false);
+                            }
                         }
                     } catch (_) {}
                     if (MIME) vid.setAttribute("type", MIME);
                     vid.setAttribute("src", STREAM);
                     try { vid.src = STREAM; } catch (_) {}
+                    el("loading").classList.add("gone");
                 };
                 if (window.customElements && customElements.whenDefined) {
                     customElements.whenDefined("movi-player").then(_attachMovi).catch(_attachMovi);
@@ -2092,15 +1898,6 @@
                 if (e.key === "Escape" && document.body.classList.contains("dark")) {
                     setLights(false);
                 }
-            });
-
-            window.addEventListener("unhandledrejection", function (e) {
-                var r = e && e.reason;
-                var msg = r && r.message ? r.message : String(r || "");
-                if (!lmEl || !/division by zero/i.test(msg)) return;
-                e.preventDefault();
-                lmErr(r);
-                toast("Playback hit a decoder fault, try reloading");
             });
 
             el("copy").onclick = function () {

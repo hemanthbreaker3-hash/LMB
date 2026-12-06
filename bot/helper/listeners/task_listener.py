@@ -1279,16 +1279,55 @@ class TaskListener(TaskConfig):
             )
             return
 
+        err_str = str(error or "")
+        _non_retryable = bool(
+            re.search(
+                r"(?:\b(?:http\s*|status[=:\s]+)(?:400|401|403|404|405|410|429|451|500|501|502|503|504)\b"
+                r"|errorCode=22"
+                r"|Requested format is not available"
+                r"|Unsupported URL"
+                r"|Video unavailable"
+                r"|Private video"
+                r"|No direct link"
+                r"|There is nothing to download"
+                r"|Resource not found"
+                r"|Internal Server Error"
+                r"|Bad Gateway"
+                r"|Service Unavailable"
+                r"|Gateway Timeout"
+                r"|are disabled"
+                r"|Cancelled by User"
+                r"|Stopped by)",
+                err_str,
+                re.IGNORECASE,
+            )
+        )
         if (
             not self.is_cancelled
             and not is_limit
-            and "Requested format is not available" not in str(error)
+            and not _non_retryable
             and getattr(self, "_retry_count", 0) < 2
         ):
             self._retry_count = getattr(self, "_retry_count", 0) + 1
             LOGGER.warning(
                 f"Download failed for {self.name or self.link}: {error}. Retrying attempt {self._retry_count}/2 silently..."
             )
+            # Release current task_dict and queue slots before re-dispatching so retry never deadlocks in Queued DL.
+            async with task_dict_lock:
+                if self.mid in task_dict:
+                    del task_dict[self.mid]
+            async with queue_dict_lock:
+                if self.mid in queued_dl:
+                    queued_dl[self.mid].set()
+                    del queued_dl[self.mid]
+                if self.mid in queued_up:
+                    queued_up[self.mid].set()
+                    del queued_up[self.mid]
+                if self.mid in non_queued_dl:
+                    non_queued_dl.remove(self.mid)
+                if self.mid in non_queued_up:
+                    non_queued_up.remove(self.mid)
+            await start_from_queued()
             await clean_download(self.dir)
             if self.up_dir:
                 await clean_download(self.up_dir)

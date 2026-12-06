@@ -1,16 +1,17 @@
 # LMB — High-Speed Telegram Leech & Mirror Bot
 
-A production-ready, high-throughput Telegram Leech & Mirror Bot powered by **cbgram** + **cbcrypto** (Rust MTProto core + `uvloop`), featuring multi-lane parallel Telegram downloads (`HypertgDownload`), strict sequential no-skip Telegram uploads, multi-destination dump routing, interactive video & track tools, and full cloud/debrid/hoster integration.
+A high-throughput Telegram Leech & Mirror Bot powered by **cbgram** + **cbcrypto** (Rust MTProto core + `uvloop`), featuring multi-lane parallel Telegram downloads (`HypertgDownload`), sequential no-skip Telegram uploads, `<movi-player>` web streaming + direct `/dl` downloads, interactive video & track tools, and full cloud/debrid/hoster integration.
 
 ---
 
 ## Core Capabilities
 
-- **Ultra-Fast Telegram Downloads (`HypertgDownload`)**: Opens independent parallel MTProto media lanes across `TgClient.bot`, `TgClient.user`, and helper sessions with `1 MiB` `GetFile` pipelining.
-- **Sequential No-Skip Telegram Uploads**: Tasks and multi-part files upload strictly in `natsort` order, prioritizing `LEECH_LOG_CHAT` (with `USER_SESSION_STRING` for `>2 GiB` files) before bot-copying to User PM and configured dump destinations.
+- **Multi-Lane Telegram Transfers (`HypertgDownload`)**: Opens parallel MTProto media lanes across `TgClient.bot`, `TgClient.user`, and helper sessions with `1 MiB` `GetFile` pipelining.
+- **Sequential No-Skip Uploads**: Multi-part and batch files upload strictly in `natsort` order, routing `>2 GiB` files via `USER_SESSION_STRING` to `LEECH_LOG_CHAT` and bot-copying to User PM and configured dump destinations.
+- **Web Streaming & Direct Downloads (`/stream`, `/sl`, `/dl`)**: Streams Telegram media directly in the browser via **`<movi-player>`** with instant range-seeking, subtitle tracks, and direct `/dl/<token>` downloads (no `LEECH_LOG_CHAT` copy required, persistent across restarts).
 - **Download Engines**: Aria2 (`v1.37+`), qBittorrent (`v5+`), SABnzbd+ (`/nzbmirror`, `/nzbleech`, `/nzbsearch`), JDownloader (`/jdmirror`, `/jdleech`), `yt-dlp`, `gallery-dl`, Mega.nz (`MegaSDK`), Google Drive, Rclone, and `tldv.io`.
 - **Debrid & Uphosters**: AllDebrid (`-ad`), TorBox (`-tb`), Seedr (`/slink`, `-seedr`), BuzzHeavier (`-bh`), GoFile, PixelDrain, DevUploads, and VikingFile.
-- **Media & Archive Processing**: `7z` extract/zip with password & `.001` split support (`-e`, `-z`), image-only zipping (`-zim`), FFmpeg video merging (`-mv`, `-vt`), Track Manager (`-tm`), audio/video conversion (`-ca`, `-cv`), metadata tagging (`-meta`), screenshots (`-ss`), sample videos (`-sv`), thumbnail grid (`-tl`), and auto TMDb thumbnails/covers.
+- **Media & Archive Processing**: `7z` extract/zip with password & `.001` split support (`-e`, `-z`), image-only zipping (`-zim`), FFmpeg video merging (`-mv`, `-vt`), Track Manager (`-tm`), audio/video conversion (`-ca`, `-cv`), metadata tagging (`-meta`), screenshots (`-ss`), sample videos (`-sv`), thumbnail grid (`-tl`), and auto TMDb covers.
 
 ---
 
@@ -20,67 +21,58 @@ A production-ready, high-throughput Telegram Leech & Mirror Bot powered by **cbg
 | :--- | :--- |
 | **Mirror** | `/mirror` (`/m`), `/qbmirror` (`/qm`), `/jdmirror` (`/jm`), `/nzbmirror` (`/nm`), `/ytdl` (`/y`), `/gallerydl` (`/gdl`) |
 | **Leech** | `/leech` (`/l`), `/qbleech` (`/ql`), `/jdleech` (`/jl`), `/nzbleech` (`/nl`), `/ytdlleech` (`/yl`), `/gallerydlleech` (`/gdlleech`) |
-| **Cloud & Tools** | `/clone`, `/count`, `/del`, `/mediainfo`, `/tmv`, `/join`, `/stream` (`/sl`, `/dl`), `/slink` |
+| **Stream & Cloud** | `/stream` (`/sl`, `/dl`), `/clone`, `/count`, `/del`, `/mediainfo`, `/tmv`, `/join`, `/slink` |
 | **Settings & Admin** | `/usetting` (`/us`), `/bsetting` (`/bs`), `/status`, `/cancel`, `/cancelall`, `/shell`, `/exec`, `/restart`, `/update` |
 
 > All commands respect `CMD_SUFFIX` when configured.
 
 ---
 
-## Complete Task Arguments & Flags
+## Task Arguments & Flags
 
-### Core Archive, Selection & Batch Flags
+### Archive, Selection & Batch Flags
 
 | Flag | Syntax | Description |
 | :--- | :--- | :--- |
-| **`-e`** | `-e` or `-e <password>` | Extract archives (`zip`, `rar`, `7z`, `tar`, `iso`, `.001` splits, etc.) with optional password and automatic `zipfile`/`unzip`/`tarfile`/`unrar` fallback. |
-| **`-s`** | `-s` | Select files/formats before download (Torrents, SABnzbd, JDownloader, Mega, Rclone, or `yt-dlp` quality). |
-| **`-z`** | `-z` or `-z <password>` | Compress output into `.zip` with optional password before upload (supports split archives for leech). |
-| **`-zim`** / **`-zipimages`** | `-zim` | Pack only image files in the task directory into `Images.zip`, leaving videos and other files untouched. |
-| **`-m`** / **`-sd`** | `-m <FolderName>` | Group multiple links/tasks into the same directory (`sameDir`) for combined merging, zipping, or extraction. |
-| **`-i`** | `-i <count>` | Process `N` consecutive Telegram messages or inline URLs while preserving all command flags. |
-| **`-b`** | `-b` or `-b <start:end>` | Bulk download from a replied text message or `.txt` file (one link per line), optionally sliced by `start:end`. |
+| **`-e`** | `-e` or `-e <password>` | Extract archives (`zip`, `rar`, `7z`, `tar`, `iso`, `.001` splits) with optional password. |
+| **`-s`** | `-s` | Select files/formats before download (Torrents, SABnzbd, JDownloader, Mega, Rclone, or `yt-dlp`). |
+| **`-z`** | `-z` or `-z <password>` | Compress output into `.zip` with optional password before upload (supports split archives). |
+| **`-zim`** / **`-zipimages`** | `-zim` | Pack only images in the task directory into `Images.zip`. |
+| **`-m`** / **`-sd`** | `-m <FolderName>` | Group multiple links/tasks into the same directory (`sameDir`) for merging, zipping, or extraction. |
+| **`-i`** | `-i <count>` | Process `N` consecutive Telegram messages or inline URLs while preserving all flags. |
+| **`-b`** | `-b` or `-b <start:end>` | Bulk download from a replied text message or `.txt` file, optionally sliced by `start:end`. |
 | **`-j`** | `-j` | Join split files (`.001`, `.002`, etc.) prior to archiving or upload. |
-| **`-mv`** | `-mv` | Merge multiple video files in the folder into a single `.mkv` via FFmpeg concat before upload. |
+| **`-mv`** | `-mv` | Merge multiple video files in the folder into a single `.mkv` via FFmpeg concat (with automatic mixed-codec fallback). |
 
 ### Destination, Auth & Routing Flags
 
 | Flag | Syntax | Description |
 | :--- | :--- | :--- |
-| **`-up`** | `-up <dest>` | Override upload destination: `gd`, `rc`, `rcl`, `remote:path`, `gdrive_id`, `chat_id`, `buzzheavier`, `gofile`, `pixeldrain`, `mtp:`, `mrcc:`, `mt:` (auto-detects `mrcc:` vs `mtp:`), `b:`, or `u:`. |
-| **`-ud`** | `-ud <name1,name2\|all>` | Selectively route leech uploads to specific configured user dump destinations. |
-| **`-bh`** | `-bh` | Route finished download directly to BuzzHeavier (`BUZZHEAVIER_API` / `BUZZHEAVIER_ACCOUNT_ID`). |
-| **`-ad`** | `-ad` | Unlock filehost links or magnets/`.torrent` via AllDebrid (`ALLDEBRID_API_KEY`). |
-| **`-tb`** | `-tb` | Download via TorBox (`TORBOX_API_KEY`). |
-| **`-seedr`** | `-seedr` | Download magnets via Seedr.cc cloud storage. |
-| **`-id`** | `-id <user_id\|@username>` | Run a task on behalf of another user (Owner/Sudo/Auth chats), applying that target user's settings, limits, and DM delivery. |
+| **`-up`** | `-up <dest>` | Override upload destination (`gd`, `rc`, `rcl`, `remote:path`, `gdrive_id`, `chat_id`, `buzzheavier`, `gofile`, `pixeldrain`, `mtp:`, `mrcc:`, `mt:`, `b:`, `u:`). |
+| **`-ud`** | `-ud <name1,name2\|all>` | Route leech uploads to specific configured user dump destinations. |
+| **`-bh`** / **`-ad`** / **`-tb`** / **`-seedr`** | `-bh` / `-ad` / `-tb` / `-seedr` | Upload to BuzzHeavier (`-bh`), or resolve via AllDebrid (`-ad`), TorBox (`-tb`), or Seedr (`-seedr`). |
+| **`-id`** | `-id <user_id\|@username>` | Run a task on behalf of another user (Owner/Sudo/Auth chats), applying their settings and DM delivery. |
 | **`-rcf`** | `-rcf <flags>` | Per-task Rclone flags (`--key:value\|--key`). |
-| **`-au` / `-ap`** | `-au <user> -ap <pass>` | HTTP Basic Auth credentials for direct-link downloads. |
-| **`-h`** | `-h <Header: Value>` | Custom HTTP headers for direct-link or `tldv.io` downloads. |
+| **`-au` / `-ap` / `-h`** | `-au <u> -ap <p> -h <K: V>` | HTTP Basic Auth credentials and custom HTTP headers for direct-link downloads. |
 
 ### Media, Naming & Transmission Flags
 
 | Flag | Syntax | Description |
 | :--- | :--- | :--- |
-| **`-n`** | `-n <New Name>` | Custom rename before upload. |
-| **`-ns`** | `-ns <old/new/s \| ...>` | Regex/word substitution rules applied to filenames and captions. |
-| **`-t`** | `-t <url\|tg_link\|none>` | Custom thumbnail override (`-t none` disables thumbnail attachment). |
-| **`-tl`** | `-tl <WxH>` | Generate a grid thumbnail layout (e.g., `-tl 3x3`). |
-| **`-ss`** | `-ss` or `-ss <count>` | Generate video screenshots (default `10`, or custom count like `-ss 6`). |
-| **`-sv`** | `-sv` or `-sv <total:clip>` | Generate sample video (default `60s`/`4s`, or custom like `-sv 70:5`). |
-| **`-ca` / `-cv`** | `-ca <ext>` / `-cv <ext>` | Convert audio/video streams (supports `+ ext1 ext2` include or `- ext1 ext2` exclude filters). |
-| **`-ff`** | `-ff <preset>` | Run configured `FFMPEG_CMDS` presets (supports `mltb.*` placeholders and `-del`). |
-| **`-meta`** | `-meta <k=v\|k2=v2>` | Apply custom media metadata tags (`{filename}`, `{basename}`, `{audiolang}`, `{sublang}`, `{year}`). |
-| **`-opt`** | `-opt <dict \| k:v\|k2:^9>` | Custom `yt-dlp` / `gallery-dl` options (supports JSON/dict literal or pipe-separated `key:value` with `^` for numbers). |
-| **`-tm` / `-vt`** | `-tm` / `-vt` / `-hls` | Interactive Track Manager (`-tm`), Video Tools (`-vt`), or HLS-to-MP4 selector (`-hls`). |
+| **`-n`** / **`-ns`** | `-n <Name>` / `-ns <old/new/s>` | Custom rename (`-n`) and regex/word substitution (`-ns`). |
+| **`-t`** / **`-tl`** | `-t <url\|tg_link\|none>` / `-tl <WxH>` | Custom thumbnail override (`-t`) or grid thumbnail layout (`-tl 3x3`). |
+| **`-ss`** / **`-sv`** | `-ss [count]` / `-sv [total:clip]` | Generate screenshots (`-ss`) or sample video (`-sv`). |
+| **`-ca` / `-cv`** | `-ca <ext>` / `-cv <ext>` | Convert audio/video streams (supports `+ ext` include / `- ext` exclude filters). |
+| **`-ff`** / **`-meta`** / **`-opt`** | `-ff <preset>` / `-meta <k=v>` / `-opt <k:v>` | Run `FFMPEG_CMDS` presets, apply media metadata tags, or pass custom `yt-dlp`/`gallery-dl` options. |
+| **`-tm` / `-vt` / `-hls`** | `-tm` / `-vt` / `-hls` | Interactive Track Manager (`-tm`), Video Tools (`-vt`: Video+Audio, Video+Sub, Trim, etc.), or HLS-to-MP4 (`-hls`). |
 | **`-doc` / `-med`** | `-doc` / `-med` | Force upload as Telegram document (`-doc`) or streamable media (`-med`). |
 | **`-hl` / `-bt` / `-ut`** | `-hl` / `-bt` / `-ut` | Telegram transmission mode: Hybrid (`-hl`), Bot-only (`-bt`), or User-session (`-ut`). |
 | **`-sp` / `-ses`** | `-sp <size>` / `-ses` | Custom leech split size (`500mb`, `2gb`) and split-extension suffix (`-ses`). |
 | **`-d` / `-f` / `-fd` / `-fu`** | `-d [ratio:min]` / `-f` | Torrent seeding (`-d`) and queue force-start (`-f`, `-fd`, `-fu`). |
 
-### Direct User Settings (`/us -s`)
+### Direct User Settings & Premium Emoji Packs
 
-Set user preferences directly from chat without navigating menus:
+Set user preferences directly in chat:
 
 ```text
 /us -s AS_DOC=true
@@ -88,30 +80,32 @@ Set user preferences directly from chat without navigating menus:
 /us -s LEECH_PREFIX=[LMB] EQUAL_SPLITS=false
 ```
 
+Owners can configure custom Telegram Premium Emoji status packs directly from **`/bs` → Bot UI / Status Emoji Pack**.
+
 ---
 
 ## Deployment
 
-LMB supports Docker, VPS, Heroku, Koyeb, Render, Railway, and CapRover out of the box:
+LMB supports Docker, VPS (both `sudo` and non-root servers), Heroku, Koyeb, Render, Railway, and CapRover:
 
-| Platform | Configuration / Entry Point | Command |
+| Platform / Mode | Entry Point | Command |
 | :--- | :--- | :--- |
+| **VPS (with `sudo` / Docker)** | `deploy.vps` | `export ACCESS=sudo && ./deploy.vps` |
+| **VPS (Non-root / no `sudo`)** | `deploy.vps` → `deploy-user.vps` | `export ACCESS=nonroot && ./deploy.vps` |
 | **Docker Compose** | `docker-compose.yml` + `Dockerfile` | `docker compose up -d --build` |
-| **VPS (Ubuntu/Debian, sudo)** | `deploy.vps` (`export ACCESS=sudo`) | `export ACCESS=sudo && ./deploy.vps` |
-| **VPS (Non-root / no sudo)** | `deploy.vps` / `deploy-user.vps` (`export ACCESS=nonroot`) | `export ACCESS=nonroot && ./deploy.vps` |
 | **Heroku (Container)** | `heroku.yml` + `Procfile` + `app.json` | `bash deploy-heroku.sh YOUR_APP_NAME` |
-| **Koyeb** | `koyeb.yaml` + `Dockerfile` | Deploy via Koyeb CLI or GitHub (`koyeb.yaml`) |
-| **Render** | `render.yaml` + `Dockerfile` | Connect repo as Render Blueprint (`render.yaml`) |
-| **Railway** | `railway.toml` + `Dockerfile` | `railway up` or connect GitHub repo |
-| **CapRover** | `captain-definition` + `Dockerfile` | Deploy tarball or Git repo via CapRover |
+| **Koyeb / Render / Railway / CapRover** | `koyeb.yaml` / `render.yaml` / `railway.toml` / `captain-definition` | Connect repository or deploy with platform CLI |
 
-### Required Environment / Config Variables
+> When `ACCESS` is unset, `deploy.vps` defaults to `auto` and automatically switches to `nonroot` mode if the current user is not in `sudoers`.
+
+### Required Environment Variables
+
 - `BOT_TOKEN` — Telegram bot token from `@BotFather`
-- `OWNER_ID` — Your numeric Telegram user ID
-- `TELEGRAM_API` & `TELEGRAM_HASH` — From `my.telegram.org`
-- `DATABASE_URL` — MongoDB URI (recommended for persistent settings & task limits)
+- `OWNER_ID` — Numeric Telegram user ID of the bot owner
+- `TELEGRAM_API` & `TELEGRAM_HASH` — API credentials from `my.telegram.org`
+- `DATABASE_URL` — MongoDB URI for persistent user/bot settings, stream tokens, and task resume
 
-### Performance Environment Defaults (`start.sh`)
+### Performance Defaults (`start.sh`)
 
 ```env
 CBGRAM_RUST_CORE=1

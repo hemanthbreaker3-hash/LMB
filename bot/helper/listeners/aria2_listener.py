@@ -188,13 +188,24 @@ async def _on_download_error(api, data):
     gid = data["params"][0]["gid"]
     await sleep(1)
     LOGGER.info(f"onDownloadError: {gid}")
-    error = "None"
+    error = "Download failed"
+    download = None
     with suppress(TimeoutError, ClientError, Exception):
         download, options = await api.tellStatus(gid), await api.getOption(gid)
-        error = download.get("errorMessage", "")
+        raw_err = str(download.get("errorMessage", "") or "").strip()
+        err_code = str(download.get("errorCode", "") or "").strip()
+        if raw_err:
+            import re as _re
+            m = _re.search(r"status=(\d{3})", raw_err)
+            error = f"HTTP {m.group(1)} — {raw_err}" if m else raw_err
+        elif err_code:
+            error = f"Aria2 download error (code={err_code})"
         LOGGER.info(f"Download Error: {error}")
         if options.get("follow-torrent", "") == "false":
             return
+    if download:
+        with suppress(Exception):
+            await TorrentManager.aria2_remove(download)
     if task := await get_task_by_gid(gid):
         await task.listener.on_download_error(error)
 

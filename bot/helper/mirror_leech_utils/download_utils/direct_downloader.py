@@ -57,7 +57,9 @@ async def add_direct_download(listener, path):
         "piece-length": "1M",
         "disk-cache": "512M",
         "file-allocation": "none",
-        "max-file-not-found": "0",
+        "max-tries": "5",
+        "retry-wait": "3",
+        "max-file-not-found": "3",
         "stream-piece-selector": "geom",
         "continue": "true",
     }

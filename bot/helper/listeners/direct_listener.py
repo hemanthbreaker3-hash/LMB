@@ -13,6 +13,7 @@ class DirectListener:
         self._a2c_opt = a2c_opt
         self._proc_bytes = 0
         self._failed = 0
+        self._last_error = ""
         self._start_time = time()
         self.download_task = None
         self.name = self.listener.name
@@ -50,6 +51,7 @@ class DirectListener:
                 )
             except (TimeoutError, ClientError, Exception) as e:
                 self._failed += 1
+                self._last_error = str(e)
                 LOGGER.error(f"Unable to download {filename} due to: {e}")
                 continue
             self.download_task = await TorrentManager.aria2.tellStatus(gid)
@@ -61,6 +63,7 @@ class DirectListener:
                 self.download_task = await TorrentManager.aria2.tellStatus(gid)
                 if error_message := self.download_task.get("errorMessage"):
                     self._failed += 1
+                    self._last_error = str(error_message)
                     LOGGER.error(
                         f"Unable to download {aria2_name(self.download_task)} due to: {error_message}"
                     )
@@ -75,7 +78,8 @@ class DirectListener:
         if self.listener.is_cancelled:
             return
         if self._failed == len(contents):
-            await self.listener.on_download_error("All files are failed to download!")
+            detail = f"All files failed to download: {self._last_error}" if self._last_error else "All files failed to download!"
+            await self.listener.on_download_error(detail)
             return
         await self.listener.on_download_complete()
         return

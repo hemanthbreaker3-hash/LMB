@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from logging import INFO, WARNING, FileHandler, StreamHandler, basicConfig, getLogger
 
 from aioaria2 import Aria2HttpClient
-from aiohttp import ClientTimeout
+from aiohttp import ClientTimeout, TCPConnector
 from aiohttp.client_exceptions import ClientError
 from aioqbt.client import create_client
 from fastapi import FastAPI, Request, HTTPException
@@ -203,7 +203,7 @@ async def lifespan(app: FastAPI):
         qbittorrent = await create_client("http://localhost:8090/api/v2/")
     except Exception as e:
         LOGGER.warning(f"Qbittorrent connection failed in lifespan: {e}")
-    http_session = ClientSession(auto_decompress=True, timeout=ClientTimeout(total=None, sock_connect=15, sock_read=120))
+    http_session = ClientSession(connector=TCPConnector(limit=0), auto_decompress=True, timeout=ClientTimeout(total=None, sock_connect=15, sock_read=120))
     yield
     if aria2:
         try:
@@ -717,6 +717,7 @@ async def _get_http_session():
     global http_session
     if http_session is None or http_session.closed:
         http_session = ClientSession(
+            connector=TCPConnector(limit=0),
             auto_decompress=True,
             timeout=ClientTimeout(total=None, sock_connect=15, sock_read=120),
         )
@@ -757,6 +758,15 @@ async def stream_proxy(
     out["X-Content-Type-Options"] = "nosniff"
     out["Access-Control-Allow-Origin"] = "*"
     out["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Content-Disposition, Accept-Ranges"
+
+    if upstream.status >= 400 and upstream.status != 416:
+        err_body = await upstream.text()
+        upstream.release()
+        return JSONResponse(
+            {"error": err_body.strip() or f"Stream error {upstream.status}"},
+            status_code=upstream.status,
+            headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"},
+        )
 
     if request.method == "HEAD" or upstream.status in (204, 304, 416):
         body = await upstream.read()
