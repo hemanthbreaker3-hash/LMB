@@ -253,7 +253,7 @@ async def _delete_link(message, args):
             ("Links Removed", str(len(listing["items"]))),
         ]
         msg = _head(listing["name"] or target, rows, tag)
-        msg += _done("Playlist and associated links removed!")
+        msg += _done("Playlist and all associated links have been removed.")
         await send_message(message, msg)
         await delete_links(message)
         return
@@ -310,7 +310,7 @@ async def stream_links(_, message):
             else:
                 await edit_message(status_dl, f"<blockquote>Resolved: <code>{escape(str(resolved))}</code></blockquote>")
         except Exception as e:
-            await edit_message(status_dl, f"<blockquote>Could not resolve direct link: {escape(str(e))}</blockquote>")
+            await edit_message(status_dl, f"<blockquote>Unable to resolve direct download link: {escape(str(e))}</blockquote>")
         return
     blocked = _ready()
     if blocked:
@@ -429,7 +429,7 @@ async def stream_links(_, message):
             msg += _done("Stream and download links ready!")
             buttons.url_button("▶️ Stream", watch, style=ButtonStyle.PRIMARY)
         else:
-            msg += _done("Media non-streamable in web browser, use direct download.")
+            msg += _done("This media format cannot be streamed in a web browser; use direct download instead.")
         buttons.url_button("⬇️ Download", direct, style=ButtonStyle.SUCCESS)
         buttons.url_button(
             "🔗 Share",

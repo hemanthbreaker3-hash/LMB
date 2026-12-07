@@ -93,32 +93,32 @@ _PROFILE_CACHE = {}
 def profile(name):
     if not _PROFILE_CACHE:
         pool_count = max(1, min(8, len(TgClient.stream_bots) or len(TgClient.helper_bots) or 1))
-        play_window = max(16, min(32, int(Config.STREAM_PIPELINE or 16)))
-        bulk_window = max(24, min(48, int(Config.STREAM_PIPELINE or 16) * 2))
+        play_window = max(24, min(48, int(Config.STREAM_PIPELINE or 24)))
+        bulk_window = max(32, min(64, int(Config.STREAM_PIPELINE or 24) * 2))
         bulk_chunk = max(MIN_ALIGN, min(MAX_CHUNK, int(Config.STREAM_CHUNK or MB)))
         for p in (
             StreamProfile(
                 name="playback",
-                first_chunk=256 * KB,
+                first_chunk=128 * KB,
                 max_chunk=MAX_CHUNK,
                 window=play_window,
                 clients=pool_count,
                 invoke_timeout=15.0,
                 sleep_threshold=0,
                 cdn=True,
-                max_per_client=max(16, int(Config.STREAM_PER_CLIENT or 16)),
+                max_per_client=max(24, int(Config.STREAM_PER_CLIENT or 24)),
                 retries=4,
             ),
             StreamProfile(
                 name="bulk",
-                first_chunk=bulk_chunk,
+                first_chunk=64 * KB,
                 max_chunk=bulk_chunk,
                 window=bulk_window,
                 clients=pool_count,
                 invoke_timeout=20.0,
                 sleep_threshold=10,
                 cdn=True,
-                max_per_client=max(24, int(Config.STREAM_PER_CLIENT or 24)),
+                max_per_client=max(32, int(Config.STREAM_PER_CLIENT or 32)),
                 retries=4,
             ),
         ):
@@ -356,25 +356,27 @@ class StreamPool:
     def client(self, ci):
         return self._clients.get(ci)
 
-    async def session(self, ci, dc_id, force=False):
+    async def session(self, ci, dc_id, force=False, lane=0):
         if force:
-            await self._pool.drop_session(ci, dc_id)
-        self._touched[(ci, dc_id)] = monotonic()
-        return await self._pool.get_session(ci, dc_id, is_media=True)
+            await self._pool.drop_session(ci, dc_id, lane=lane)
+        self._touched[(ci, dc_id, lane)] = monotonic()
+        return await self._pool.get_session(ci, dc_id, is_media=True, lane=lane)
 
-    async def drop(self, ci, dc_id):
-        self._touched.pop((ci, dc_id), None)
+    async def drop(self, ci, dc_id, lane=0):
+        self._touched.pop((ci, dc_id, lane), None)
         if self._pool:
-            await self._pool.drop_session(ci, dc_id)
+            await self._pool.drop_session(ci, dc_id, lane=lane)
 
     async def reap_idle(self):
         if not self._pool:
             return
         now = monotonic()
-        for (ci, dc), seen in list(self._touched.items()):
+        for key, seen in list(self._touched.items()):
             if now - seen > _SESSION_IDLE:
-                self._touched.pop((ci, dc), None)
-                await self._pool.drop_session(ci, dc)
+                self._touched.pop(key, None)
+                ci, dc = key[0], key[1]
+                lane = key[2] if len(key) > 2 else 0
+                await self._pool.drop_session(ci, dc, lane=lane)
 
     async def stop(self):
         if self._pool:
@@ -466,7 +468,7 @@ class HypertgStream:
         self._dc[ci] = fid.dc_id
         self._loc[ci] = (cur_gen + 1, HypertgTransfer._location(fid))
 
-    async def _fetch(self, ci, off, lim):
+    async def _fetch(self, ci, off, lim, lane=0):
         key = (self.chat_id, self.msg_id, off, lim)
         shared = _inflight_chunks.get(key)
         if shared is not None:
@@ -478,7 +480,7 @@ class HypertgStream:
         fut.add_done_callback(_swallow)
         _inflight_chunks[key] = fut
         try:
-            data = await self._pull(ci, off, lim)
+            data = await self._pull(ci, off, lim, lane=lane)
             if not fut.done():
                 fut.set_result(data)
             return data
@@ -513,7 +515,7 @@ class HypertgStream:
         LOGGER.info(f"HypertgStream failed over from client {ci} to {new}")
         return new
 
-    async def _pull(self, ci, off, lim):
+    async def _pull(self, ci, off, lim, lane=0):
         refreshes = 0
         attempt = 0
         while True:
@@ -523,7 +525,7 @@ class HypertgStream:
             try:
                 async with gate():
                     sess_ci = self._exec_ci.get(ci, ci)
-                    sess = await POOL.session(sess_ci, self._dc[ci])
+                    sess = await POOL.session(sess_ci, self._dc[ci], lane=lane)
                     r = await sess.invoke(
                         raw.functions.upload.GetFile(
                             precise=True,
@@ -552,7 +554,7 @@ class HypertgStream:
                     force_user=(refreshes >= 3 and TgClient.user is not None),
                 )
             except FileMigrate as e:
-                await POOL.drop(ci, self._dc[ci])
+                await POOL.drop(ci, self._dc[ci], lane=lane)
                 self._dc[ci] = e.value
             except (FloodWait, FloodPremiumWait) as e:
                 if self._dead:
@@ -568,7 +570,7 @@ class HypertgStream:
                 await sleep(e.value + 1)
             except (ConnectionError, OSError, TimeoutError):
                 attempt += 1
-                await POOL.drop(ci, self._dc[ci])
+                await POOL.drop(ci, self._dc[ci], lane=lane)
                 if attempt > self.prof.retries:
                     POOL.cool(ci, 30)
                     nxt = await self._swap_client(ci)
@@ -588,10 +590,12 @@ class HypertgStream:
         nxt = launch = sent = 0
         try:
             while nxt < len(plan):
+                lane_count = 4 if self.prof.name == "playback" else 6
                 while (len(inflight) + len(ready)) < window and launch < len(plan):
                     off, lim = plan[launch]
                     ci = self._idxs[launch % len(self._idxs)]
-                    inflight[ensure_future(self._fetch(ci, off, lim))] = launch
+                    lane = (launch % lane_count) if len(self._idxs) == 1 else (launch % 2)
+                    inflight[ensure_future(self._fetch(ci, off, lim, lane=lane))] = launch
                     launch += 1
                 while nxt not in ready:
                     if not inflight:

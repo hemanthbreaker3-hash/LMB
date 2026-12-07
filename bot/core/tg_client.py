@@ -34,8 +34,8 @@ os.environ.setdefault("CBGRAM_RUST_CORE", "1")
 os.environ.setdefault("CBGRAM_UVLOOP", "1")
 # High-scale defaults for 10k+ concurrent users (cbgram.pages.dev + cbcrypto Rust core).
 # Override via env if the VPS is small: lower CBGRAM_MAX_CONCURRENT / CBGRAM_WORKERS.
-os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "512")
-os.environ.setdefault("CBGRAM_WORKERS", "128")
+os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "1024")
+os.environ.setdefault("CBGRAM_WORKERS", "256")
 
 _DB_PARTITION_SALT = b"wzmlx_v3_db_partition_salt"
 
@@ -318,9 +318,9 @@ class TgClient:
         # https://cbgram.pages.dev/ — Rust engine for AES + file transfer path.
         for param, value in {
             "max_concurrent_transmissions": max(
-                1, int(os.environ.get("CBGRAM_MAX_CONCURRENT", "512"))
+                1, int(os.environ.get("CBGRAM_MAX_CONCURRENT", "1024"))
             ),
-            "workers": max(16, int(os.environ.get("CBGRAM_WORKERS", "128"))),
+            "workers": max(16, int(os.environ.get("CBGRAM_WORKERS", "256"))),
             "sleep_threshold": kwargs.get("sleep_threshold", 30),
             "skip_updates": False,
             "auto_no_updates": True,

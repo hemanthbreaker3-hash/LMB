@@ -779,7 +779,7 @@ async def stream_proxy(
 
     async def _pump():
         try:
-            async for chunk in upstream.content.iter_chunked(1048576):
+            async for chunk in upstream.content.iter_any():
                 yield chunk
         finally:
             upstream.release()
@@ -787,13 +787,30 @@ async def stream_proxy(
     return StreamingResponse(_pump(), status_code=upstream.status, headers=out)
 
 
-@app.api_route("/stream/{token}", methods=["GET", "HEAD"])
+def _cors_preflight():
+    return Response(
+        status_code=204,
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+            "Access-Control-Allow-Headers": "Range, If-Range, Content-Type, Accept",
+            "Access-Control-Expose-Headers": "Content-Length, Content-Range, Content-Disposition, Accept-Ranges",
+            "Access-Control-Max-Age": "86400",
+        },
+    )
+
+
+@app.api_route("/stream/{token}", methods=["GET", "HEAD", "OPTIONS"])
 async def stream_route(token: str, request: Request):
+    if request.method == "OPTIONS":
+        return _cors_preflight()
     return await stream_proxy(token, request, "/_stream")
 
 
-@app.api_route("/dl/{token}", methods=["GET", "HEAD"])
+@app.api_route("/dl/{token}", methods=["GET", "HEAD", "OPTIONS"])
 async def download_route(token: str, request: Request):
+    if request.method == "OPTIONS":
+        return _cors_preflight()
     return await stream_proxy(token, request, "/_dl")
 
 
@@ -873,6 +890,7 @@ async def poster_route(token: str, request: Request):
     return Response(content=body, media_type=ctype, headers=out)
 
 
+@app.get("/watch/{token}", response_class=HTMLResponse)
 @app.get("/xstrm/{token}", response_class=HTMLResponse)
 async def xstrm_page(token: str, request: Request):
     if not _SAFE_TOKEN.match(token or ""):

@@ -891,6 +891,18 @@ async def edit_variable(_, message, pre_message, key):
         aid = value.split()
         for id_ in aid:
             sudo_users.append(int(id_.strip()))
+    elif key == "PREMIUM_EMOJI_PACK":
+        from ..helper.telegram_helper.emoji_utils import _extract_pack_short_names
+        packs = _extract_pack_short_names(value)
+        value = ", ".join(packs)
+    elif key == "PREMIUM_EMOJIS":
+        from ..helper.telegram_helper.emoji_utils import parse_premium_emojis
+        raw_text = message.text or message.caption or value
+        value = parse_premium_emojis(
+            value,
+            message_entities=getattr(message, "entities", None) or getattr(message, "caption_entities", None),
+            message_text=raw_text if isinstance(raw_text, str) else "",
+        )
     elif key == "LOGIN_PASS":
         value = str(value)
     elif key == "DEBRID_LINK_API":
@@ -950,6 +962,9 @@ async def edit_variable(_, message, pre_message, key):
     elif key == "USER_SESSION_STRING":
         await TgClient.start_user()
         DEFAULT_VALUES["LEECH_SPLIT_SIZE"] = TgClient.MAX_SPLIT_SIZE
+    elif key in ("PREMIUM_EMOJI_PACK", "PREMIUM_EMOJIS", "USE_PREMIUM_EMOJIS"):
+        from ..helper.telegram_helper.emoji_utils import sync_bot_premium_emojis
+        await sync_bot_premium_emojis(TgClient.bot)
     await update_buttons(pre_message, key, "editvar", False)
     await delete_message(message)
     await database.update_config({key: value})
@@ -957,6 +972,9 @@ async def edit_variable(_, message, pre_message, key):
         await initiate_search_tools()
     elif key in ["QUEUE_ALL", "QUEUE_DOWNLOAD", "QUEUE_UPLOAD"]:
         await start_from_queued()
+    elif key == "USE_PREMIUM_EMOJIS":
+        from ..helper.telegram_helper.emoji_utils import sync_bot_premium_emojis
+        await sync_bot_premium_emojis(TgClient.bot)
     elif key in [
         "RCLONE_SERVE_URL",
         "RCLONE_SERVE_PORT",

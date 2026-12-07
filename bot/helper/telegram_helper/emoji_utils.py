@@ -23,9 +23,13 @@ def strip_premium_emojis(text: str) -> str:
 def _extract_pack_short_names(raw_value) -> list[str]:
     if not raw_value:
         return []
+    if isinstance(raw_value, (list, tuple, set)):
+        raw_items = [str(x) for x in raw_value]
+    else:
+        raw_items = re.split(r"[,\n\r\s]+", str(raw_value).strip())
     packs = []
-    for item in re.split(r"[,\s]+", str(raw_value).strip()):
-        item = item.strip()
+    for item in raw_items:
+        item = item.strip().strip("'\"")
         if not item:
             continue
         if "addemoji/" in item:
@@ -35,6 +39,64 @@ def _extract_pack_short_names(raw_value) -> list[str]:
         if item and item not in packs:
             packs.append(item)
     return packs
+
+
+def parse_premium_emojis(raw_value, message_entities=None, message_text: str = "") -> dict[str, str]:
+    """Parse PREMIUM_EMOJIS from dict, comma-separated emoji:id / emoji=id pairs, or pasted Telegram custom emojis."""
+    parsed: dict[str, str] = {}
+
+    if message_entities and message_text:
+        for ent in message_entities:
+            ent_type = str(getattr(ent, "type", "") or "").lower()
+            custom_id = getattr(ent, "custom_emoji_id", None)
+            if custom_id and ("custom_emoji" in ent_type or custom_id):
+                off = int(getattr(ent, "offset", 0) or 0)
+                length = int(getattr(ent, "length", 0) or 0)
+                # Pyrogram uses UTF-16 code-unit offsets
+                try:
+                    utf16 = message_text.encode("utf-16-le")
+                    ch = utf16[off * 2 : (off + length) * 2].decode("utf-16-le", errors="ignore").strip()
+                except Exception:
+                    ch = message_text[off : off + length].strip()
+                if ch:
+                    parsed[ch] = str(custom_id)
+
+    if isinstance(raw_value, dict):
+        for k, v in raw_value.items():
+            if k and v:
+                parsed[str(k).strip()] = str(v).strip()
+        return parsed
+
+    if not raw_value:
+        return parsed
+
+    s = str(raw_value).strip()
+    if s.startswith("{") and s.endswith("}"):
+        from ast import literal_eval
+        try:
+            obj = literal_eval(s)
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    if k and v:
+                        parsed[str(k).strip()] = str(v).strip()
+                return parsed
+        except Exception:
+            pass
+
+    for part in re.split(r"[,\n\r]+", s):
+        part = part.strip()
+        if not part:
+            continue
+        if ":" in part:
+            k, v = part.split(":", 1)
+        elif "=" in part:
+            k, v = part.split("=", 1)
+        else:
+            continue
+        k, v = k.strip(), v.strip()
+        if k and v:
+            parsed[k] = v
+    return parsed
 
 
 async def sync_bot_premium_emojis(client) -> dict[str, str]:
@@ -48,11 +110,20 @@ async def sync_bot_premium_emojis(client) -> dict[str, str]:
     new_map: dict[str, str] = {}
 
     # 1. Load explicit config mapping if provided
-    cfg_map = getattr(Config, "PREMIUM_EMOJIS", None)
-    if isinstance(cfg_map, dict):
-        for k, v in cfg_map.items():
-            if k and v:
-                new_map[str(k)] = str(v)
+    def _register_emoji(em: str, doc_id: str):
+        em = str(em)
+        doc_id = str(doc_id)
+        new_map.setdefault(em, doc_id)
+        stripped = em.replace("\ufe0f", "")
+        if stripped and stripped != em:
+            new_map.setdefault(stripped, doc_id)
+        elif len(em) == 1:
+            new_map.setdefault(em + "\ufe0f", doc_id)
+
+    cfg_map = parse_premium_emojis(getattr(Config, "PREMIUM_EMOJIS", None))
+    for k, v in cfg_map.items():
+        if k and v:
+            _register_emoji(k, v)
 
     # 2. Sync custom emoji sticker sets from Config.PREMIUM_EMOJI_PACK and common bot-owned names
     pack_names = _extract_pack_short_names(getattr(Config, "PREMIUM_EMOJI_PACK", ""))
@@ -81,7 +152,7 @@ async def sync_bot_premium_emojis(client) -> dict[str, str]:
                 if emoticon and doc_ids:
                     for did in doc_ids:
                         if did in docs_by_id:
-                            new_map.setdefault(emoticon, str(did))
+                            _register_emoji(emoticon, str(did))
                             break
             if new_map:
                 LOGGER.info(
