@@ -295,8 +295,8 @@ class TgClient:
             os.environ.get("CBGRAM_RUST_CORE", "1"),
             _cb_backend,
             os.environ.get("CBGRAM_UVLOOP", "1"),
-            os.environ.get("CBGRAM_MAX_CONCURRENT", "512"),
-            os.environ.get("CBGRAM_WORKERS", "128"),
+            os.environ.get("CBGRAM_MAX_CONCURRENT", "1024"),
+            os.environ.get("CBGRAM_WORKERS", "256"),
         )
         return client
 

@@ -1,4 +1,4 @@
-from asyncio import sleep, wait_for
+from asyncio import gather, sleep, wait_for
 
 from PIL import Image
 from pyrogram import StopTransmission
@@ -13,7 +13,7 @@ except ImportError:
 
 from inspect import signature
 from os import path as ospath
-from time import monotonic
+from time import monotonic, time as _wall_now
 from aiofiles.os import path as aiopath, remove
 
 try:
@@ -72,8 +72,6 @@ class HypertgUpload(HypertgTransfer):
             return
         if self._listener.is_cancelled and StopTransmission is not None:
             raise StopTransmission()  # only reliable way to abort cbgram transfer
-
-        from time import time as _wall_now
 
         # Start the speed clock on the first real byte so status does not
         # average in session warm-up / caption / thumb prep as "slow upload".
@@ -149,49 +147,55 @@ class HypertgUpload(HypertgTransfer):
             elif is_audio and not is_video:
                 thumb = await get_audio_thumbnail(file_path)
 
-        if not is_image and thumb is None and user_thumb not in ("none",):
-            # user_thumb is None when mode=auto or no custom file — run auto path.
-            user_dict = self._listener.user_dict or {}
-            mode = str(user_dict.get("THUMBNAIL_MODE") or "").strip().lower()
-            auto_on = user_dict.get("AUTO_THUMBNAIL")
-            if auto_on is None:
-                auto_on = getattr(Config, "AUTO_THUMBNAIL", True)
-            if mode in ("auto", "random", "") and auto_on:
-                try:
-                    from ..ext_utils.media_utils import format_tg_thumbnail
-                    from ..ext_utils.bot_utils import sync_to_async
-
-                    u_lang = user_lang(
-                        getattr(self._listener, "user", None)
-                        or getattr(getattr(self._listener, "message", None), "from_user", None)
-                    )
-                    thumb = await wait_for(
-                        get_auto_thumbnail(
-                            self._up_file or self._listener.name or file_path,
-                            force_document or self._listener.as_doc,
-                            u_lang,
-                        ),
-                        timeout=2.0,
-                    )
-                    if not hd_cover and thumb:
-                        auto_cov = get_auto_cover(thumb)
-                        if auto_cov and await aiopath.isfile(auto_cov):
-                            hd_cover = auto_cov
-                    if thumb and await aiopath.isfile(thumb):
-                        formatted = await sync_to_async(
-                            format_tg_thumbnail, thumb, None, True
-                        )
-                        if formatted and await aiopath.isfile(formatted):
-                            thumb = formatted
-                except Exception as e:
-                    LOGGER.warning(f"Auto thumbnail failed: {e}")
-                    thumb = None
-
         duration = 0
         width = 480
         height = 320
         artist = ""
         title = ""
+
+        async def _fetch_auto_thumb():
+            user_dict = self._listener.user_dict or {}
+            mode = str(user_dict.get("THUMBNAIL_MODE") or "").strip().lower()
+            auto_on = user_dict.get("AUTO_THUMBNAIL")
+            if auto_on is None:
+                auto_on = getattr(Config, "AUTO_THUMBNAIL", True)
+            if mode not in ("auto", "random", "") or not auto_on:
+                return None, hd_cover
+            try:
+                from ..ext_utils.media_utils import format_tg_thumbnail
+                from ..ext_utils.bot_utils import sync_to_async
+
+                u_lang = user_lang(
+                    getattr(self._listener, "user", None)
+                    or getattr(getattr(self._listener, "message", None), "from_user", None)
+                )
+                t_res = await wait_for(
+                    get_auto_thumbnail(
+                        self._up_file or self._listener.name or file_path,
+                        force_document or self._listener.as_doc,
+                        u_lang,
+                    ),
+                    timeout=1.0,
+                )
+                cov = hd_cover
+                if not cov and t_res:
+                    auto_cov = get_auto_cover(t_res)
+                    if auto_cov and await aiopath.isfile(auto_cov):
+                        cov = auto_cov
+                if t_res and await aiopath.isfile(t_res):
+                    formatted = await sync_to_async(
+                        format_tg_thumbnail, t_res, None, True
+                    )
+                    if formatted and await aiopath.isfile(formatted):
+                        t_res = formatted
+                return t_res, cov
+            except Exception as e:
+                LOGGER.debug(f"Auto thumbnail skipped: {e}")
+                return None, hd_cover
+
+        need_auto_thumb = not is_image and thumb is None and user_thumb not in ("none",)
+        _mi_cache = getattr(self._obj, "_media_info_cache", {})
+        _cached_mi = _mi_cache.get(ospath.abspath(file_path)) or _mi_cache.get(self._up_file)
 
         if (
             force_document
@@ -199,13 +203,22 @@ class HypertgUpload(HypertgTransfer):
             or (not is_video and not is_audio and not is_image)
         ):
             key = "documents"
+            if need_auto_thumb:
+                thumb, hd_cover = await _fetch_auto_thumb()
             if is_video and thumb is None:
                 thumb = await get_video_thumbnail(file_path, None)
         elif is_video:
             key = "videos"
-            _mi_cache = getattr(self._obj, "_media_info_cache", {})
-            _cached_mi = _mi_cache.get(ospath.abspath(file_path)) or _mi_cache.get(self._up_file)
-            duration = _cached_mi[0] if _cached_mi else (await get_media_info(file_path))[0]
+            if need_auto_thumb and not _cached_mi:
+                (thumb, hd_cover), mi_res = await gather(
+                    _fetch_auto_thumb(),
+                    get_media_info(file_path),
+                )
+                duration = mi_res[0]
+            else:
+                if need_auto_thumb:
+                    thumb, hd_cover = await _fetch_auto_thumb()
+                duration = _cached_mi[0] if _cached_mi else (await get_media_info(file_path))[0]
             if thumb is None and self._listener.thumbnail_layout:
                 thumb = await get_multiple_frames_thumbnail(
                     file_path,
@@ -262,16 +275,21 @@ class HypertgUpload(HypertgTransfer):
             user_session = False
             use_hyper = False
             hyper_user_only = False
-        elif TgClient.user is not None and (
-            part_needs_user
-            or self._listener.transmission_mode in ("user", "both")
-            or bool(Config.LEECH_LOG_CHAT)
-            or bool(getattr(self._listener, "leech_dests", None))
-        ):
+        elif part_needs_user or (TgClient.user is not None and self._listener.transmission_mode == "user"):
             user_session = True
             has_user_helpers = bool(TgClient.helper_users)
             use_hyper = bool(getattr(Config, "USE_HYPER", True) and has_user_helpers)
             hyper_user_only = True
+        elif TgClient.user is not None and (
+            self._listener.transmission_mode == "both"
+            or bool(Config.LEECH_LOG_CHAT)
+            or bool(getattr(self._listener, "leech_dests", None))
+        ):
+            # <= 2 GiB file: distribute across all configured helper bots/users via USE_HYPER
+            # instead of bottlenecking every file onto a single user session.
+            user_session = True
+            use_hyper = bool(getattr(Config, "USE_HYPER", True) and self.num_clients > 1)
+            hyper_user_only = False
         else:
             user_session = False
             use_hyper = bool(

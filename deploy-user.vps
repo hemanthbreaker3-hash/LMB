@@ -266,8 +266,8 @@ for k in sorted(keys):
 
 merged.setdefault('CBGRAM_RUST_CORE', '1')
 merged.setdefault('CBGRAM_UVLOOP', '1')
-merged.setdefault('CBGRAM_MAX_CONCURRENT', '512')
-merged.setdefault('CBGRAM_WORKERS', '128')
+merged.setdefault('CBGRAM_MAX_CONCURRENT', '1024')
+merged.setdefault('CBGRAM_WORKERS', '256')
 
 explicit_port = os.environ.get('EXPLICIT_PORT_SET', '0') == '1'
 try:

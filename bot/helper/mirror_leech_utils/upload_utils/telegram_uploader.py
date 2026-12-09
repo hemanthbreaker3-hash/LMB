@@ -769,10 +769,10 @@ class TelegramUploader:
             # original upload after DM delivery or additional-dump fan-out.
             # This intentionally applies to bot- and user-session uploads.
 
-    async def _upload_file_task(self, file_, f_path, dirpath, user_session, seq_idx, reply_anchor=None):
+    async def _upload_file_task(self, file_, f_path, dirpath, user_session, seq_idx, reply_anchor=None, pre_prepared=None):
         up_path = None
         try:
-            up_path, cap_mono = await self._prepare_file(file_, dirpath)
+            up_path, cap_mono = await pre_prepared if pre_prepared is not None else await self._prepare_file(file_, dirpath)
             sent = await self._upload_file(
                 cap_mono, up_path, file_, seq_idx, user_session=user_session, reply_anchor=reply_anchor
             )
@@ -896,17 +896,20 @@ class TelegramUploader:
             seq_idx = 0
             anchor_msg = self._sent_msg
             total_candidates = len(ordered_files)
-            for pos, (dirpath, file_) in enumerate(ordered_files, start=1):
-                if self._listener.is_cancelled:
-                    return
-                self._error = ""
-                self._current_file_index = pos
-                self._current_file_name = file_
-                f_path = ospath.join(dirpath, file_)
-                if not await aiopath.exists(f_path):
-                    LOGGER.error(f"{f_path} not exists! Continue uploading!")
-                    continue
-                try:
+            can_parallel_stage = (
+                bool(Config.LEECH_LOG_CHAT)
+                and total_candidates > 1
+                and not self._media_group
+            )
+            if can_parallel_stage:
+                valid_jobs = []
+                for pos, (dirpath, file_) in enumerate(ordered_files, start=1):
+                    if self._listener.is_cancelled:
+                        return
+                    f_path = ospath.join(dirpath, file_)
+                    if not await aiopath.exists(f_path):
+                        LOGGER.error(f"{f_path} not exists! Continue uploading!")
+                        continue
                     f_size = await aiopath.getsize(f_path)
                     self._total_files += 1
                     if f_size == 0:
@@ -915,20 +918,6 @@ class TelegramUploader:
                         if not self._listener.is_cancelled:
                             await remove(f_path)
                         continue
-                    if self._listener.is_cancelled:
-                        return
-                    if self._last_msg_in_group:
-                        group_lists = [
-                            x for v in self._media_dict.values() for x in v.keys()
-                        ]
-                        match = re_match(r".+(?=\.0*\d+$)|.+(?=\.part\d+\..+$)", f_path)
-                        if not match or (match and match.group(0) not in group_lists):
-                            for key, value in list(self._media_dict.items()):
-                                for subkey, msgs in list(value.items()):
-                                    if len(msgs) > 1:
-                                        await self._send_media_group(subkey, key, msgs)
-                    # Client selection per part size: >2 GB requires user/premium session;
-                    # <=2 GB prefers bot client when possible.
                     if f_size > BOT_MAX_BYTES:
                         if TgClient.user is None or not getattr(TgClient, "IS_PREMIUM_USER", False):
                             raise RuntimeError(
@@ -940,24 +929,123 @@ class TelegramUploader:
                             TgClient.user is not None
                             and (self._listener.transmission_mode in ("user", "both") or bool(self._listener.up_dest or Config.LEECH_LOG_CHAT))
                         )
-                    self._user_session = part_user_session
-                    self._last_msg_in_group = False
                     self._upload_seq.append(None)
-                    LOGGER.info(
-                        f"Sequential Telegram Upload [{pos}/{total_candidates}]: {file_}"
-                    )
-                    await self._upload_file_task(
-                        file_, f_path, dirpath, part_user_session, seq_idx, reply_anchor=anchor_msg
-                    )
+                    valid_jobs.append((pos, dirpath, file_, f_path, part_user_session, seq_idx))
                     seq_idx += 1
+
+                pool_sz = (
+                    len(TgClient.helper_bots)
+                    + len(TgClient.helper_users)
+                    + (1 if TgClient.user else 0)
+                    + 1
+                )
+                ul_sem = Semaphore(min(4, max(2, pool_sz)))
+
+                async def _run_parallel_job(pos, dirpath, file_, f_path, part_user_session, s_idx):
+                    async with ul_sem:
+                        if self._listener.is_cancelled:
+                            return
+                        self._current_file_index = pos
+                        self._current_file_name = file_
+                        self._user_session = part_user_session
+                        LOGGER.info(
+                            f"Concurrent cbgram Upload [{pos}/{total_candidates}]: {file_}"
+                        )
+                        await self._upload_file_task(
+                            file_, f_path, dirpath, part_user_session, s_idx, reply_anchor=anchor_msg
+                        )
+
+                if valid_jobs:
+                    await gather(
+                        *(_run_parallel_job(*job) for job in valid_jobs),
+                        return_exceptions=True,
+                    )
+                if self._listener.is_cancelled:
+                    return
+            else:
+                next_prep_task = None
+                try:
+                 for pos, (dirpath, file_) in enumerate(ordered_files, start=1):
                     if self._listener.is_cancelled:
+                        if next_prep_task is not None and not next_prep_task.done():
+                            next_prep_task.cancel()
                         return
-                except Exception as err:
-                    LOGGER.error(f"{err}. Path: {f_path}", exc_info=True)
-                    self._error = str(err)
-                    self._corrupted += 1
-                    if self._listener.is_cancelled:
-                        return
+                    self._error = ""
+                    self._current_file_index = pos
+                    self._current_file_name = file_
+                    f_path = ospath.join(dirpath, file_)
+                    cur_prep = next_prep_task
+                    next_prep_task = None
+                    if pos < total_candidates:
+                        n_dirpath, n_file = ordered_files[pos]
+                        n_path = ospath.join(n_dirpath, n_file)
+                        if ospath.exists(n_path) and ospath.getsize(n_path) > 0:
+                            next_prep_task = ensure_future(self._prepare_file(n_file, n_dirpath))
+                    if not await aiopath.exists(f_path):
+                        LOGGER.error(f"{f_path} not exists! Continue uploading!")
+                        if cur_prep is not None and not cur_prep.done():
+                            cur_prep.cancel()
+                        continue
+                    try:
+                        f_size = await aiopath.getsize(f_path)
+                        self._total_files += 1
+                        if f_size == 0:
+                            LOGGER.warning(f"{f_path} size is zero, skipping")
+                            self._corrupted += 1
+                            if cur_prep is not None and not cur_prep.done():
+                                cur_prep.cancel()
+                            if not self._listener.is_cancelled:
+                                await remove(f_path)
+                            continue
+                        if self._listener.is_cancelled:
+                            if cur_prep is not None and not cur_prep.done():
+                                cur_prep.cancel()
+                            return
+                        if self._last_msg_in_group:
+                            group_lists = [
+                                x for v in self._media_dict.values() for x in v.keys()
+                            ]
+                            match = re_match(r".+(?=\.0*\d+$)|.+(?=\.part\d+\..+$)", f_path)
+                            if not match or (match and match.group(0) not in group_lists):
+                                for key, value in list(self._media_dict.items()):
+                                    for subkey, msgs in list(value.items()):
+                                        if len(msgs) > 1:
+                                            await self._send_media_group(subkey, key, msgs)
+                        # Client selection per part size: >2 GB requires user/premium session;
+                        # <=2 GB prefers bot client when possible.
+                        if f_size > BOT_MAX_BYTES:
+                            if TgClient.user is None or not getattr(TgClient, "IS_PREMIUM_USER", False):
+                                raise RuntimeError(
+                                    "Part exceeds 2 GiB (BOT_MAX_BYTES); a Telegram Premium USER_SESSION_STRING is required."
+                                )
+                            part_user_session = True
+                        else:
+                            part_user_session = (
+                                TgClient.user is not None
+                                and (self._listener.transmission_mode in ("user", "both") or bool(self._listener.up_dest or Config.LEECH_LOG_CHAT))
+                            )
+                        self._user_session = part_user_session
+                        self._last_msg_in_group = False
+                        self._upload_seq.append(None)
+                        LOGGER.info(
+                            f"Sequential cbgram Upload [{pos}/{total_candidates}]: {file_}"
+                        )
+                        await self._upload_file_task(
+                            file_, f_path, dirpath, part_user_session, seq_idx,
+                            reply_anchor=anchor_msg, pre_prepared=cur_prep,
+                        )
+                        seq_idx += 1
+                        if self._listener.is_cancelled:
+                            return
+                    except Exception as err:
+                        LOGGER.error(f"{err}. Path: {f_path}", exc_info=True)
+                        self._error = str(err)
+                        self._corrupted += 1
+                        if self._listener.is_cancelled:
+                            return
+                finally:
+                    if next_prep_task is not None and not next_prep_task.done():
+                        next_prep_task.cancel()
 
             for key, value in list(self._media_dict.items()):
                 for subkey, msgs in list(value.items()):
