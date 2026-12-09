@@ -306,10 +306,11 @@ class TgClient:
         kwargs["api_hash"] = Config.TELEGRAM_HASH
         kwargs["proxy"] = (Config.TG_PROXY if proxy is None else proxy) or None
         kwargs["parse_mode"] = enums.ParseMode.HTML
-        # Use persistent SQLite storage in a dedicated writable directory.
-        # Do not point sessions at a container-only absolute path.
+        # Use persistent SQLite storage in a dedicated writable directory for bot tokens,
+        # and in-memory storage for string sessions so replacing USER_SESSION_STRING never
+        # collides with a stale on-disk .session file.
         kwargs.setdefault("workdir", str(SESSION_STORAGE_DIR))
-        kwargs["in_memory"] = False
+        kwargs["in_memory"] = bool(kwargs.get("session_string"))
         kwargs.setdefault("no_updates", True)
         # Auto-sleep only for very short waits; longer FloodWaits are handled by the
         # global coordinator so the whole bot stays responsive under 10k+ users.
@@ -598,23 +599,20 @@ class TgClient:
 
     @classmethod
     def _sync_split_size_with_premium(cls):
+        try:
+            cur_split = int(getattr(Config, "LEECH_SPLIT_SIZE", 0) or 0)
+        except (TypeError, ValueError):
+            cur_split = 0
         if cls.IS_PREMIUM_USER:
             cls.MAX_SPLIT_SIZE = TELEGRAM_PREMIUM_MAX_BYTES
-            if getattr(Config, "LEECH_SPLIT_SIZE", 0) in (
-                0,
-                None,
-                2_000_000_000,
-                BOT_MAX_BYTES,
-                4_000_000_000,
-            ) or int(getattr(Config, "LEECH_SPLIT_SIZE", 0) or 0) > TELEGRAM_PREMIUM_MAX_BYTES:
+            if (
+                cur_split in (0, 2_000_000_000, BOT_MAX_BYTES, 2_147_483_648, 4_000_000_000)
+                or cur_split > TELEGRAM_PREMIUM_MAX_BYTES
+            ):
                 Config.LEECH_SPLIT_SIZE = TELEGRAM_PREMIUM_MAX_BYTES
         else:
             cls.MAX_SPLIT_SIZE = BOT_MAX_BYTES
-            if (
-                not getattr(Config, "LEECH_SPLIT_SIZE", 0)
-                or int(getattr(Config, "LEECH_SPLIT_SIZE", 0) or 0) > BOT_MAX_BYTES
-                or int(getattr(Config, "LEECH_SPLIT_SIZE", 0) or 0) == 2_000_000_000
-            ):
+            if cur_split <= 0 or cur_split > BOT_MAX_BYTES or cur_split == 2_000_000_000:
                 Config.LEECH_SPLIT_SIZE = BOT_MAX_BYTES
 
     @classmethod
@@ -628,9 +626,18 @@ class TgClient:
                 no_updates=True,
             )
             await cls.user.start()
-            me = cls.user.me or await cls.user.get_me()
-            cls.IS_PREMIUM_USER = bool(getattr(me, "is_premium", False))
-            cls.user._is_premium_cached = cls.IS_PREMIUM_USER
+            me = None
+            with suppress(Exception):
+                me = await cls.user.get_me()
+                if me is not None:
+                    cls.user.me = me
+            if me is None:
+                me = getattr(cls.user, "me", None)
+            is_user_prem = bool(getattr(me, "is_premium", False))
+            cls.user._is_premium_cached = is_user_prem
+            cls.IS_PREMIUM_USER = is_user_prem or any(
+                cls.is_client_premium(u) for u in (cls.helper_users or {}).values()
+            )
             cls._sync_split_size_with_premium()
             uname = me.username or me.first_name
             LOGGER.info(
@@ -643,15 +650,20 @@ class TgClient:
             bot_loop.create_task(cls._retry_user(e.value))
         except Exception as e:
             LOGGER.error(f"Failed to start client from USER_SESSION_STRING. {e}")
-            cls.IS_PREMIUM_USER = False
-            cls.MAX_SPLIT_SIZE = BOT_MAX_BYTES
             cls.user = None
+            cls.IS_PREMIUM_USER = any(
+                cls.is_client_premium(u) for u in (cls.helper_users or {}).values()
+            )
+            cls._sync_split_size_with_premium()
 
     @classmethod
     async def start_user(cls):
         session_str = str(getattr(Config, "USER_SESSION_STRING", "") or "").strip()
         if session_str:
             LOGGER.info("Generating client from USER_SESSION_STRING")
+            for _sf in SESSION_STORAGE_DIR.glob("LMB-User.session*"):
+                with suppress(OSError):
+                    _sf.unlink()
             try:
                 if cls.user is not None:
                     with suppress(Exception):
@@ -670,9 +682,18 @@ class TgClient:
                     await cls.user.warm_fast_upload_sessions()
                 except Exception:
                     pass
-                me = cls.user.me or await cls.user.get_me()
-                cls.IS_PREMIUM_USER = bool(getattr(me, "is_premium", False))
-                cls.user._is_premium_cached = cls.IS_PREMIUM_USER
+                me = None
+                with suppress(Exception):
+                    me = await cls.user.get_me()
+                    if me is not None:
+                        cls.user.me = me
+                if me is None:
+                    me = getattr(cls.user, "me", None)
+                is_user_prem = bool(getattr(me, "is_premium", False))
+                cls.user._is_premium_cached = is_user_prem
+                cls.IS_PREMIUM_USER = is_user_prem or any(
+                    cls.is_client_premium(u) for u in (cls.helper_users or {}).values()
+                )
                 cls._sync_split_size_with_premium()
                 uname = me.username or me.first_name
                 LOGGER.info(
@@ -687,9 +708,11 @@ class TgClient:
                 bot_loop.create_task(cls._retry_user(e.value))
             except Exception as e:
                 LOGGER.error(f"Failed to start client from USER_SESSION_STRING. {e}")
-                cls.IS_PREMIUM_USER = False
-                cls.MAX_SPLIT_SIZE = BOT_MAX_BYTES
                 cls.user = None
+                cls.IS_PREMIUM_USER = any(
+                    cls.is_client_premium(u) for u in (cls.helper_users or {}).values()
+                )
+                cls._sync_split_size_with_premium()
         else:
             if cls.user is not None:
                 with suppress(Exception):

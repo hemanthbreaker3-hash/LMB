@@ -1258,6 +1258,7 @@ class TaskConfig:
             elif self.transmission_mode in ("user", "both") and not TgClient.user:
                 self.transmission_mode = "bot"
 
+            explicit_split = bool(self.split_size)
             if self.split_size:
                 if str(self.split_size).isdigit():
                     self.split_size = int(self.split_size)
@@ -1274,10 +1275,16 @@ class TaskConfig:
                 and "EQUAL_SPLITS" not in self.user_dict
             )
             self.max_split_size = (
-                TgClient.MAX_SPLIT_SIZE
-                if (TgClient.user and not self.bot_trans)
-                else 2097152000
+                TgClient.max_split_size_for_user(self.user_id, self.user_dict)
+                if ((TgClient.user or TgClient.helper_users) and not self.bot_trans)
+                else TgClient.BOT_MAX_BYTES
             )
+            if (
+                not explicit_split
+                and self.max_split_size == TgClient.TELEGRAM_PREMIUM_MAX_BYTES
+                and int(self.split_size) in (2_000_000_000, TgClient.BOT_MAX_BYTES, 2_147_483_648, 4_000_000_000)
+            ):
+                self.split_size = TgClient.TELEGRAM_PREMIUM_MAX_BYTES
             self.split_size = min(int(self.split_size), self.max_split_size)
 
             if not self.as_doc:

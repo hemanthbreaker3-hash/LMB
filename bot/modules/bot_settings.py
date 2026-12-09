@@ -322,7 +322,6 @@ RESTART_VARS = {
     "STREAM_TOKENS",
     "CMD_SUFFIX",
     "OWNER_ID",
-    "USER_SESSION_STRING",
     "TELEGRAM_HASH",
     "TELEGRAM_API",
     "BOT_TOKEN",
@@ -499,10 +498,40 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
         elif edit_type == "editvar":
             msg = f"<b>⚙️ Variable Configuration: {key}</b>\n\n"
             msg += f"<blockquote>• <b>Description:</b> {DEFAULT_DESP.get(key, 'No description provided')}\n"
+            from html import escape as _html_escape
+            from ..helper.ext_utils.status_utils import get_readable_file_size as _grfs
             value = Config.get(key)
-            if value == "":
-                value = "None"
-            msg += f"• <b>Current Value:</b> <code>{value}</code></blockquote>\n\n"
+            if key == "USER_SESSION_STRING":
+                raw_s = str(value or "").strip()
+                if raw_s:
+                    masked = f"Configured (••••{_html_escape(raw_s[-6:])})" if len(raw_s) > 6 else "Configured"
+                else:
+                    masked = "None"
+                msg += f"• <b>Current Value:</b> <code>{masked}</code>\n"
+                if TgClient.user is not None:
+                    _me = getattr(TgClient.user, "me", None)
+                    _uname = getattr(_me, "username", None)
+                    _who = f"@{_uname}" if _uname else (getattr(_me, "first_name", None) or "User")
+                    _prem = TgClient.is_client_premium(TgClient.user)
+                    _tier = "💎 <b>Premium</b> (<code>4000 MiB / 3.91 GiB</code>)" if _prem else "<b>Standard</b> (<code>2000 MiB / 1.95 GiB</code>)"
+                    msg += f"• <b>Session Account:</b> <code>{_html_escape(str(_who))}</code> — {_tier}\n"
+                elif raw_s:
+                    msg += "• <b>Session Status:</b> <b>Not Connected / Failed</b>\n"
+                msg += f"• <b>Active Split Limit:</b> <code>{_grfs(TgClient.MAX_SPLIT_SIZE)}</code> (<code>{TgClient.MAX_SPLIT_SIZE}</code>)</blockquote>\n\n"
+            elif key == "LEECH_SPLIT_SIZE":
+                try:
+                    _sp_int = int(value or 0)
+                except (TypeError, ValueError):
+                    _sp_int = 0
+                _cap_label = "💎 Premium Cap: 4000 MiB" if TgClient.IS_PREMIUM_USER else "Standard Cap: 2000 MiB"
+                msg += (
+                    f"• <b>Current Value:</b> <code>{_grfs(_sp_int)}</code> (<code>{_sp_int} bytes</code>)\n"
+                    f"• <b>Session Limit:</b> <code>{_grfs(TgClient.MAX_SPLIT_SIZE)}</code> (<b>{_cap_label}</b>)</blockquote>\n\n"
+                )
+            else:
+                if value == "":
+                    value = "None"
+                msg += f"• <b>Current Value:</b> <code>{_html_escape(str(value))}</code></blockquote>\n\n"
             buttons.data_button(
                 "View Value", f"botset showvar {key}", position="header"
             )
@@ -959,15 +988,17 @@ async def edit_variable(_, message, pre_message, key):
                 await register_bot_commands()
             except Exception as e:
                 LOGGER.warning(f"Failed to refresh bot commands menu: {e}")
-    elif key == "USER_SESSION_STRING":
+    extra_db_updates = {}
+    if key == "USER_SESSION_STRING":
         await TgClient.start_user()
         DEFAULT_VALUES["LEECH_SPLIT_SIZE"] = TgClient.MAX_SPLIT_SIZE
+        extra_db_updates["LEECH_SPLIT_SIZE"] = Config.LEECH_SPLIT_SIZE
     elif key in ("PREMIUM_EMOJI_PACK", "PREMIUM_EMOJIS", "USE_PREMIUM_EMOJIS"):
         from ..helper.telegram_helper.emoji_utils import sync_bot_premium_emojis
         await sync_bot_premium_emojis(TgClient.bot)
     await update_buttons(pre_message, key, "editvar", False)
     await delete_message(message)
-    await database.update_config({key: value})
+    await database.update_config({key: value, **extra_db_updates})
     if key in ["SEARCH_PLUGINS", "SEARCH_API_LINK"]:
         await initiate_search_tools()
     elif key in ["QUEUE_ALL", "QUEUE_DOWNLOAD", "QUEUE_UPLOAD"]:
@@ -1601,13 +1632,15 @@ async def edit_bot_settings(client, query):
         if data[2] == "LEECH_SPLIT_SIZE":
             value = TgClient.MAX_SPLIT_SIZE
         Config.set(data[2], value)
+        extra_reset_updates = {}
         if data[2] == "USER_SESSION_STRING":
             await TgClient.start_user()
             DEFAULT_VALUES["LEECH_SPLIT_SIZE"] = TgClient.MAX_SPLIT_SIZE
+            extra_reset_updates["LEECH_SPLIT_SIZE"] = Config.LEECH_SPLIT_SIZE
         await update_buttons(message, data[2], "editvar", False)
         if data[2] == "DATABASE_URL":
             await database.disconnect()
-        await database.update_config({data[2]: value})
+        await database.update_config({data[2]: value, **extra_reset_updates})
         if data[2] in ("SEARCH_PLUGINS", "SEARCH_API_LINK"):
             await initiate_search_tools()
         elif data[2] in ("QUEUE_ALL", "QUEUE_DOWNLOAD", "QUEUE_UPLOAD"):

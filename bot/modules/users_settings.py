@@ -818,6 +818,7 @@ async def get_user_settings(from_user, stype="main"):
             if user_max_split == TgClient.TELEGRAM_PREMIUM_MAX_BYTES and split_size in (
                 2_000_000_000,
                 TgClient.BOT_MAX_BYTES,
+                2_147_483_648,
                 4_000_000_000,
             ):
                 split_size = TgClient.TELEGRAM_PREMIUM_MAX_BYTES
@@ -2857,7 +2858,13 @@ async def get_menu(option, message, user_id, start=0):
     if option in file_dict and await aiopath.exists(file_dict[option]):
         val = "<b>Exists</b>"
     elif option == "LEECH_SPLIT_SIZE":
-        val = get_readable_file_size(val_setting) if val_setting else "<b>Not Set</b>"
+        _umax = TgClient.max_split_size_for_user(user_id, user_dict)
+        _tier = "💎 Premium: 4000 MiB" if _umax == TgClient.TELEGRAM_PREMIUM_MAX_BYTES else "Standard: 2000 MiB"
+        val = (
+            f"{get_readable_file_size(val_setting)} (Max: {get_readable_file_size(_umax)} — {_tier})"
+            if val_setting
+            else f"<b>Not Set</b> (Auto: {get_readable_file_size(_umax)} — {_tier})"
+        )
     elif option == "INTRO_SUB_DURATION":
         cur_d = validate_intro_duration(val_setting) or DEFAULT_INTRO_DURATION
         val = f"<code>{cur_d} seconds</code> (Range: 1–60s)"
