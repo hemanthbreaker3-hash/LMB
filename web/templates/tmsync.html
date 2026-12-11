@@ -88,6 +88,18 @@
       display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
       padding: 10px 12px; background: var(--card2); border-top: 1px solid var(--border);
     }
+    .audio-pill {
+      font-size: 0.76rem; padding: 3px 8px; border-radius: 999px;
+      background: rgba(34,211,238,.12); color: var(--accent2);
+      border: 1px solid rgba(34,211,238,.3); margin-left: auto;
+    }
+    .audio-pill.warn {
+      background: rgba(245,158,11,.15); color: #fcd34d; border-color: rgba(245,158,11,.4);
+    }
+    .btn-unmute {
+      background: rgba(245,158,11,.22); border-color: var(--warn); color: #fde68a; font-weight: 700;
+      display: none;
+    }
     .section-title {
       font-size: 0.96rem; font-weight: 700; margin: 0 0 10px;
       display: flex; align-items: center; justify-content: space-between;
@@ -155,11 +167,11 @@
 
     <!-- Video Player -->
     <div class="card player-box">
-      <div class="stage">
+      <div class="stage" id="playerStage">
         <movi-player id="videoEl" controls playsinline preload="auto" crossorigin="anonymous"></movi-player>
         <div id="subOverlay" class="sub-overlay"></div>
       </div>
-      <audio id="audioEl" preload="auto"></audio>
+      <audio id="audioEl" preload="auto" crossorigin="anonymous"></audio>
       <div class="player-controls">
         <button onclick="togglePlay()">⏯️ Play / Pause</button>
         <button onclick="seekBy(-5)">⏪ -5s</button>
@@ -167,9 +179,8 @@
         <button onclick="seekBy(1)">+1s ▶️</button>
         <button onclick="seekBy(5)">+5s ⏩</button>
         <span id="timeLabel" style="font-family:monospace;font-size:0.84rem;color:var(--accent2);">00:00.0</span>
-        <label style="font-size:0.82rem;margin-left:auto;display:flex;align-items:center;gap:6px;">
-          <input id="chkExtAudio" type="checkbox" checked /> Preview selected audio bar
-        </label>
+        <button id="btnEnableSound" class="btn-unmute" onclick="unlockAndPlayAudio()">🔊 Tap to Enable Sound</button>
+        <span id="audioStatusPill" class="audio-pill">🔊 Player audio active</span>
       </div>
     </div>
 
@@ -261,11 +272,20 @@
     let curAudPos = 0;
     let curSubPos = 0;
     let cues = [];
+    let isPlayerPlaying = false;
+    let audioFailed = false;
+    let extAudioReady = false;
 
     const videoEl = document.getElementById("videoEl");
     const audioEl = document.getElementById("audioEl");
     const subOverlay = document.getElementById("subOverlay");
-    const chkExtAudio = document.getElementById("chkExtAudio");
+    const audioStatusPill = document.getElementById("audioStatusPill");
+    const btnEnableSound = document.getElementById("btnEnableSound");
+
+    function setAudioPill(text, warn = false) {
+      audioStatusPill.textContent = text;
+      audioStatusPill.className = "audio-pill" + (warn ? " warn" : "");
+    }
 
     function escHtml(s) {
       return String(s || "").replace(/[&<>"']/g, (ch) => ({
@@ -273,18 +293,86 @@
       }[ch]));
     }
 
-    function applyPlayerMuteState() {
-      const mutePlayer = Boolean(chkExtAudio.checked);
+    function needsExternalAudio() {
+      const f = curFile();
+      if (!f || !f.audio_tracks.length) return false;
+      const t = f.audio_tracks[curAudPos];
+      if (!t) return false;
+      return Boolean(t.external || (t.delay_ms && t.delay_ms !== 0) || curAudPos > 0);
+    }
+
+    function setPlayerMuted(mute) {
       try {
-        videoEl.muted = mutePlayer;
-        videoEl.volume = mutePlayer ? 0 : 1;
+        videoEl.muted = mute;
+        videoEl.volume = mute ? 0 : 1;
         if (videoEl.shadowRoot) {
           videoEl.shadowRoot.querySelectorAll("video, audio").forEach((m) => {
-            m.muted = mutePlayer;
-            m.volume = mutePlayer ? 0 : 1;
+            m.muted = mute;
+            m.volume = mute ? 0 : 1;
           });
         }
       } catch (_) {}
+    }
+
+    function applyAudioRouting() {
+      if (!needsExternalAudio()) {
+        // Pure Movi-Player native audio: unmuted, no external audio element needed
+        audioEl.pause();
+        btnEnableSound.style.display = "none";
+        setPlayerMuted(false);
+        setAudioPill("🔊 Player audio active");
+        return;
+      }
+      // Only mute Movi-Player once the external track is actually playing;
+      // until then keep Movi-Player unmuted so sound never drops out.
+      const extActive = !audioFailed && extAudioReady && !audioEl.paused;
+      setPlayerMuted(extActive);
+    }
+
+    function ensureAudioPlaying() {
+      if (!needsExternalAudio() || audioFailed || !audioEl.src) {
+        applyAudioRouting();
+        return;
+      }
+      if (!isPlayerPlaying && videoEl.paused) return;
+      audioEl.muted = false;
+      audioEl.volume = 1;
+      if (audioEl.paused) {
+        const p = audioEl.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            extAudioReady = true;
+            btnEnableSound.style.display = "none";
+            setAudioPill(`🔊 Audio #${curAudPos + 1} synced`);
+            applyAudioRouting();
+          }).catch((err) => {
+            applyAudioRouting();
+            if (err && err.name === "NotAllowedError") {
+              btnEnableSound.style.display = "inline-block";
+              setAudioPill("🔇 Tap Enable Sound for synced track", true);
+            }
+          });
+        }
+      } else {
+        applyAudioRouting();
+      }
+    }
+
+    function unlockAndPlayAudio() {
+      btnEnableSound.style.display = "none";
+      if (needsExternalAudio() && audioEl.src) {
+        syncAudioToVideo(true);
+        audioEl.muted = false;
+        audioEl.volume = 1;
+        audioEl.play().then(() => {
+          extAudioReady = true;
+          setAudioPill(`🔊 Audio #${curAudPos + 1} synced`);
+          applyAudioRouting();
+        }).catch(() => {});
+      }
+      if (videoEl.paused) {
+        try { videoEl.play(); } catch (_) {}
+      }
     }
 
     function scrubPlayerBranding() {
@@ -327,15 +415,20 @@
 
     function togglePlay() {
       if (videoEl.paused) {
+        isPlayerPlaying = true;
         try { videoEl.play(); } catch (_) {}
+        ensureAudioPlaying();
       } else {
+        isPlayerPlaying = false;
         try { videoEl.pause(); } catch (_) {}
+        audioEl.pause();
       }
     }
 
     function seekBy(delta) {
       try {
         videoEl.currentTime = Math.max(0, (Number(videoEl.currentTime) || 0) + delta);
+        syncAudioToVideo(true);
       } catch (_) {}
     }
 
@@ -456,7 +549,18 @@
       if (rng) rng.value = Math.max(-10000, Math.min(10000, ms));
       if (num) num.value = ms;
 
-      if (kind === "aud" && pos === curAudPos) syncAudioToVideo(true);
+      if (kind === "aud" && pos === curAudPos) {
+        if (needsExternalAudio()) {
+          if (!audioEl.src || !audioEl.src.includes(`track=${curAudPos}`)) {
+            loadAudioPreview();
+          } else {
+            syncAudioToVideo(true);
+            ensureAudioPlaying();
+          }
+        } else {
+          applyAudioRouting();
+        }
+      }
       if (kind === "sub" && pos === curSubPos) renderSubtitleAt(Number(videoEl.currentTime) || 0);
     }
 
@@ -481,9 +585,9 @@
       curAudPos = pos;
       renderTrackBars();
       await loadAudioPreview();
-      if (videoEl.paused) {
-        try { videoEl.play(); } catch (_) {}
-      }
+      isPlayerPlaying = true;
+      try { videoEl.play(); } catch (_) {}
+      ensureAudioPlaying();
     }
 
     async function previewSubBar(pos) {
@@ -494,23 +598,46 @@
 
     async function loadAudioPreview() {
       const f = curFile();
+      audioFailed = false;
+      extAudioReady = false;
       if (!f || !f.audio_tracks.length) {
-        applyPlayerMuteState();
+        setAudioPill("No audio tracks", true);
+        applyAudioRouting();
         return;
       }
-      if (!chkExtAudio.checked) {
-        applyPlayerMuteState();
-        audioEl.pause();
+      if (!needsExternalAudio()) {
+        applyAudioRouting();
         return;
       }
-      applyPlayerMuteState();
+      setAudioPill(`⏳ Loading Audio #${curAudPos + 1}...`);
+      applyAudioRouting();
       audioEl.src = `/api/tmsync/audio?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&file=${curFileIdx}&track=${curAudPos}`;
       audioEl.load();
-      if (!videoEl.paused) {
+      if (isPlayerPlaying || !videoEl.paused) {
         syncAudioToVideo(true);
-        audioEl.play().catch(() => {});
+        ensureAudioPlaying();
       }
     }
+
+    audioEl.addEventListener("canplay", () => {
+      audioFailed = false;
+      extAudioReady = true;
+      setAudioPill(`🔊 Audio #${curAudPos + 1} ready`);
+      if (needsExternalAudio() && (isPlayerPlaying || !videoEl.paused)) {
+        syncAudioToVideo(true);
+        ensureAudioPlaying();
+      }
+    });
+    audioEl.addEventListener("playing", () => {
+      extAudioReady = true;
+      applyAudioRouting();
+    });
+    audioEl.addEventListener("error", () => {
+      audioFailed = true;
+      extAudioReady = false;
+      setAudioPill("🔊 Player audio active", false);
+      applyAudioRouting();
+    });
 
     async function loadSubPreview() {
       const f = curFile();
@@ -525,13 +652,15 @@
     }
 
     function syncAudioToVideo(forceSeek = false) {
-      if (!chkExtAudio.checked || !audioEl.src) return;
+      if (!needsExternalAudio() || audioFailed || !audioEl.src) return;
       const f = curFile();
       const delaySec = ((f && f.audio_tracks[curAudPos] && f.audio_tracks[curAudPos].delay_ms) || 0) / 1000;
       const vt = Number(videoEl.currentTime) || 0;
       const target = Math.max(0, vt - delaySec);
       if (forceSeek || Math.abs(audioEl.currentTime - target) > 0.18) {
-        if (isFinite(target)) audioEl.currentTime = target;
+        if (isFinite(target)) {
+          try { audioEl.currentTime = target; } catch (_) {}
+        }
       }
     }
 
@@ -546,23 +675,40 @@
       }
     }
 
-    videoEl.addEventListener("loadedmetadata", applyPlayerMuteState);
+    videoEl.addEventListener("loadedmetadata", applyAudioRouting);
     videoEl.addEventListener("play", () => {
-      applyPlayerMuteState();
-      if (chkExtAudio.checked && audioEl.src) {
+      isPlayerPlaying = true;
+      applyAudioRouting();
+      if (needsExternalAudio() && audioEl.src) {
         syncAudioToVideo(true);
-        audioEl.play().catch(() => {});
+        ensureAudioPlaying();
       }
     });
-    videoEl.addEventListener("pause", () => audioEl.pause());
+    videoEl.addEventListener("playing", () => {
+      isPlayerPlaying = true;
+      applyAudioRouting();
+      ensureAudioPlaying();
+    });
+    videoEl.addEventListener("pause", () => {
+      isPlayerPlaying = false;
+      audioEl.pause();
+    });
+    videoEl.addEventListener("ended", () => {
+      isPlayerPlaying = false;
+      audioEl.pause();
+    });
     videoEl.addEventListener("seeking", () => syncAudioToVideo(true));
     videoEl.addEventListener("timeupdate", () => {
       const vt = Number(videoEl.currentTime) || 0;
       document.getElementById("timeLabel").textContent = fmtTime(vt);
+      if (!videoEl.paused) isPlayerPlaying = true;
+      applyAudioRouting();
       syncAudioToVideo(false);
+      if (isPlayerPlaying && needsExternalAudio() && audioEl.paused && audioEl.readyState >= 2) {
+        ensureAudioPlaying();
+      }
       renderSubtitleAt(vt);
     });
-    chkExtAudio.addEventListener("change", () => loadAudioPreview());
 
     function setPlayerSource(url) {
       const attachPlayer = () => {
@@ -578,7 +724,7 @@
           }
         } catch (_) {}
         videoEl.src = url;
-        applyPlayerMuteState();
+        applyAudioRouting();
       };
       if (window.customElements && customElements.whenDefined) {
         customElements.whenDefined("movi-player").then(attachPlayer).catch(attachPlayer);

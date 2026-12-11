@@ -1097,6 +1097,9 @@ async def tmsync_video(mid: str, token: str, file: int, request: Request):
     return _range_stream_response(fp, request, mtype or "video/mp4")
 
 
+_TM_AUDIO_LOCKS = {}
+
+
 @app.api_route("/api/tmsync/audio", methods=["GET", "HEAD"])
 async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Request):
     import asyncio, os
@@ -1113,17 +1116,23 @@ async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Req
     map_spec = "0:a:0" if tinfo.get("external") else f"0:{tinfo['index']}"
     os.makedirs(_TM_SYNC_DIR, exist_ok=True)
     out_m4a = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_a{track}.m4a")
-    if not os.path.isfile(out_m4a) or os.path.getsize(out_m4a) < 100:
-        tmp_m4a = out_m4a + ".tmp.m4a"
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", src_path, "-map", map_spec,
-            "-vn", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
-            tmp_m4a,
-        )
-        await proc.wait()
-        if os.path.isfile(tmp_m4a) and os.path.getsize(tmp_m4a) >= 100:
-            os.replace(tmp_m4a, out_m4a)
+    lock = _TM_AUDIO_LOCKS.setdefault(out_m4a, asyncio.Lock())
+    async with lock:
+        if not os.path.isfile(out_m4a) or os.path.getsize(out_m4a) < 100:
+            tmp_m4a = out_m4a + ".tmp.m4a"
+            proc = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", src_path, "-map", map_spec,
+                "-vn", "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+faststart",
+                tmp_m4a,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr_b = await proc.communicate()
+            if proc.returncode == 0 and os.path.isfile(tmp_m4a) and os.path.getsize(tmp_m4a) >= 100:
+                os.replace(tmp_m4a, out_m4a)
+            else:
+                LOGGER.warning(f"tmsync_audio ffmpeg failed (code={proc.returncode}): {stderr_b.decode('utf-8', errors='replace')}")
     if not os.path.isfile(out_m4a):
         raise HTTPException(status_code=404, detail="Audio track preview unavailable")
     return _range_stream_response(out_m4a, request, "audio/mp4")
