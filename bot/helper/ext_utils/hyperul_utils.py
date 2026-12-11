@@ -128,6 +128,8 @@ class HypertgUpload(HypertgTransfer):
     ):
         self._cancel.clear()
         self._up_file = ospath.basename(file_path)
+        if not await aiopath.isfile(file_path):
+            raise FileNotFoundError(f'[Errno 2] No such file or directory: {file_path!r}')
 
         is_video, is_audio, is_image = await get_document_type(file_path)
 
@@ -232,7 +234,8 @@ class HypertgUpload(HypertgTransfer):
                     width, height = img.size
         elif is_audio:
             key = "audios"
-            duration, artist, title = await get_media_info(file_path)
+            _mi_audio = await get_media_info(file_path)
+            duration, artist, title = (_mi_audio + (0, None, None))[:3]
         else:
             key = "photos"
 
@@ -403,6 +406,8 @@ class HypertgUpload(HypertgTransfer):
                 LOGGER.warning(f"HypertgUL flood {val}s on {self._up_file}")
                 await note_floodwait(val, account="ul")
                 await sleep(min(val + 1, 45))
+            except FileNotFoundError:
+                raise
             except (TimeoutError, ConnectionError, OSError) as net_err:
                 transient_attempts += 1
                 if transient_attempts >= 3 or self._listener.is_cancelled:

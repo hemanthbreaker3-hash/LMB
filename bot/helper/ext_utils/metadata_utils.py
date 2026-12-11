@@ -111,8 +111,8 @@ class MetadataProcessor:
         season_episode = self._season_episode_pattern.search(bname)
         if season_episode:
             g = season_episode.groups()
-            self.vars["season"] = g[0] or g[2] or g[4] or ""
-            self.vars["episode"] = g[1] or g[3] or g[5] or ""
+            self.vars["season"] = (g[0] if len(g) > 0 else "") or (g[2] if len(g) > 2 else "") or (g[4] if len(g) > 4 else "") or ""
+            self.vars["episode"] = (g[1] if len(g) > 1 else "") or (g[3] if len(g) > 3 else "") or (g[5] if len(g) > 5 else "") or ""
 
     @staticmethod
     def parse_string(metadata_str):

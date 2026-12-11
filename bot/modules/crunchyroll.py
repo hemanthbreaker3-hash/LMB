@@ -276,6 +276,7 @@ class Crunchyroll(TaskListener):
             )
             return
 
+        self._set_mode_engine()
         try:
             await self.before_start()
         except Exception as e:

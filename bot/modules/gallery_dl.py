@@ -199,6 +199,7 @@ class GalleryDL(TaskListener):
 
         path = f"{DOWNLOAD_DIR}{self.mid}{self.folder_name}"
 
+        self._set_mode_engine()
         await self.get_tag(text)
 
         opt = (

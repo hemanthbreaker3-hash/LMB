@@ -188,8 +188,8 @@ class Clone(TaskListener):
                     f"""<b>⚠️ Task Size Limit Exceeded</b>
 
 <blockquote>• <b>Task Size:</b> {get_readable_file_size(self.size)}
-• <b>In Mode:</b> {self.mode[0]}
-• <b>Out Mode:</b> {self.mode[1]}
+• <b>In Mode:</b> {self.mode[0] if len(self.mode) > 0 else 'Unknown'}
+• <b>Out Mode:</b> {self.mode[1] if len(self.mode) > 1 else '#Clone'}
 
 {limit_exceeded}</blockquote>""",
                 )

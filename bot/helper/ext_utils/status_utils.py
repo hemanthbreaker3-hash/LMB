@@ -425,8 +425,9 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
         else:
             msg += f"\n┠ <b>Size:</b> <b>{escape(str(task.size()))}</b>"
         msg += f"\n┠ <b>Engine:</b> ⚙️ <b>{escape(str(task.engine))}</b>"
-        in_mode = str(task.listener.mode[0]).lstrip("#")
-        out_mode = str(task.listener.mode[1]).lstrip("#")
+        _mode = getattr(task.listener, "mode", ()) or ()
+        in_mode = (str(_mode[0]) if len(_mode) > 0 else ("Leech" if getattr(task.listener, "is_leech", False) else "Direct")).lstrip("#")
+        out_mode = (str(_mode[1]) if len(_mode) > 1 else ("Leech" if getattr(task.listener, "is_leech", False) else "Mirror")).lstrip("#")
         msg += f"\n┠ <b>Mode:</b> 🔀 <b>#{escape(in_mode)} ➜ #{escape(out_mode)}</b>"
 
         from ..telegram_helper.bot_commands import BotCommands

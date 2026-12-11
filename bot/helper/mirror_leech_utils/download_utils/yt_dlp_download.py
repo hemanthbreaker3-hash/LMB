@@ -111,6 +111,7 @@ class YoutubeDLHelper:
             "concurrent_fragment_downloads": 24,
             "http_chunk_size": 16_777_216,  # 10 MiB chunks when supported
             "buffersize": 2 * 1024 * 1024,
+            "socket_timeout": 30,
             "retry_sleep_functions": {
                 "http": lambda n: 2,
                 "fragment": lambda n: 2,

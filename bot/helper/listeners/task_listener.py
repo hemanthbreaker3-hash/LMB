@@ -173,6 +173,10 @@ class TaskListener(TaskConfig):
                 self.dump_msg_id,
             )
     async def on_download_complete(self):
+        if getattr(self, '_post_dl_started', False):
+            LOGGER.warning(f'Ignoring duplicate on_download_complete for task {self.mid}: {self.name}')
+            return
+        self._post_dl_started = True
         # Every supported downloader backend (Aria2, qBittorrent, NZB,
         # JDownloader, Mega, Google Drive, Rclone, yt-dlp, Telegram and
         # direct HTTP) converges here. Keep opt-in post-download media tools
@@ -1072,13 +1076,16 @@ class TaskListener(TaskConfig):
             and Config.DATABASE_URL
         ):
             await database.rm_complete_task(self.message.link)
+        self._ensure_mode()
+        in_mode = str(self.mode[0]) if len(self.mode) > 0 else 'Unknown'
+        out_mode = str(self.mode[1]) if len(self.mode) > 1 else ('#Leech' if self.is_leech else '#Mirror')
         msg_date = getattr(self.message, "date", None)
         elapsed_sec = (time() - msg_date.timestamp()) if msg_date else 0
         msg = (
             f"<b>✅ {escape(self.name)}</b>\n\n"
             f"<blockquote>• <b>Size:</b> {get_readable_file_size(self.size)}\n"
             f"• <b>Elapsed:</b> {get_readable_time(elapsed_sec)}\n"
-            f"• <b>Mode:</b> {escape(str(self.mode[0]))} ➜ {escape(str(self.mode[1]))}</blockquote>"
+            f"• <b>Mode:</b> {escape(in_mode)} ➜ {escape(out_mode)}</blockquote>"
         )
         LOGGER.info(f"Task Done: {self.name}")
         if self.is_leech:
@@ -1331,6 +1338,7 @@ class TaskListener(TaskConfig):
             await clean_download(self.dir)
             if self.up_dir:
                 await clean_download(self.up_dir)
+            self._post_dl_started = False
             await sleep(2)
             bot_loop.create_task(self.new_event())
             return
@@ -1363,19 +1371,22 @@ class TaskListener(TaskConfig):
 
             await tb_delete_web(tb_wid)
             self._torbox_web_id = 0
+        self._ensure_mode()
+        in_mode = str(self.mode[0]) if len(self.mode) > 0 else 'Unknown'
+        out_mode = str(self.mode[1]) if len(self.mode) > 1 else ('#Leech' if self.is_leech else '#Mirror')
         msg = (
             f"<b>⚠️ Task Size Limit Exceeded</b>\n\n"
             f"<blockquote>• <b>Task Size:</b> {get_readable_file_size(self.size)}\n"
-            f"• <b>In Mode:</b> {self.mode[0]}\n"
-            f"• <b>Out Mode:</b> {self.mode[1]}\n\n"
+            f"• <b>In Mode:</b> {in_mode}\n"
+            f"• <b>Out Mode:</b> {out_mode}\n\n"
             f"{error}</blockquote>"
             if is_limit
             else f"<b>🛑 Task Download Stopped</b>\n\n"
             f"<blockquote>• <b>Reason:</b> {escape(str(error))}\n"
             f"• <b>Task Size:</b> {get_readable_file_size(self.size)}\n"
             f"• <b>Time Elapsed:</b> {get_readable_time(time() - self.message.date.timestamp())}\n"
-            f"• <b>In Mode:</b> {self.mode[0]}\n"
-            f"• <b>Out Mode:</b> {self.mode[1]}\n"
+            f"• <b>In Mode:</b> {in_mode}\n"
+            f"• <b>Out Mode:</b> {out_mode}\n"
             f"• <b>User:</b> {self.tag}</blockquote>"
         )
 

@@ -64,7 +64,9 @@ async def add_aria2_download(listener, dpath, header, ratio, seed_time):
     a2c_opt = {
         "dir": dpath,
         "split": "16",
+        "max-connection-per-server": "16",
         "min-split-size": "1M",
+        "auto-file-renaming": "false",
         "piece-length": "1M",
         "disk-cache": "512M",
         "file-allocation": "none",

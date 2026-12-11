@@ -442,6 +442,8 @@ class TelegramUploader:
 
         old_path = ospath.join(dirpath, pre_file_)
         new_path = ospath.join(dirpath, file_)
+        if not await aiopath.exists(old_path):
+            raise FileNotFoundError(f'No such file or directory: {old_path!r}')
         if old_path != new_path:
             if await aiopath.exists(new_path):
                 stem, ext = ospath.splitext(file_)
@@ -772,7 +774,10 @@ class TelegramUploader:
     async def _upload_file_task(self, file_, f_path, dirpath, user_session, seq_idx, reply_anchor=None, pre_prepared=None):
         up_path = None
         try:
-            up_path, cap_mono = await pre_prepared if pre_prepared is not None else await self._prepare_file(file_, dirpath)
+            if pre_prepared is not None:
+                up_path, cap_mono = pre_prepared if isinstance(pre_prepared, tuple) else await pre_prepared
+            else:
+                up_path, cap_mono = await self._prepare_file(file_, dirpath)
             sent = await self._upload_file(
                 cap_mono, up_path, file_, seq_idx, user_session=user_session, reply_anchor=reply_anchor
             )
@@ -939,7 +944,7 @@ class TelegramUploader:
                     + (1 if TgClient.user else 0)
                     + 1
                 )
-                ul_sem = Semaphore(min(4, max(2, pool_sz)))
+                ul_sem = Semaphore(min(6, max(2, pool_sz)))
 
                 async def _run_parallel_job(pos, dirpath, file_, f_path, part_user_session, s_idx):
                     async with ul_sem:
@@ -981,13 +986,22 @@ class TelegramUploader:
                         n_path = ospath.join(n_dirpath, n_file)
                         if ospath.exists(n_path) and ospath.getsize(n_path) > 0:
                             next_prep_task = ensure_future(self._prepare_file(n_file, n_dirpath))
-                    if not await aiopath.exists(f_path):
-                        LOGGER.error(f"{f_path} not exists! Continue uploading!")
-                        if cur_prep is not None and not cur_prep.done():
-                            cur_prep.cancel()
+                    prepared_pair = None
+                    if cur_prep is not None:
+                        try:
+                            prepared_pair = await cur_prep
+                        except Exception as prep_err:
+                            LOGGER.error(f"{prep_err}. Path: {f_path}", exc_info=True)
+                            self._total_files += 1
+                            self._error = str(prep_err)
+                            self._corrupted += 1
+                            continue
+                    effective_path = prepared_pair[0] if prepared_pair else f_path
+                    if not await aiopath.exists(effective_path):
+                        LOGGER.error(f"{effective_path} not exists! Continue uploading!")
                         continue
                     try:
-                        f_size = await aiopath.getsize(f_path)
+                        f_size = await aiopath.getsize(effective_path)
                         self._total_files += 1
                         if f_size == 0:
                             LOGGER.warning(f"{f_path} size is zero, skipping")
@@ -1031,8 +1045,8 @@ class TelegramUploader:
                             f"Sequential cbgram Upload [{pos}/{total_candidates}]: {file_}"
                         )
                         await self._upload_file_task(
-                            file_, f_path, dirpath, part_user_session, seq_idx,
-                            reply_anchor=anchor_msg, pre_prepared=cur_prep,
+                            file_, effective_path, dirpath, part_user_session, seq_idx,
+                            reply_anchor=anchor_msg, pre_prepared=prepared_pair,
                         )
                         seq_idx += 1
                         if self._listener.is_cancelled:

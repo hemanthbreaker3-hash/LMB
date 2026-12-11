@@ -426,6 +426,7 @@ class TaskConfig:
         self.pm_msg = None
         self.file_details = {}
         self.mode = tuple()
+        self._post_dl_started = False
 
     def _set_mode_engine(self):
         if self.is_nzb and self.link and "/getnzb/api/" in self.link:
@@ -455,6 +456,16 @@ class TaskConfig:
         in_mode = f"#{'Seedr' if self.is_seedr else 'Mega' if self.is_mega else 'qBit' if self.is_qbit else 'SABnzbd' if self.is_nzb else 'JDown' if self.is_jd else 'RCloneDL' if self.is_rclone else 'ytdlp' if self.is_ytdlp else 'GDrive' if (self.is_clone or self.is_gdrive) else 'Aria2' if (self.source_url and self.source_url != self.message.link) else 'TgMedia'}"
 
         self.mode = (in_mode, out_mode)
+
+    def _ensure_mode(self):
+        if not isinstance(getattr(self, 'mode', None), (tuple, list)) or len(self.mode) < 2:
+            try:
+                self._set_mode_engine()
+            except Exception:
+                in_m = '#Leech' if getattr(self, 'is_leech', False) else '#Direct'
+                out_m = '#Leech' if getattr(self, 'is_leech', False) else '#Mirror'
+                self.mode = (in_m, out_m)
+        return self.mode
 
     @staticmethod
     def _normalize_mt_prefix(val):

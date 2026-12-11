@@ -109,6 +109,7 @@ class OttDownloader(TaskListener):
         if args["-l"]:
             self.is_leech = True
 
+        self._set_mode_engine()
         await self.get_tag(text)
         await self.before_start()
         if self.is_cancelled:
