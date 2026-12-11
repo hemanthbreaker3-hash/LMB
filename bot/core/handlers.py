@@ -357,6 +357,23 @@ async def add_handlers():
     )
     TgClient.bot.add_handler(
         MessageHandler(
+            ott_mirror,
+            filters=command(BotCommands.OttCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            ott_leech,
+            filters=command(BotCommands.OttLeechCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        CallbackQueryHandler(ott_callback, filters=regex("^ott "))
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
             socialdl,
             filters=command(BotCommands.SocialdlCommand, case_sensitive=False)
             & CustomFilters.authorized,

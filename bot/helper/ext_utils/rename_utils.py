@@ -1,34 +1,44 @@
 import re
 from os import path as ospath
 
+_B_START = r"(?<![A-Za-z0-9])"
+_B_END = r"(?![A-Za-z0-9])"
+
 _QUALITY_REGEX = re.compile(
-    r"(?<![A-Za-z0-9])(4320p|2160p|1440p|1080p|720p|576p|540p|480p|360p|240p|4k|uhd|fhd|hd|bluray|blu-ray|web-dl|webdl|webrip|hdtv|dvdrip|hdrip|brrip|remux)(?![A-Za-z0-9])",
+    rf"{_B_START}(4320p|2160p|1440p|1080p|720p|576p|540p|480p|360p|240p|4k|uhd|fhd|hd|bluray|blu-ray|web-dl|web_dl|webdl|webrip|web-rip|hdtv|dvdrip|hdrip|brrip|remux){_B_END}",
     re.IGNORECASE,
 )
-_RESOLUTION_REGEX = re.compile(r"(?<![A-Za-z0-9])(4320p|2160p|1440p|1080p|720p|576p|540p|480p|360p|240p|4k)(?![A-Za-z0-9])", re.IGNORECASE)
-_SEASON_REGEX = re.compile(
-    r"\b(S\d+|Season\s*\d+|\d+st\s*Season|\d+nd\s*Season|\d+rd\s*Season|\d+th\s*Season)\b",
-    re.IGNORECASE,
-)
-_EPISODE_REGEX = re.compile(
-    r"\b(E\d+|EP\d+|Episode\s*\d+|E[P]?\d+)\b",
+_RESOLUTION_REGEX = re.compile(
+    rf"{_B_START}(4320p|2160p|1440p|1080p|720p|576p|540p|480p|360p|240p|4k){_B_END}",
     re.IGNORECASE,
 )
 _SEASON_EPISODE_REGEX = re.compile(
-    r"\bS(\d+)E(\d+)\b|\b(\d+)x(\d+)\b",
+    rf"{_B_START}(?:S(\d{{1,2}})[ ._-]*E[Pp]?(\d{{1,3}})|Season[ ._-]*(\d{{1,2}})[ ._-]*(?:Episode|Ep|E)[ ._-]*(\d{{1,3}})|(\d{{1,2}})x(\d{{1,3}})){_B_END}",
+    re.IGNORECASE,
+)
+_SEASON_REGEX = re.compile(
+    rf"{_B_START}(?:S(\d{{1,2}})|Season[ ._-]*(\d{{1,2}})|(\d{{1,2}})(?:st|nd|rd|th)[ ._-]*Season){_B_END}",
+    re.IGNORECASE,
+)
+_EPISODE_REGEX = re.compile(
+    rf"{_B_START}(?:EP?[ ._-]*(\d{{1,3}})|Episode[ ._-]*(\d{{1,3}})){_B_END}",
     re.IGNORECASE,
 )
 _CODEC_REGEX = re.compile(
-    r"\b(x264|x265|h264|h265|hevc|av1|vp9|10bit|8bit|12bit|hdr10\+|hdr10|hdr|dv|dolby\s*vision)\b",
+    rf"{_B_START}(x264|x265|h\.?264|h\.?265|hevc|av1|vp9|10bit|8bit|12bit|hdr10\+|hdr10|hdr|dv|dolby[ ._-]*vision){_B_END}",
     re.IGNORECASE,
 )
 _AUDIO_REGEX = re.compile(
-    r"\b(aac|ac3|eac3|dts-hd|dts|truehd|atmos|flac|mp3|opus|2\.0|5\.1|7\.1|dual\s*audio|multi\s*audio|multi)\b",
+    rf"{_B_START}(aac|ac3|eac3|ddp5\.?1|dd5\.?1|dd\+|dts-hd|dts|truehd|atmos|flac|mp3|opus|2\.0|5\.1|7\.1|dual[ ._-]*audio|multi[ ._-]*audio|multi){_B_END}",
     re.IGNORECASE,
 )
-_YEAR_REGEX = re.compile(r"\b(19\d\d|20\d\d)\b")
+_YEAR_REGEX = re.compile(rf"{_B_START}((?:19|20)\d{{2}}){_B_END}")
 _LANGUAGE_REGEX = re.compile(
-    r"\b(hindi|english|tamil|telugu|japanese|korean|spanish|french|german|multi|dual|esub|msub|sub)\b",
+    rf"{_B_START}(hindi|english|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|gujarati|odia|japanese|korean|chinese|spanish|french|german|italian|portuguese|russian|arabic|turkish|multi|dual|esub|msub|sub){_B_END}",
+    re.IGNORECASE,
+)
+_RELEASE_NOISE_REGEX = re.compile(
+    rf"{_B_START}(dsnp|amzn|nf|hmax|hotstar|jiohotstar|jc|jiocinema|zee5|sonyliv|voot|mx|mxplayer|cr|crunchyroll|web|dl|rip|bluray|blu-ray|hdrip|brrip|remux|esub|msub|sub|subs|multi|dual|audio|part|size|gb|mb|mkv|mp4|avi|webm|ddp|aac|ac3|eac3|season|episode|ep){_B_END}",
     re.IGNORECASE,
 )
 
@@ -40,6 +50,7 @@ def _quality_from_details(details):
     keys = ("height", "video_height", "videoHeight", "width", "video_width",
             "resolution", "quality", "video", "streams", "metadata")
     values = []
+
     def visit(obj, depth=0):
         if depth > 5:
             return
@@ -55,6 +66,7 @@ def _quality_from_details(details):
         elif isinstance(obj, (list, tuple)):
             for value in obj:
                 visit(value, depth + 1)
+
     visit(details)
     heights = []
     for key, value in values:
@@ -110,26 +122,26 @@ def extract_media_metadata(filename: str, caption: str = "", file_details: dict 
     # 1. Season & Episode
     se_match = _SEASON_EPISODE_REGEX.search(combined_text)
     if se_match:
-        if se_match.group(1) and se_match.group(2):
-            metadata["SEASON"] = f"S{int(se_match.group(1)):02d}"
-            metadata["EPISODE"] = f"E{int(se_match.group(2)):02d}"
-        elif se_match.group(3) and se_match.group(4):
-            metadata["SEASON"] = f"S{int(se_match.group(3)):02d}"
-            metadata["EPISODE"] = f"E{int(se_match.group(4)):02d}"
+        s_num = se_match.group(1) or se_match.group(3) or se_match.group(5)
+        e_num = se_match.group(2) or se_match.group(4) or se_match.group(6)
+        if s_num is not None:
+            metadata["SEASON"] = f"S{int(s_num):02d}"
+        if e_num is not None:
+            metadata["EPISODE"] = f"E{int(e_num):02d}"
 
     if not metadata["SEASON"]:
         s_match = _SEASON_REGEX.search(combined_text)
         if s_match:
-            s_str = s_match.group(1)
-            num = re.search(r"\d+", s_str)
-            metadata["SEASON"] = f"S{int(num.group()):02d}" if num else s_str
+            s_num = s_match.group(1) or s_match.group(2) or s_match.group(3)
+            if s_num:
+                metadata["SEASON"] = f"S{int(s_num):02d}"
 
     if not metadata["EPISODE"]:
         e_match = _EPISODE_REGEX.search(combined_text)
         if e_match:
-            e_str = e_match.group(1)
-            num = re.search(r"\d+", e_str)
-            metadata["EPISODE"] = f"E{int(num.group()):02d}" if num else e_str
+            e_num = e_match.group(1) or e_match.group(2)
+            if e_num:
+                metadata["EPISODE"] = f"E{int(e_num):02d}"
 
     # 2. Quality
     q_match = _RESOLUTION_REGEX.search(combined_text) or _QUALITY_REGEX.search(combined_text)
@@ -153,10 +165,23 @@ def extract_media_metadata(filename: str, caption: str = "", file_details: dict 
     if y_match:
         metadata["YEAR"] = y_match.group(1)
 
-    # 6. Language
-    l_match = _LANGUAGE_REGEX.search(combined_text)
-    if l_match:
-        metadata["LANGUAGE"] = l_match.group(1)
+    # 6. Languages (collect all unique matches in order)
+    langs_found = []
+    seen_langs = set()
+    for m in _LANGUAGE_REGEX.finditer(combined_text):
+        tok = m.group(1).strip()
+        low = tok.lower()
+        if low in ("multi", "dual", "esub", "msub", "sub"):
+            continue
+        if low not in seen_langs:
+            seen_langs.add(low)
+            langs_found.append(tok.capitalize())
+    if langs_found:
+        metadata["LANGUAGE"] = ", ".join(langs_found)
+    else:
+        l_match = _LANGUAGE_REGEX.search(combined_text)
+        if l_match:
+            metadata["LANGUAGE"] = l_match.group(1)
 
     # Languages from caption details if present
     if "Languages:" in caption or "🌐 Languages:" in caption:
@@ -187,7 +212,6 @@ def _detect_title(filename: str, caption: str, metadata: dict) -> str:
     sources = []
     if caption:
         first_line = caption.split("\n")[0].strip()
-        # Clean extension if present in caption line
         if ospath.splitext(first_line)[1]:
             first_line = ospath.splitext(first_line)[0]
         sources.append(first_line)
@@ -196,41 +220,46 @@ def _detect_title(filename: str, caption: str, metadata: dict) -> str:
     sources.append(base_name)
 
     for source in sources:
-        cleaned = re.sub(r"[^\w\s\-\.\'\"]", " ", source)
-        segments = [s.strip() for s in re.split(r"[\-|]", cleaned) if s.strip()]
+        # Normalize underscores and dots used as word separators before parsing
+        normalized = re.sub(r"[_]+", " ", source)
+        cleaned = re.sub(r"[^\w\s\-\.\'\"]", " ", normalized)
+        segments = [s.strip() for s in re.split(r"[|]", cleaned) if s.strip()]
 
         best_candidate = None
         best_score = -1
 
         for seg in segments:
-            words = seg.split()
+            # Split on spaces or dots (while preserving short acronyms/words)
+            tokens = re.split(r"[\s.]+", seg)
             valid_words = []
-            for w in words:
+            for w in tokens:
                 w_clean = w.strip(".-_")
                 if not w_clean:
                     continue
                 if (_QUALITY_REGEX.fullmatch(w_clean) or
+                    _SEASON_EPISODE_REGEX.fullmatch(w_clean) or
                     _SEASON_REGEX.fullmatch(w_clean) or
                     _EPISODE_REGEX.fullmatch(w_clean) or
                     _CODEC_REGEX.fullmatch(w_clean) or
                     _AUDIO_REGEX.fullmatch(w_clean) or
                     _YEAR_REGEX.fullmatch(w_clean) or
                     _LANGUAGE_REGEX.fullmatch(w_clean) or
-                    re.fullmatch(r"S\d+E\d+", w_clean, re.I) or
-                    re.fullmatch(r"\d+x\d+", w_clean, re.I) or
-                    w_clean.lower() in ("bluray", "blu-ray", "esub", "msub", "multi", "audio", "part", "size", "gb", "mb", "mkv", "mp4", "avi", "webm")):
+                    _RELEASE_NOISE_REGEX.fullmatch(w_clean)):
+                    # Stop collecting title words once we hit release/season/year tags after at least 1 title word
+                    if valid_words:
+                        break
                     continue
                 valid_words.append(w_clean)
 
             candidate_title = " ".join(valid_words).strip(" -_")
-            if len(candidate_title) > 2:
+            if len(candidate_title) > 1:
                 score = len(candidate_title)
                 if score > best_score:
                     best_score = score
                     best_candidate = candidate_title
 
         if best_candidate:
-            best_candidate = re.sub(r"\bS\d+\b|\bE\d+\b", "", best_candidate, flags=re.I).strip(" -_")
+            best_candidate = re.sub(rf"{_B_START}(?:S\d+|EP?\d+){_B_END}", "", best_candidate, flags=re.I).strip(" -_")
             if best_candidate:
                 return best_candidate
 
@@ -267,5 +296,5 @@ def format_auto_rename(format_template: str, metadata: dict) -> str:
         suffix = "." + original_ext
         if not formatted.lower().endswith(suffix.lower()):
             existing_ext = ospath.splitext(formatted)[1]
-            formatted = ospath.splitext(formatted)[0] + suffix if existing_ext else formatted + suffix
+            formatted = (ospath.splitext(formatted)[0].rstrip() if existing_ext else formatted.rstrip()) + suffix
     return formatted.strip(" .")

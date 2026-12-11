@@ -290,6 +290,10 @@ SOCIAL_COOKIE_PLATFORMS = {
     "terabox": ("Terabox / FreeTerabox", ("terabox.com", "terabox.app", "teraboxapp.com", "1024terabox.com", "1024tera.com", "freeterabox.com", "nephobox.com", "4funbox.com", "mirrobox.com", "momerybox.com", "gibibox.com", "goaibox.com", "terasharelink.com", "teraboxlink.com", "teraboxshare.com", "terafileshare.com", "terabox.club")),
     "reddit": ("Reddit", ("reddit.com",)),
     "crunchyroll": ("Crunchyroll", ("crunchyroll.com",)),
+    "jiohotstar": ("JioHotstar", ("hotstar.com", "jiohotstar.com", "jiocinema.com")),
+    "primevideo": ("Prime Video", ("primevideo.com", "amazon.com", "amazon.in", "amazon.co.uk")),
+    "mxplayer": ("MX Player OTT", ("mxplayer.in",)),
+    "vootkids": ("Voot Kids", ("vootkids.com", "voot.com")),
     "generic": ("Generic Social", ()),
 }
 

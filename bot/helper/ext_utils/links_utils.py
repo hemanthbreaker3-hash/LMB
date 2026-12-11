@@ -166,3 +166,22 @@ def is_crunchyroll_link(url: str):
             str(url or ""),
         )
     )
+
+
+def detect_ott_platform(url: str) -> str:
+    u = str(url or "").strip()
+    if not u:
+        return ""
+    if re_match(r"https?://(?:www\.)?(?:jiohotstar\.com|hotstar\.com|jiocinema\.com)/", u):
+        return "jiohotstar"
+    if re_match(r"https?://(?:www\.)?(?:primevideo\.com|amazon\.(?:com|in|co\.uk)/gp/video)/", u):
+        return "primevideo"
+    if re_match(r"https?://(?:www\.)?mxplayer\.in/", u):
+        return "mxplayer"
+    if re_match(r"https?://(?:www\.)?(?:vootkids\.com|voot\.com)/", u):
+        return "vootkids"
+    return ""
+
+
+def is_ott_link(url: str) -> bool:
+    return bool(detect_ott_platform(url))

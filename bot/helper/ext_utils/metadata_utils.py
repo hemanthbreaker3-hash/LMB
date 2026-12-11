@@ -19,7 +19,7 @@ class MetadataProcessor:
         "website",
     }
     _year_pattern = re_compile(r"\b(?:19|20)\d{2}\b")
-    _season_episode_pattern = re_compile(r"(?i)(?:^|[ ._-])S(\d{1,2})[ ._-]*E(\d{1,3})(?:$|[ ._-])")
+    _season_episode_pattern = re_compile(r"(?i)(?<![A-Za-z0-9])(?:S(\d{1,2})[ ._-]*E[Pp]?(\d{1,3})|Season[ ._-]*(\d{1,2})[ ._-]*(?:Episode|Ep|E)[ ._-]*(\d{1,3})|(\d{1,2})x(\d{1,3}))(?![A-Za-z0-9])")
     _sanitize_pattern = re_compile(r'[<>:"/\\?*]')
 
     def __init__(self):
@@ -110,7 +110,9 @@ class MetadataProcessor:
             self.vars["year"] = years[-1]
         season_episode = self._season_episode_pattern.search(bname)
         if season_episode:
-            self.vars["season"], self.vars["episode"] = season_episode.groups()
+            g = season_episode.groups()
+            self.vars["season"] = g[0] or g[2] or g[4] or ""
+            self.vars["episode"] = g[1] or g[3] or g[5] or ""
 
     @staticmethod
     def parse_string(metadata_str):

@@ -467,6 +467,10 @@ def get_help_string():
             help_lines.append(f"<b>{cmd_str}</b>: Search or mirror Crunchyroll anime.")
         elif key == "CrunchyrollLeech":
             help_lines.append(f"<b>{cmd_str}</b>: Search or leech Crunchyroll anime to Telegram.")
+        elif key == "Ott":
+            help_lines.append(f"<b>{cmd_str}</b>: Mirror JioHotstar, Prime Video, MX Player OTT, or Voot Kids.")
+        elif key == "OttLeech":
+            help_lines.append(f"<b>{cmd_str}</b>: Leech JioHotstar, Prime Video, MX Player OTT, or Voot Kids to Telegram.")
         elif key == "Clone":
             help_lines.append(
                 f"<b>{cmd_str}</b> [drive_url]: Copy files/folders in Google Drive."

@@ -24,6 +24,8 @@ class BotCommands:
         "GallerydlLeech": ["gallerydlleech", "gdlleech"],
         "Crunchyroll": ["crunchy", "cr"],
         "CrunchyrollLeech": ["crunchyleech", "crl", "crleech"],
+        "Ott": ["ott", "jiohotstar", "hotstar", "prime", "primevideo", "mx", "mxplayer", "vootkids", "voot"],
+        "OttLeech": ["ottleech", "ottl", "jiohotstarleech", "hotstarleech", "primeleech", "mxleech", "vootkidsleech"],
         "NzbLeech": ["nzbleech", "nl"],
         "SeedrLink": ["seedrlink", "slink", "srlink"],
         "Clone": ["clone", "cl"],

@@ -28,6 +28,7 @@ from ..helper.ext_utils.status_utils import (
 from ..helper.ext_utils.exceptions import DirectDownloadLinkException
 from ..helper.ext_utils.links_utils import (
     is_crunchyroll_link,
+    is_ott_link,
     is_tldv_link,
     is_gdrive_id,
     is_gdrive_link,
@@ -1144,6 +1145,9 @@ class Mirror(TaskListener):
         elif is_crunchyroll_link(self.link) and not Config.DISABLE_CRUNCHYROLL:
             from .crunchyroll import Crunchyroll
             await Crunchyroll(self.client, self.message, is_leech=self.is_leech).new_event()
+        elif is_ott_link(self.link):
+            from .ott_dl import OttDownloader
+            await OttDownloader(self.client, self.message, is_leech=self.is_leech).new_event()
         elif is_tldv_link(self.link):
             await add_tldv_download(self, path, headers)
         else:
