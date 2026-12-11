@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Track Manager · Web Sync Editor</title>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/movi-player/dist/element.js"></script>
+  <style>
+    :root {
+      --bg: #060913;
+      --card: rgba(15, 22, 41, 0.88);
+      --card2: #121a30;
+      --border: rgba(130, 165, 255, 0.16);
+      --border-strong: rgba(130, 165, 255, 0.34);
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --accent: #3d87ff;
+      --accent2: #22d3ee;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #142244, var(--bg) 60%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 14px;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 12px;
+    }
+    h1 { font-size: 1.12rem; margin: 0; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      font-size: 0.72rem; padding: 3px 8px; border-radius: 999px;
+      background: rgba(61,135,255,.18); color: #bfdbfe; border: 1px solid rgba(61,135,255,.4);
+    }
+    .badge-added {
+      font-size: 0.68rem; padding: 2px 6px; border-radius: 999px;
+      background: rgba(16,185,129,.2); color: #6ee7b7; border: 1px solid rgba(16,185,129,.4);
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px; margin-bottom: 12px;
+      box-shadow: 0 12px 34px rgba(0,0,0,.42);
+      backdrop-filter: blur(14px);
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    select, input[type="number"], input[type="text"], input[type="url"] {
+      background: var(--card2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 0.88rem;
+    }
+    select { flex: 1; min-width: 180px; }
+    .player-box {
+      position: relative; background: #020307; border-radius: 14px; overflow: hidden;
+      border: 1px solid var(--border-strong); padding: 0;
+    }
+    .stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      max-height: 68vh;
+      background: #020307;
+      overflow: hidden;
+    }
+    movi-player {
+      width: 100%;
+      height: 100%;
+      display: block;
+      --movi-accent: #3d87ff;
+      --movi-bg: #020307;
+    }
+    .sub-overlay {
+      position: absolute; left: 6%; right: 6%; bottom: 60px;
+      text-align: center; pointer-events: none; z-index: 20;
+      font-size: 1.05rem; font-weight: 600; line-height: 1.35;
+      color: #fff; text-shadow: 0 2px 6px #000, 0 0 3px #000;
+    }
+    .sub-overlay span {
+      background: rgba(0,0,0,0.72); padding: 3px 9px; border-radius: 6px;
+      display: inline-block; white-space: pre-wrap;
+    }
+    .player-controls {
+      display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+      padding: 10px 12px; background: var(--card2); border-top: 1px solid var(--border);
+    }
+    .section-title {
+      font-size: 0.96rem; font-weight: 700; margin: 0 0 10px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .track-bars { display: flex; flex-direction: column; gap: 10px; }
+    .track-bar {
+      background: var(--card2); border: 1px solid var(--border);
+      border-radius: 11px; padding: 10px 12px;
+    }
+    .track-bar.active { border-color: var(--accent2); box-shadow: 0 0 0 1px rgba(34,211,238,.25); }
+    .track-bar-top {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; flex-wrap: wrap; margin-bottom: 6px;
+    }
+    .track-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.9rem; }
+    .ms-val { color: var(--accent2); font-family: ui-monospace, monospace; font-size: 0.86rem; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 6px; }
+    .nudges { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+    button {
+      background: #1a243d; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; font-size: 0.82rem; cursor: pointer;
+      transition: .15s ease;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); background: #223052; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); font-weight: 600; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #2a75f3; }
+    .btn-ok { background: var(--ok); border-color: var(--ok); color: #052e16; font-weight: 700; padding: 8px 16px; font-size: 0.9rem; }
+    .btn-ok:hover:not(:disabled) { filter: brightness(1.08); }
+    .btn-active { background: rgba(34,211,238,.2); border-color: var(--accent2); color: #cffafe; }
+    .status-bar {
+      padding: 10px 12px; border-radius: 10px; font-size: 0.88rem; display: none; margin-bottom: 12px;
+    }
+    .status-bar.ok { display: block; background: rgba(16,185,129,.16); border: 1px solid rgba(16,185,129,.4); color: #a7f3d0; }
+    .status-bar.err { display: block; background: rgba(239,68,68,.16); border: 1px solid rgba(239,68,68,.4); color: #fecaca; }
+    .hint { font-size: 0.78rem; color: var(--muted); margin-top: 6px; }
+    .add-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 8px; }
+    .field label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+    .field input, .field select { width: 100%; }
+    .save-footer {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🎛️ Track Manager · Web Sync Editor <span class="badge">Live Multi-Track Sync</span></h1>
+      <div class="row">
+        <button id="btnSaveTop" class="btn-ok" onclick="saveAndStartBot()">💾 Save &amp; Start Upload</button>
+      </div>
+    </header>
+
+    <div id="statusBar" class="status-bar"></div>
+
+    <div class="card">
+      <div class="row">
+        <label for="fileSelect" style="font-size:0.86rem;color:var(--muted);">File:</label>
+        <select id="fileSelect"></select>
+        <button id="btnLoadPreview">🔄 Reload Video</button>
+      </div>
+      <div class="hint">Positive (+) delays a track (plays later). Negative (−) advances a track (plays earlier).</div>
+    </div>
+
+    <!-- Video Player -->
+    <div class="card player-box">
+      <div class="stage">
+        <movi-player id="videoEl" controls playsinline preload="auto" crossorigin="anonymous"></movi-player>
+        <div id="subOverlay" class="sub-overlay"></div>
+      </div>
+      <audio id="audioEl" preload="auto"></audio>
+      <div class="player-controls">
+        <button onclick="togglePlay()">⏯️ Play / Pause</button>
+        <button onclick="seekBy(-5)">⏪ -5s</button>
+        <button onclick="seekBy(-1)">◀️ -1s</button>
+        <button onclick="seekBy(1)">+1s ▶️</button>
+        <button onclick="seekBy(5)">+5s ⏩</button>
+        <span id="timeLabel" style="font-family:monospace;font-size:0.84rem;color:var(--accent2);">00:00.0</span>
+        <label style="font-size:0.82rem;margin-left:auto;display:flex;align-items:center;gap:6px;">
+          <input id="chkExtAudio" type="checkbox" checked /> Preview selected audio bar
+        </label>
+      </div>
+    </div>
+
+    <!-- Audio Track Bars directly below player -->
+    <div class="card">
+      <div class="section-title">
+        <span>🎵 Audio Track Bars (Adjust &amp; Play Live)</span>
+        <span id="audCount" style="font-size:0.8rem;color:var(--muted);">0 tracks</span>
+      </div>
+      <div id="audioTracksList" class="track-bars"></div>
+    </div>
+
+    <!-- Subtitle Track Bars directly below audio bars -->
+    <div class="card">
+      <div class="section-title">
+        <span>💬 Subtitle Track Bars (Adjust &amp; Check Live)</span>
+        <span id="subCount" style="font-size:0.8rem;color:var(--muted);">0 tracks</span>
+      </div>
+      <div id="subTracksList" class="track-bars"></div>
+    </div>
+
+    <!-- Add Audio or Subtitle Track (Internal Storage or Download Link) -->
+    <div class="card">
+      <div class="section-title">
+        <span>➕ Add Audio or Subtitle Track</span>
+        <span style="font-size:0.78rem;color:var(--muted);">Internal Storage or Download URL</span>
+      </div>
+      <div class="add-grid">
+        <div class="field">
+          <label>Track Type</label>
+          <select id="addKind">
+            <option value="audio">🎵 Audio Track</option>
+            <option value="sub">💬 Subtitle Track</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Source</label>
+          <select id="addSource" onchange="toggleAddSource()">
+            <option value="file">📁 Internal Storage (Upload File)</option>
+            <option value="url">🔗 Download Link (Paste URL)</option>
+          </select>
+        </div>
+        <div class="field" id="addFileWrap">
+          <label>Choose File from Storage</label>
+          <input id="addFileInput" type="file" accept=".mp3,.aac,.m4a,.opus,.ogg,.flac,.wav,.ac3,.eac3,.dts,.mka,.srt,.vtt,.ass,.ssa,.sub" />
+        </div>
+        <div class="field" id="addUrlWrap" style="display:none;">
+          <label>Paste Direct Download Link</label>
+          <input id="addUrlInput" type="url" placeholder="https://example.com/track.srt or .m4a" />
+        </div>
+      </div>
+
+      <div class="add-grid" style="margin-top:10px;">
+        <div class="field">
+          <label>Language Name (Required — e.g. Telugu, English, Hindi, Japanese) *</label>
+          <input id="addLangInput" type="text" placeholder="Enter language name (required)..." />
+        </div>
+        <div class="field">
+          <label>Track Title (Optional)</label>
+          <input id="addTitleInput" type="text" placeholder="e.g. Official Dub / Signs &amp; Songs" />
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px;justify-content:space-between;">
+        <span id="addValidationHint" class="hint" style="margin:0;color:var(--warn);">
+          Select a file or paste a link, then enter a language name to enable OK.
+        </span>
+        <button id="btnAddTrack" class="btn-ok" disabled>✅ OK — Add Track</button>
+      </div>
+    </div>
+
+    <!-- Bottom Save Bar -->
+    <div class="card save-footer">
+      <div>
+        <strong>Ready to finish?</strong>
+        <div class="hint" style="margin-top:2px;">Clicking Save automatically starts remuxing &amp; uploading in Telegram.</div>
+      </div>
+      <button id="btnSaveBottom" class="btn-ok" onclick="saveAndStartBot()">💾 Save &amp; Start Upload</button>
+    </div>
+  </div>
+
+  <script>
+    const qs = new URLSearchParams(location.search);
+    const MID = qs.get("mid") || "";
+    const TOKEN = qs.get("token") || "";
+
+    let sessionData = null;
+    let curFileIdx = 0;
+    let curAudPos = 0;
+    let curSubPos = 0;
+    let cues = [];
+
+    const videoEl = document.getElementById("videoEl");
+    const audioEl = document.getElementById("audioEl");
+    const subOverlay = document.getElementById("subOverlay");
+    const chkExtAudio = document.getElementById("chkExtAudio");
+
+    function escHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    function applyPlayerMuteState() {
+      const mutePlayer = Boolean(chkExtAudio.checked);
+      try {
+        videoEl.muted = mutePlayer;
+        videoEl.volume = mutePlayer ? 0 : 1;
+        if (videoEl.shadowRoot) {
+          videoEl.shadowRoot.querySelectorAll("video, audio").forEach((m) => {
+            m.muted = mutePlayer;
+            m.volume = mutePlayer ? 0 : 1;
+          });
+        }
+      } catch (_) {}
+    }
+
+    function scrubPlayerBranding() {
+      try {
+        if (!videoEl || !videoEl.shadowRoot) return;
+        const walker = document.createTreeWalker(videoEl.shadowRoot, NodeFilter.SHOW_TEXT, null, false);
+        let n;
+        while ((n = walker.nextNode())) {
+          if (/movi[\s_-]?player/i.test(n.nodeValue)) {
+            n.nodeValue = n.nodeValue.replace(/movi[\s_-]?player/gi, "LMB");
+          }
+        }
+        videoEl.shadowRoot.querySelectorAll("[title],[aria-label]").forEach((node) => {
+          ["title", "aria-label"].forEach((attr) => {
+            const v = node.getAttribute(attr);
+            if (v && /movi[\s_-]?player/i.test(v)) {
+              node.setAttribute(attr, v.replace(/movi[\s_-]?player/gi, "LMB"));
+            }
+          });
+        });
+      } catch (_) {}
+    }
+
+    function showStatus(msg, ok = true) {
+      const el = document.getElementById("statusBar");
+      el.textContent = msg;
+      el.className = "status-bar " + (ok ? "ok" : "err");
+    }
+
+    function curFile() {
+      return (sessionData && sessionData.files && sessionData.files[curFileIdx]) || null;
+    }
+
+    function fmtTime(sec) {
+      if (!isFinite(sec)) return "00:00.0";
+      const m = Math.floor(sec / 60);
+      const s = (sec % 60).toFixed(1).padStart(4, "0");
+      return `${String(m).padStart(2, "0")}:${s}`;
+    }
+
+    function togglePlay() {
+      if (videoEl.paused) {
+        try { videoEl.play(); } catch (_) {}
+      } else {
+        try { videoEl.pause(); } catch (_) {}
+      }
+    }
+
+    function seekBy(delta) {
+      try {
+        videoEl.currentTime = Math.max(0, (Number(videoEl.currentTime) || 0) + delta);
+      } catch (_) {}
+    }
+
+    function parseTime(ts) {
+      const parts = ts.trim().replace(",", ".").split(":");
+      if (parts.length === 3) return (+parts[0]) * 3600 + (+parts[1]) * 60 + parseFloat(parts[2]);
+      if (parts.length === 2) return (+parts[0]) * 60 + parseFloat(parts[1]);
+      return parseFloat(parts[0]) || 0;
+    }
+
+    function parseVTT(text) {
+      const out = [];
+      const blocks = text.replace(/\r\n/g, "\n").split(/\n{2,}/);
+      for (const b of blocks) {
+        const lines = b.split("\n").filter(Boolean);
+        const arrowIdx = lines.findIndex(l => l.includes("-->"));
+        if (arrowIdx === -1) continue;
+        const [a, c] = lines[arrowIdx].split("-->");
+        const start = parseTime(a);
+        const end = parseTime((c || "").trim().split(/\s+/)[0]);
+        const txt = lines.slice(arrowIdx + 1).join("\n").replace(/<[^>]+>/g, "");
+        if (!isNaN(start) && !isNaN(end) && txt.trim()) out.push({ start, end, text: txt });
+      }
+      return out;
+    }
+
+    function renderTrackBars() {
+      const f = curFile();
+      if (!f) return;
+
+      const audBox = document.getElementById("audioTracksList");
+      document.getElementById("audCount").textContent = `${f.audio_tracks.length} track(s)`;
+      audBox.innerHTML = f.audio_tracks.length ? "" : '<div class="hint">No audio tracks</div>';
+      f.audio_tracks.forEach((t, pos) => {
+        const sel = f.selected_audio.includes(pos);
+        const d = t.delay_ms || 0;
+        const isAct = pos === curAudPos;
+        const bar = document.createElement("div");
+        bar.className = "track-bar" + (isAct ? " active" : "");
+        const titleHtml = t.title ? " — " + escHtml(t.title) : "";
+        bar.innerHTML = `
+          <div class="track-bar-top">
+            <label class="track-name">
+              <input type="checkbox" ${sel ? "checked" : ""} onchange="toggleTrack('aud', ${pos}, this.checked)" />
+              <span>#${pos + 1} ${escHtml(t.short_lang)}${titleHtml}</span>
+              ${t.external ? '<span class="badge-added">Added</span>' : ''}
+            </label>
+            <div class="row">
+              <span id="audMs_${pos}" class="ms-val">${d >= 0 ? "+" : ""}${d} ms</span>
+              <button class="${isAct ? "btn-active" : ""}" onclick="playAudioBar(${pos})">${isAct ? "🔊 Playing" : "▶️ Play"}</button>
+            </div>
+          </div>
+          <input id="audRange_${pos}" type="range" min="-10000" max="10000" step="50" value="${Math.max(-10000, Math.min(10000, d))}" oninput="setTrackDelay('aud', ${pos}, this.value)" />
+          <div class="nudges">
+            <input id="audNum_${pos}" type="number" step="50" value="${d}" style="width:92px" onchange="setTrackDelay('aud', ${pos}, this.value)" />
+            <button onclick="nudgeTrack('aud', ${pos}, -1000)">-1s</button>
+            <button onclick="nudgeTrack('aud', ${pos}, -500)">-500ms</button>
+            <button onclick="nudgeTrack('aud', ${pos}, -100)">-100ms</button>
+            <button onclick="setTrackDelay('aud', ${pos}, 0)">0</button>
+            <button onclick="nudgeTrack('aud', ${pos}, 100)">+100ms</button>
+            <button onclick="nudgeTrack('aud', ${pos}, 500)">+500ms</button>
+            <button onclick="nudgeTrack('aud', ${pos}, 1000)">+1s</button>
+          </div>
+        `;
+        audBox.appendChild(bar);
+      });
+
+      const subBox = document.getElementById("subTracksList");
+      document.getElementById("subCount").textContent = `${f.sub_tracks.length} track(s)`;
+      subBox.innerHTML = f.sub_tracks.length ? "" : '<div class="hint">No subtitle tracks</div>';
+      f.sub_tracks.forEach((t, pos) => {
+        const sel = f.selected_sub.includes(pos);
+        const d = t.delay_ms || 0;
+        const isAct = pos === curSubPos;
+        const bar = document.createElement("div");
+        bar.className = "track-bar" + (isAct ? " active" : "");
+        const titleHtml = t.title ? " — " + escHtml(t.title) : "";
+        bar.innerHTML = `
+          <div class="track-bar-top">
+            <label class="track-name">
+              <input type="checkbox" ${sel ? "checked" : ""} onchange="toggleTrack('sub', ${pos}, this.checked)" />
+              <span>#${pos + 1} ${escHtml(t.short_lang)}${titleHtml}</span>
+              ${t.external ? '<span class="badge-added">Added</span>' : ''}
+            </label>
+            <div class="row">
+              <span id="subMs_${pos}" class="ms-val">${d >= 0 ? "+" : ""}${d} ms</span>
+              <button class="${isAct ? "btn-active" : ""}" onclick="previewSubBar(${pos})">${isAct ? "💬 Active" : "👁️ Preview"}</button>
+            </div>
+          </div>
+          <input id="subRange_${pos}" type="range" min="-10000" max="10000" step="50" value="${Math.max(-10000, Math.min(10000, d))}" oninput="setTrackDelay('sub', ${pos}, this.value)" />
+          <div class="nudges">
+            <input id="subNum_${pos}" type="number" step="50" value="${d}" style="width:92px" onchange="setTrackDelay('sub', ${pos}, this.value)" />
+            <button onclick="nudgeTrack('sub', ${pos}, -1000)">-1s</button>
+            <button onclick="nudgeTrack('sub', ${pos}, -500)">-500ms</button>
+            <button onclick="nudgeTrack('sub', ${pos}, -100)">-100ms</button>
+            <button onclick="setTrackDelay('sub', ${pos}, 0)">0</button>
+            <button onclick="nudgeTrack('sub', ${pos}, 100)">+100ms</button>
+            <button onclick="nudgeTrack('sub', ${pos}, 500)">+500ms</button>
+            <button onclick="nudgeTrack('sub', ${pos}, 1000)">+1s</button>
+          </div>
+        `;
+        subBox.appendChild(bar);
+      });
+    }
+
+    function setTrackDelay(kind, pos, val) {
+      const f = curFile();
+      if (!f) return;
+      const ms = parseInt(val || 0, 10) || 0;
+      const list = kind === "aud" ? f.audio_tracks : f.sub_tracks;
+      if (!list[pos]) return;
+      list[pos].delay_ms = ms;
+
+      const lbl = document.getElementById(`${kind}Ms_${pos}`);
+      const rng = document.getElementById(`${kind}Range_${pos}`);
+      const num = document.getElementById(`${kind}Num_${pos}`);
+      if (lbl) lbl.textContent = `${ms >= 0 ? "+" : ""}${ms} ms`;
+      if (rng) rng.value = Math.max(-10000, Math.min(10000, ms));
+      if (num) num.value = ms;
+
+      if (kind === "aud" && pos === curAudPos) syncAudioToVideo(true);
+      if (kind === "sub" && pos === curSubPos) renderSubtitleAt(Number(videoEl.currentTime) || 0);
+    }
+
+    function nudgeTrack(kind, pos, delta) {
+      const f = curFile();
+      if (!f) return;
+      const list = kind === "aud" ? f.audio_tracks : f.sub_tracks;
+      const cur = (list[pos] && list[pos].delay_ms) || 0;
+      setTrackDelay(kind, pos, cur + delta);
+    }
+
+    function toggleTrack(kind, pos, checked) {
+      const f = curFile();
+      if (!f) return;
+      const key = kind === "aud" ? "selected_audio" : "selected_sub";
+      const s = new Set(f[key]);
+      if (checked) s.add(pos); else s.delete(pos);
+      f[key] = Array.from(s).sort((a, b) => a - b);
+    }
+
+    async function playAudioBar(pos) {
+      curAudPos = pos;
+      renderTrackBars();
+      await loadAudioPreview();
+      if (videoEl.paused) {
+        try { videoEl.play(); } catch (_) {}
+      }
+    }
+
+    async function previewSubBar(pos) {
+      curSubPos = pos;
+      renderTrackBars();
+      await loadSubPreview();
+    }
+
+    async function loadAudioPreview() {
+      const f = curFile();
+      if (!f || !f.audio_tracks.length) {
+        applyPlayerMuteState();
+        return;
+      }
+      if (!chkExtAudio.checked) {
+        applyPlayerMuteState();
+        audioEl.pause();
+        return;
+      }
+      applyPlayerMuteState();
+      audioEl.src = `/api/tmsync/audio?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&file=${curFileIdx}&track=${curAudPos}`;
+      audioEl.load();
+      if (!videoEl.paused) {
+        syncAudioToVideo(true);
+        audioEl.play().catch(() => {});
+      }
+    }
+
+    async function loadSubPreview() {
+      const f = curFile();
+      cues = [];
+      subOverlay.innerHTML = "";
+      if (!f || !f.sub_tracks.length) return;
+      try {
+        const resp = await fetch(`/api/tmsync/sub?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&file=${curFileIdx}&track=${curSubPos}`);
+        if (resp.ok) cues = parseVTT(await resp.text());
+      } catch (_) {}
+      renderSubtitleAt(Number(videoEl.currentTime) || 0);
+    }
+
+    function syncAudioToVideo(forceSeek = false) {
+      if (!chkExtAudio.checked || !audioEl.src) return;
+      const f = curFile();
+      const delaySec = ((f && f.audio_tracks[curAudPos] && f.audio_tracks[curAudPos].delay_ms) || 0) / 1000;
+      const vt = Number(videoEl.currentTime) || 0;
+      const target = Math.max(0, vt - delaySec);
+      if (forceSeek || Math.abs(audioEl.currentTime - target) > 0.18) {
+        if (isFinite(target)) audioEl.currentTime = target;
+      }
+    }
+
+    function renderSubtitleAt(vt) {
+      const f = curFile();
+      const delaySec = ((f && f.sub_tracks[curSubPos] && f.sub_tracks[curSubPos].delay_ms) || 0) / 1000;
+      const active = cues.filter(c => vt >= (c.start + delaySec) && vt <= (c.end + delaySec));
+      if (!active.length) {
+        subOverlay.innerHTML = "";
+      } else {
+        subOverlay.innerHTML = `<span>${active.map(c => escHtml(c.text)).join("\n")}</span>`;
+      }
+    }
+
+    videoEl.addEventListener("loadedmetadata", applyPlayerMuteState);
+    videoEl.addEventListener("play", () => {
+      applyPlayerMuteState();
+      if (chkExtAudio.checked && audioEl.src) {
+        syncAudioToVideo(true);
+        audioEl.play().catch(() => {});
+      }
+    });
+    videoEl.addEventListener("pause", () => audioEl.pause());
+    videoEl.addEventListener("seeking", () => syncAudioToVideo(true));
+    videoEl.addEventListener("timeupdate", () => {
+      const vt = Number(videoEl.currentTime) || 0;
+      document.getElementById("timeLabel").textContent = fmtTime(vt);
+      syncAudioToVideo(false);
+      renderSubtitleAt(vt);
+    });
+    chkExtAudio.addEventListener("change", () => loadAudioPreview());
+
+    function setPlayerSource(url) {
+      const attachPlayer = () => {
+        scrubPlayerBranding();
+        try {
+          if (videoEl.shadowRoot && !videoEl._lmbObserver) {
+            videoEl._lmbObserver = new MutationObserver(scrubPlayerBranding);
+            videoEl._lmbObserver.observe(videoEl.shadowRoot, {
+              childList: true,
+              subtree: true,
+              characterData: true
+            });
+          }
+        } catch (_) {}
+        videoEl.src = url;
+        applyPlayerMuteState();
+      };
+      if (window.customElements && customElements.whenDefined) {
+        customElements.whenDefined("movi-player").then(attachPlayer).catch(attachPlayer);
+      } else {
+        attachPlayer();
+      }
+    }
+
+    setInterval(scrubPlayerBranding, 900);
+
+    async function loadPreview() {
+      setPlayerSource(`/api/tmsync/video?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&file=${curFileIdx}`);
+      await Promise.all([loadAudioPreview(), loadSubPreview()]);
+    }
+
+    document.getElementById("btnLoadPreview").addEventListener("click", loadPreview);
+    document.getElementById("fileSelect").addEventListener("change", async (e) => {
+      curFileIdx = parseInt(e.target.value, 10) || 0;
+      curAudPos = 0;
+      curSubPos = 0;
+      renderTrackBars();
+      await loadPreview();
+    });
+
+    // --- Add Track validation & upload/URL ---
+    function toggleAddSource() {
+      const src = document.getElementById("addSource").value;
+      document.getElementById("addFileWrap").style.display = src === "file" ? "block" : "none";
+      document.getElementById("addUrlWrap").style.display = src === "url" ? "block" : "none";
+      validateAddTrack();
+    }
+
+    function validateAddTrack() {
+      const src = document.getElementById("addSource").value;
+      const hasFile = src === "file" && document.getElementById("addFileInput").files.length > 0;
+      const hasUrl = src === "url" && document.getElementById("addUrlInput").value.trim().startsWith("http");
+      const lang = document.getElementById("addLangInput").value.trim();
+      const btn = document.getElementById("btnAddTrack");
+      const hint = document.getElementById("addValidationHint");
+
+      if (!hasFile && !hasUrl) {
+        btn.disabled = true;
+        hint.textContent = src === "file" ? "Choose an audio or subtitle file from storage." : "Paste a valid http/https download link.";
+        hint.style.color = "var(--warn)";
+        return;
+      }
+      if (!lang) {
+        btn.disabled = true;
+        hint.textContent = "Language name is required! Enter a language name (e.g. Telugu, English) before clicking OK.";
+        hint.style.color = "var(--err)";
+        return;
+      }
+      btn.disabled = false;
+      hint.textContent = `Ready to add track as "${lang}". Click OK to add.`;
+      hint.style.color = "var(--ok)";
+    }
+
+    document.getElementById("addFileInput").addEventListener("change", validateAddTrack);
+    document.getElementById("addUrlInput").addEventListener("input", validateAddTrack);
+    document.getElementById("addLangInput").addEventListener("input", validateAddTrack);
+
+    document.getElementById("btnAddTrack").addEventListener("click", async () => {
+      const kind = document.getElementById("addKind").value;
+      const src = document.getElementById("addSource").value;
+      const lang = document.getElementById("addLangInput").value.trim();
+      const title = document.getElementById("addTitleInput").value.trim();
+      if (!lang) return validateAddTrack();
+
+      const btn = document.getElementById("btnAddTrack");
+      btn.disabled = true;
+      btn.textContent = "⏳ Adding...";
+      try {
+        let resp;
+        if (src === "url") {
+          const url = document.getElementById("addUrlInput").value.trim();
+          resp = await fetch("/api/tmsync/add_track", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mid: MID, token: TOKEN, file: curFileIdx, kind, source: "url", url, lang, title }),
+          });
+        } else {
+          const fileObj = document.getElementById("addFileInput").files[0];
+          const q = new URLSearchParams({
+            mid: MID, token: TOKEN, file: String(curFileIdx), kind, source: "file",
+            lang, title, filename: fileObj.name || "track.bin",
+          });
+          resp = await fetch(`/api/tmsync/add_track?${q.toString()}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: fileObj,
+          });
+        }
+        const res = await resp.json();
+        if (!resp.ok) throw new Error(res.error || "Failed to add track");
+
+        sessionData.files[curFileIdx] = res.file;
+        if (kind === "audio") {
+          curAudPos = res.new_pos;
+          renderTrackBars();
+          await loadAudioPreview();
+        } else {
+          curSubPos = res.new_pos;
+          renderTrackBars();
+          await loadSubPreview();
+        }
+        document.getElementById("addFileInput").value = "";
+        document.getElementById("addUrlInput").value = "";
+        document.getElementById("addLangInput").value = "";
+        document.getElementById("addTitleInput").value = "";
+        showStatus(`Added ${kind === "audio" ? "Audio" : "Subtitle"} track (${lang})! Adjust sync below.`, true);
+      } catch (err) {
+        showStatus(err.message, false);
+      } finally {
+        btn.textContent = "✅ OK — Add Track";
+        validateAddTrack();
+      }
+    });
+
+    async function saveAndStartBot() {
+      if (!sessionData || !sessionData.files) {
+        showStatus("Session not loaded yet.", false);
+        return;
+      }
+      const btns = [document.getElementById("btnSaveTop"), document.getElementById("btnSaveBottom")];
+      btns.forEach((b) => {
+        if (b) {
+          b.disabled = true;
+          b.textContent = "⏳ Starting in Telegram...";
+        }
+      });
+      try {
+        const resp = await fetch("/api/tmsync/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mid: MID,
+            token: TOKEN,
+            apply_now: true,
+            files: sessionData.files.map((f, idx) => ({
+              idx,
+              audio_delays: f.audio_tracks.map(t => t.delay_ms || 0),
+              sub_delays: f.sub_tracks.map(t => t.delay_ms || 0),
+              selected_audio: f.selected_audio,
+              selected_sub: f.selected_sub,
+            })),
+          }),
+        });
+        const res = await resp.json();
+        if (!resp.ok) throw new Error(res.error || "Save failed");
+        btns.forEach((b) => {
+          if (b) b.textContent = "🚀 Started in Telegram";
+        });
+        showStatus("✅ Saved! Telegram bot has started the Web Sync remuxing process and upload.", true);
+      } catch (err) {
+        btns.forEach((b) => {
+          if (b) {
+            b.disabled = false;
+            b.textContent = "💾 Save & Start Upload";
+          }
+        });
+        showStatus(err.message, false);
+      }
+    }
+
+    async function init() {
+      try {
+        const resp = await fetch(`/api/tmsync/data?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}`);
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "Failed to load session");
+        sessionData = data;
+        const sel = document.getElementById("fileSelect");
+        sel.innerHTML = "";
+        data.files.forEach((f, idx) => {
+          const opt = document.createElement("option");
+          opt.value = idx;
+          opt.textContent = `${idx + 1}. ${f.name}`;
+          sel.appendChild(opt);
+        });
+        renderTrackBars();
+        await loadPreview();
+      } catch (err) {
+        showStatus(err.message, false);
+      }
+    }
+    init();
+  </script>
+</body>
+</html>

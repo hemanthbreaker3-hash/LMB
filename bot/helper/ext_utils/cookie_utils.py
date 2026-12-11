@@ -289,6 +289,7 @@ SOCIAL_COOKIE_PLATFORMS = {
     "tiktok": ("TikTok", ("tiktok.com",)),
     "terabox": ("Terabox / FreeTerabox", ("terabox.com", "terabox.app", "teraboxapp.com", "1024terabox.com", "1024tera.com", "freeterabox.com", "nephobox.com", "4funbox.com", "mirrobox.com", "momerybox.com", "gibibox.com", "goaibox.com", "terasharelink.com", "teraboxlink.com", "teraboxshare.com", "terafileshare.com", "terabox.club")),
     "reddit": ("Reddit", ("reddit.com",)),
+    "crunchyroll": ("Crunchyroll", ("crunchyroll.com",)),
     "generic": ("Generic Social", ()),
 }
 

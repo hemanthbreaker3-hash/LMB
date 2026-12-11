@@ -1,4 +1,7 @@
-from asyncio import wait_for, gather, TimeoutError as AsyncTimeoutError
+from asyncio import create_task, sleep, wait_for, gather, TimeoutError as AsyncTimeoutError
+import json
+from os import makedirs
+from secrets import token_urlsafe
 from functools import partial
 import re
 from html import escape
@@ -15,7 +18,7 @@ from pyrogram.types import CallbackQuery, Message
 from pyrogram.handlers import MessageHandler
 
 from ... import LOGGER, bot_loop, task_dict, task_dict_lock
-from ...core.config_manager import BinConfig
+from ...core.config_manager import BinConfig, Config
 from ..telegram_helper.button_build import ButtonMaker
 from .bot_utils import new_task, sync_to_async
 from .media_utils import FFMpeg, FFProgress, get_document_type
@@ -105,6 +108,142 @@ def get_short_lang(stream):
     return "Und"
 
 
+
+_TM_SYNC_DIR = "downloads/.tm_sync"
+
+
+def _web_sync_url(session):
+    base = str(getattr(Config, "BASE_URL", "") or "").strip().rstrip("/")
+    token = session.get("web_token", "")
+    mid = session.get("mid", "")
+    if base.startswith(("http://", "https://")) and token and mid:
+        return f"{base}/app/tmsync?mid={mid}&token={token}"
+    return ""
+
+
+def _write_tm_sync_file(session):
+    try:
+        makedirs(_TM_SYNC_DIR, exist_ok=True)
+        mid = session["mid"]
+        payload = {
+            "mid": mid,
+            "user_id": session["user_id"],
+            "token": session["web_token"],
+            "saved": False,
+            "apply_now": False,
+            "files": [
+                {
+                    "idx": idx,
+                    "name": f["name"],
+                    "path": f["path"],
+                    "audio_tracks": [
+                        {
+                            "index": t["index"],
+                            "short_lang": t.get("short_lang", "Und"),
+                            "full_lang": t.get("full_lang", "und"),
+                            "title": t.get("title", ""),
+                            "default": bool(t.get("default", False)),
+                            "delay_ms": int(t.get("delay_ms", 0) or 0),
+                            "external": bool(t.get("external", False)),
+                            "ext_path": t.get("ext_path", ""),
+                        }
+                        for t in f["audio_tracks"]
+                    ],
+                    "sub_tracks": [
+                        {
+                            "index": t["index"],
+                            "short_lang": t.get("short_lang", "Und"),
+                            "full_lang": t.get("full_lang", "und"),
+                            "title": t.get("title", ""),
+                            "default": bool(t.get("default", False)),
+                            "forced": bool(t.get("forced", False)),
+                            "delay_ms": int(t.get("delay_ms", 0) or 0),
+                            "external": bool(t.get("external", False)),
+                            "ext_path": t.get("ext_path", ""),
+                        }
+                        for t in f["sub_tracks"]
+                    ],
+                    "selected_audio": sorted(f["selected_audio"]),
+                    "selected_sub": sorted(f["selected_sub"]),
+                }
+                for idx, f in enumerate(session["files"])
+            ],
+        }
+        with open(ospath.join(_TM_SYNC_DIR, f"{mid}.json"), "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+    except Exception as e:
+        LOGGER.warning(f"Track Manager: failed to write web sync state: {e}")
+
+
+def _sync_from_web_file(session):
+    path = ospath.join(_TM_SYNC_DIR, f"{session['mid']}.json")
+    if not ospath.isfile(path):
+        return False
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        for wf in data.get("files", []):
+            idx = int(wf.get("idx", -1))
+            if not 0 <= idx < len(session["files"]):
+                continue
+            f = session["files"][idx]
+            for pos, wt in enumerate(wf.get("audio_tracks", [])):
+                if pos < len(f["audio_tracks"]):
+                    f["audio_tracks"][pos]["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
+                elif wt.get("external") and wt.get("ext_path"):
+                    f["audio_tracks"].append({
+                        "index": 0,
+                        "external": True,
+                        "ext_path": wt["ext_path"],
+                        "short_lang": wt.get("short_lang", "Und"),
+                        "full_lang": wt.get("full_lang", "und"),
+                        "match_lang": wt.get("full_lang", "und"),
+                        "title": wt.get("title", ""),
+                        "default": bool(wt.get("default", False)),
+                        "delay_ms": int(wt.get("delay_ms", 0) or 0),
+                        "metadata_changed": True,
+                        "disposition_changed": False,
+                    })
+                    f["audio_order"].append(len(f["audio_tracks"]) - 1)
+            for pos, wt in enumerate(wf.get("sub_tracks", [])):
+                if pos < len(f["sub_tracks"]):
+                    f["sub_tracks"][pos]["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
+                elif wt.get("external") and wt.get("ext_path"):
+                    f["sub_tracks"].append({
+                        "index": 0,
+                        "external": True,
+                        "ext_path": wt["ext_path"],
+                        "short_lang": wt.get("short_lang", "Und"),
+                        "full_lang": wt.get("full_lang", "und"),
+                        "match_lang": wt.get("full_lang", "und"),
+                        "title": wt.get("title", ""),
+                        "default": bool(wt.get("default", False)),
+                        "forced": bool(wt.get("forced", False)),
+                        "delay_ms": int(wt.get("delay_ms", 0) or 0),
+                        "metadata_changed": True,
+                        "disposition_changed": False,
+                    })
+                    f["sub_order"].append(len(f["sub_tracks"]) - 1)
+            if "selected_audio" in wf:
+                f["selected_audio"] = {int(x) for x in wf["selected_audio"] if 0 <= int(x) < len(f["audio_tracks"])}
+            if "selected_sub" in wf:
+                f["selected_sub"] = {int(x) for x in wf["selected_sub"] if 0 <= int(x) < len(f["sub_tracks"])}
+        return bool(data.get("apply_now"))
+    except Exception as e:
+        LOGGER.warning(f"Track Manager: failed to read web sync state: {e}")
+        return False
+
+
+def _cleanup_tm_sync_files(mid):
+    with suppress(Exception):
+        if ospath.isdir(_TM_SYNC_DIR):
+            from os import listdir, remove as os_remove
+            for fname in listdir(_TM_SYNC_DIR):
+                if fname == f"{mid}.json" or fname.startswith((f"cache_{mid}_", f"added_{mid}_")):
+                    with suppress(OSError):
+                        os_remove(ospath.join(_TM_SYNC_DIR, fname))
+
+
 def _track_display(track):
     lang = str(track.get("short_lang") or "Und")
     title = str(track.get("title") or "").strip()
@@ -114,6 +253,9 @@ def _track_display(track):
         flags.append("Default")
     if track.get("forced"):
         flags.append("Forced")
+    delay_ms = int(track.get("delay_ms", 0) or 0)
+    if delay_ms:
+        flags.append(f"{delay_ms:+d}ms")
     return f"{label} ({', '.join(flags)})" if flags else label
 
 
@@ -179,10 +321,15 @@ def format_tm_ui(session):
         # Main controls in default (b_cols=1)
         buttons.data_button("🔄 Apply to All", f"tmcb apply_all {mid}", position="default")
 
-        # Last row in footer (f_cols=3): Cancel (left), Select File (middle), Done (right)
+        # Last row in footer: Cancel, Select File, Done, and Web Sync in final row
         buttons.data_button("❌ Cancel", f"tmcb cancel {mid}", position="footer")
         buttons.data_button("📁 Select File", f"tmcb select_file {mid}", position="footer")
         buttons.data_button("✅ Done", f"tmcb done {mid}", position="footer")
+        sync_url = _web_sync_url(session)
+        if sync_url:
+            buttons.url_button("🎛️ Web Sync", sync_url, position="footer")
+        else:
+            buttons.data_button("🎛️ Web Sync", f"tmcb websync {mid}", position="footer")
 
         return caption, buttons.build_menu(b_cols=1, h_cols=3, f_cols=3)
 
@@ -289,6 +436,11 @@ def format_tm_ui(session):
             buttons.data_button("◀️ Back", f"tmcb back {mid}", position="footer")
 
         buttons.data_button("✅ Done", f"tmcb done {mid}", position="footer")
+        sync_url = _web_sync_url(session)
+        if sync_url:
+            buttons.url_button("🎛️ Web Sync", sync_url, position="footer")
+        else:
+            buttons.data_button("🎛️ Web Sync", f"tmcb websync {mid}", position="footer")
 
         footer_cols = 3
         return caption, buttons.build_menu(b_cols=1, fb_cols=2, f_cols=footer_cols)
@@ -524,9 +676,25 @@ async def tm_callback(client, query: CallbackQuery):
         if fut and not fut.done():
             fut.set_result(False)
 
+    elif cmd == "websync":
+        from .tunnel_monitor import apply_tunnel_url_once
+        await apply_tunnel_url_once()
+        _write_tm_sync_file(session)
+        sync_url = _web_sync_url(session)
+        if sync_url:
+            await query.answer("Web Sync link ready!")
+            caption, markup = format_tm_ui(session)
+            await edit_message(session["msg"], caption, markup)
+        else:
+            await query.answer(
+                "BASE_URL / Cloudflare Try URL is not ready yet. Ensure port & cloudflared are running.",
+                show_alert=True,
+            )
+
     elif cmd == "done":
         if session.get("pending_edit"):
             return await query.answer("Finish or cancel the metadata edit first", show_alert=True)
+        _sync_from_web_file(session)
         await query.answer("Applying track choices...")
         fut = session.get("future")
         if fut and not fut.done():
@@ -678,6 +846,7 @@ async def proceed_track_manager(listener, dl_path, gid):
     session = {
         "mid": mid,
         "user_id": user_id,
+        "web_token": token_urlsafe(12),
         "user_mention": (
             listener.message.from_user.mention(style="html")
             if listener.message.from_user
@@ -697,6 +866,7 @@ async def proceed_track_manager(listener, dl_path, gid):
     }
 
     track_manager_sessions[mid] = session
+    _write_tm_sync_file(session)
 
     caption, markup = format_tm_ui(session)
 
@@ -716,12 +886,22 @@ async def proceed_track_manager(listener, dl_path, gid):
         ),
         group=-3,
     )
+    async def _watch_web_sync():
+        while not fut.done():
+            await sleep(2)
+            if _sync_from_web_file(session) and not fut.done():
+                fut.set_result(True)
+                break
+
+    watcher = create_task(_watch_web_sync())
     try:
         res = await wait_for(fut, timeout=600)
     except AsyncTimeoutError:
         LOGGER.info(f"Track Manager timed out for {mid}. Proceeding with default track selection.")
         res = True
     finally:
+        watcher.cancel()
+        _sync_from_web_file(session)
         listener.client.remove_handler(*text_handler)
         track_manager_sessions.pop(mid, None)
         await delete_message(msg)
@@ -751,12 +931,30 @@ async def proceed_track_manager(listener, dl_path, gid):
             aud_modified = (
                 len(sel_aud) != len(aud_tracks)
                 or aud_order != list(range(len(aud_tracks)))
-                or any(pos in sel_aud and (aud_tracks[pos].get("metadata_changed") or aud_tracks[pos].get("disposition_changed")) for pos in range(len(aud_tracks)))
+                or any(
+                    pos in sel_aud
+                    and (
+                        aud_tracks[pos].get("metadata_changed")
+                        or aud_tracks[pos].get("disposition_changed")
+                        or int(aud_tracks[pos].get("delay_ms", 0) or 0) != 0
+                        or bool(aud_tracks[pos].get("external"))
+                    )
+                    for pos in range(len(aud_tracks))
+                )
             )
             sub_modified = (
                 len(sel_sub) != len(sub_tracks)
                 or sub_order != list(range(len(sub_tracks)))
-                or any(pos in sel_sub and (sub_tracks[pos].get("metadata_changed") or sub_tracks[pos].get("disposition_changed")) for pos in range(len(sub_tracks)))
+                or any(
+                    pos in sel_sub
+                    and (
+                        sub_tracks[pos].get("metadata_changed")
+                        or sub_tracks[pos].get("disposition_changed")
+                        or int(sub_tracks[pos].get("delay_ms", 0) or 0) != 0
+                        or bool(sub_tracks[pos].get("external"))
+                    )
+                    for pos in range(len(sub_tracks))
+                )
             )
 
             if not aud_modified and not sub_modified:
@@ -773,9 +971,46 @@ async def proceed_track_manager(listener, dl_path, gid):
                 status_registered = True
             with suppress(Exception):
                 await update_status_message(listener.message.chat.id)
+            extra_inputs = []
+            aud_input_map = {}
+            sub_input_map = {}
+            next_in_idx = 1
+            for pos in aud_order:
+                if pos in sel_aud:
+                    track = aud_tracks[pos]
+                    dms = int(track.get("delay_ms", 0) or 0)
+                    if track.get("external") and track.get("ext_path"):
+                        if dms != 0:
+                            extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}"])
+                        extra_inputs.extend(["-i", track["ext_path"]])
+                        aud_input_map[pos] = (next_in_idx, "a:0")
+                        next_in_idx += 1
+                    elif dms != 0:
+                        extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}", "-i", fp])
+                        aud_input_map[pos] = (next_in_idx, str(track["index"]))
+                        next_in_idx += 1
+                    else:
+                        aud_input_map[pos] = (0, str(track["index"]))
+            for pos in sub_order:
+                if pos in sel_sub:
+                    track = sub_tracks[pos]
+                    dms = int(track.get("delay_ms", 0) or 0)
+                    if track.get("external") and track.get("ext_path"):
+                        if dms != 0:
+                            extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}"])
+                        extra_inputs.extend(["-i", track["ext_path"]])
+                        sub_input_map[pos] = (next_in_idx, "s:0")
+                        next_in_idx += 1
+                    elif dms != 0:
+                        extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}", "-i", fp])
+                        sub_input_map[pos] = (next_in_idx, str(track["index"]))
+                        next_in_idx += 1
+                    else:
+                        sub_input_map[pos] = (0, str(track["index"]))
+
             cmd = [
                 BinConfig.FFMPEG_NAME, "-hide_banner", "-loglevel", "info", "-stats_period", "0.5", "-y",
-                "-i", fp, "-map", "0:v?", "-map_metadata", "0", "-map_chapters", "0",
+                "-i", fp, *extra_inputs, "-map", "0:v?", "-map_metadata", "0", "-map_chapters", "0",
             ]
 
             # Map selected audio streams in requested order and apply edited metadata.
@@ -783,7 +1018,8 @@ async def proceed_track_manager(listener, dl_path, gid):
             for pos in aud_order:
                 if pos in sel_aud:
                     track = aud_tracks[pos]
-                    cmd.extend(["-map", f"0:{track['index']}"])
+                    in_idx, stream_ref = aud_input_map.get(pos, (0, str(track["index"])))
+                    cmd.extend(["-map", f"{in_idx}:{stream_ref}"])
                     if track.get("metadata_changed"):
                         cmd.extend([f"-metadata:s:a:{audio_out_pos}", f"language={track.get('full_lang') or 'und'}"])
                         cmd.extend([f"-metadata:s:a:{audio_out_pos}", f"title={track.get('title', '')}"])
@@ -794,7 +1030,8 @@ async def proceed_track_manager(listener, dl_path, gid):
             for pos in sub_order:
                 if pos in sel_sub:
                     track = sub_tracks[pos]
-                    cmd.extend(["-map", f"0:{track['index']}"])
+                    in_idx, stream_ref = sub_input_map.get(pos, (0, str(track["index"])))
+                    cmd.extend(["-map", f"{in_idx}:{stream_ref}"])
                     if track.get("metadata_changed"):
                         cmd.extend([f"-metadata:s:s:{subtitle_out_pos}", f"language={track.get('full_lang') or 'und'}"])
                         cmd.extend([f"-metadata:s:s:{subtitle_out_pos}", f"title={track.get('title', '')}"])
@@ -847,5 +1084,6 @@ async def proceed_track_manager(listener, dl_path, gid):
                         task_dict[mid] = previous_status
                     else:
                         task_dict.pop(mid, None)
+        _cleanup_tm_sync_files(mid)
 
     return dl_path

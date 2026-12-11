@@ -297,6 +297,9 @@ class YtDlp(TaskListener):
         self.vt_requested = bool(kwargs.get("vt_requested", False))
         self.vidMode = kwargs.get("vidMode", None)
         self.vt_mode = kwargs.get("vt_mode", None)
+        self.en_requested = bool(kwargs.get("en_requested", False))
+        self.en_qualities = list(kwargs.get("en_qualities", None) or [])
+        self.en_target_size = int(kwargs.get("en_target_size", 0) or 0)
 
     async def new_event(self):
         from .addbot import addbot_task_allowed
@@ -336,6 +339,7 @@ class YtDlp(TaskListener):
             "-bt": False,
             "-ut": False,
             "-vt": False,
+            "-en": False,
             "-bh": False,
             "-zim": False,
             "-zipimages": False,
@@ -377,6 +381,26 @@ class YtDlp(TaskListener):
         if "-vt" in input_list:
             args["-vt"] = True
             input_list = [token for token in input_list if token != "-vt"]
+        if "-en" in input_list:
+            from re import match as _en_re_match
+            _new_input_list = []
+            _idx = 0
+            while _idx < len(input_list):
+                if input_list[_idx] == "-en":
+                    args["-en"] = True
+                    if _idx + 1 < len(input_list) and _en_re_match(
+                        r"^\d+(?:\.\d+)?\s*(?:k|kb|kib|m|mb|mib|g|gb|gib|b)$",
+                        str(input_list[_idx + 1]).strip(),
+                        flags=2,
+                    ):
+                        args["-en"] = str(input_list[_idx + 1]).strip()
+                        _idx += 2
+                        continue
+                    _idx += 1
+                    continue
+                _new_input_list.append(input_list[_idx])
+                _idx += 1
+            input_list = _new_input_list
         track_flags = ("-trackmanager", "-tr", "-track", "-tm", "-tc")
         for flag in track_flags:
             if flag in input_list:
@@ -429,6 +453,12 @@ class YtDlp(TaskListener):
         self.join = args["-j"]
         if args.get("-vt", False):
             self.vt_requested = True
+        _en_raw = args.get("-en", False)
+        if _en_raw:
+            self.en_requested = True
+            if isinstance(_en_raw, str) and _en_raw.strip():
+                from ..helper.ext_utils.bot_utils import get_size_bytes as _get_en_size_bytes
+                self.en_target_size = int(_get_en_size_bytes(_en_raw.strip()) or 0)
         self.track_manager = bool(
             args["-trackmanager"]
             or args["-tr"]
@@ -550,6 +580,17 @@ class YtDlp(TaskListener):
                 await delete_links(self.message)
                 return
             self.vt_mode = self.vidMode[0]
+
+        if self.en_requested and not self.en_qualities:
+            from ..helper.video_utils.en_menu import choose_en_qualities
+            self.en_qualities = await choose_en_qualities(
+                self.client, self.message, self.user_id, target_size=self.en_target_size
+            )
+            if not self.en_qualities or getattr(self, "is_cancelled", False):
+                await send_message(self.message, "<blockquote>Encode quality selection cancelled or timed out; download was not started.</blockquote>")
+                await self.remove_from_same_dir()
+                await delete_links(self.message)
+                return
 
         try:
             await self.before_start()

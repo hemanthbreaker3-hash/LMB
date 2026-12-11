@@ -987,6 +987,367 @@ async def stream_meta(token: str, request: Request):
     )
 
 
+
+# --- Track Manager Web Sync Editor ---
+_TM_SYNC_DIR = "downloads/.tm_sync"
+
+
+def _tm_sync_path(mid: str) -> str:
+    import os
+    if not str(mid).isdigit():
+        raise HTTPException(status_code=400, detail="Invalid mid")
+    return os.path.join(_TM_SYNC_DIR, f"{mid}.json")
+
+
+def _load_tm_sync(mid: str, token: str):
+    import json, os
+    path = _tm_sync_path(mid)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Track Manager session not found or expired")
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not token or data.get("token") != token:
+        raise HTTPException(status_code=403, detail="Invalid session token")
+    return path, data
+
+
+def _range_stream_response(file_path: str, request: Request, media_type: str):
+    import os
+    if not os.path.isfile(file_path):
+        raise HTTPException(status_code=404, detail="Media file not found")
+    file_size = os.path.getsize(file_path)
+    range_header = request.headers.get("range")
+    start, end = 0, max(0, file_size - 1)
+    status_code = 200
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
+    }
+    if file_size > 0 and range_header and range_header.startswith("bytes="):
+        parts = range_header.replace("bytes=", "", 1).split("-", 1)
+        if parts[0]:
+            start = max(0, int(parts[0]))
+        if len(parts) > 1 and parts[1]:
+            end = min(file_size - 1, int(parts[1]))
+        if start > end or start >= file_size:
+            raise HTTPException(status_code=416, detail="Range Not Satisfiable")
+        status_code = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+    length = (end - start + 1) if file_size > 0 else 0
+    headers["Content-Length"] = str(length)
+
+    if request.method == "HEAD":
+        return Response(status_code=status_code, media_type=media_type, headers=headers)
+
+    async def _iter():
+        chunk_size = 256 * 1024
+        with open(file_path, "rb") as fh:
+            fh.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = fh.read(min(chunk_size, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(_iter(), status_code=status_code, media_type=media_type, headers=headers)
+
+
+@app.api_route("/app/tmsync", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def tmsync_page(request: Request):
+    response = templates.TemplateResponse(request, "tmsync.html")
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
+
+
+@app.get("/api/tmsync/data")
+async def tmsync_data(mid: str, token: str):
+    _, data = _load_tm_sync(mid, token)
+    safe_files = []
+    for f in data.get("files", []):
+        safe_files.append({
+            "idx": f["idx"],
+            "name": f["name"],
+            "audio_tracks": f.get("audio_tracks", []),
+            "sub_tracks": f.get("sub_tracks", []),
+            "selected_audio": f.get("selected_audio", []),
+            "selected_sub": f.get("selected_sub", []),
+        })
+    return JSONResponse({"mid": data["mid"], "files": safe_files}, headers={"Cache-Control": "no-store"})
+
+
+@app.api_route("/api/tmsync/video", methods=["GET", "HEAD"])
+async def tmsync_video(mid: str, token: str, file: int, request: Request):
+    import mimetypes, os
+    _, data = _load_tm_sync(mid, token)
+    files = data.get("files", [])
+    if not 0 <= file < len(files):
+        raise HTTPException(status_code=404, detail="File index out of range")
+    fp = files[file]["path"]
+    ext = os.path.splitext(fp)[1].lower()
+    if ext == ".mkv":
+        mtype = "video/x-matroska"
+    elif ext == ".webm":
+        mtype = "video/webm"
+    else:
+        mtype, _ = mimetypes.guess_type(fp)
+    return _range_stream_response(fp, request, mtype or "video/mp4")
+
+
+@app.api_route("/api/tmsync/audio", methods=["GET", "HEAD"])
+async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Request):
+    import asyncio, os
+    _, data = _load_tm_sync(mid, token)
+    files = data.get("files", [])
+    if not 0 <= file < len(files):
+        raise HTTPException(status_code=404, detail="File index out of range")
+    finfo = files[file]
+    atracks = finfo.get("audio_tracks", [])
+    if not 0 <= track < len(atracks):
+        raise HTTPException(status_code=404, detail="Audio track out of range")
+    tinfo = atracks[track]
+    src_path = tinfo.get("ext_path") if tinfo.get("external") else finfo["path"]
+    map_spec = "0:a:0" if tinfo.get("external") else f"0:{tinfo['index']}"
+    os.makedirs(_TM_SYNC_DIR, exist_ok=True)
+    out_m4a = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_a{track}.m4a")
+    if not os.path.isfile(out_m4a) or os.path.getsize(out_m4a) < 100:
+        tmp_m4a = out_m4a + ".tmp.m4a"
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", src_path, "-map", map_spec,
+            "-vn", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+            tmp_m4a,
+        )
+        await proc.wait()
+        if os.path.isfile(tmp_m4a) and os.path.getsize(tmp_m4a) >= 100:
+            os.replace(tmp_m4a, out_m4a)
+    if not os.path.isfile(out_m4a):
+        raise HTTPException(status_code=404, detail="Audio track preview unavailable")
+    return _range_stream_response(out_m4a, request, "audio/mp4")
+
+
+@app.get("/api/tmsync/sub")
+async def tmsync_sub(mid: str, token: str, file: int, track: int):
+    import asyncio, os
+    _, data = _load_tm_sync(mid, token)
+    files = data.get("files", [])
+    if not 0 <= file < len(files):
+        raise HTTPException(status_code=404, detail="File index out of range")
+    finfo = files[file]
+    stracks = finfo.get("sub_tracks", [])
+    if not 0 <= track < len(stracks):
+        raise HTTPException(status_code=404, detail="Subtitle track out of range")
+    tinfo = stracks[track]
+    src_path = tinfo.get("ext_path") if tinfo.get("external") else finfo["path"]
+    map_spec = "0:s:0" if tinfo.get("external") else f"0:{tinfo['index']}"
+    os.makedirs(_TM_SYNC_DIR, exist_ok=True)
+    out_vtt = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_s{track}.vtt")
+    if not os.path.isfile(out_vtt):
+        tmp_vtt = out_vtt + ".tmp.vtt"
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", src_path, "-map", map_spec,
+            "-f", "webvtt", tmp_vtt,
+        )
+        await proc.wait()
+        if os.path.isfile(tmp_vtt):
+            os.replace(tmp_vtt, out_vtt)
+    if not os.path.isfile(out_vtt):
+        return Response(content="WEBVTT\n\n", media_type="text/vtt; charset=utf-8")
+    with open(out_vtt, "r", encoding="utf-8", errors="replace") as fh:
+        return Response(content=fh.read(), media_type="text/vtt; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+def _resolve_lang_codes(lang_input: str):
+    raw = str(lang_input or "").strip()
+    low = raw.lower()
+    mapping = {
+        "telugu": ("Tel", "tel"), "tel": ("Tel", "tel"), "te": ("Tel", "tel"),
+        "tamil": ("Tam", "tam"), "tam": ("Tam", "tam"), "ta": ("Tam", "tam"),
+        "hindi": ("Hin", "hin"), "hin": ("Hin", "hin"), "hi": ("Hin", "hin"),
+        "english": ("Eng", "eng"), "eng": ("Eng", "eng"), "en": ("Eng", "eng"),
+        "kannada": ("Kan", "kan"), "kan": ("Kan", "kan"), "kn": ("Kan", "kan"),
+        "malayalam": ("Mal", "mal"), "mal": ("Mal", "mal"), "ml": ("Mal", "mal"),
+        "marathi": ("Mar", "mar"), "mar": ("Mar", "mar"), "mr": ("Mar", "mar"),
+        "bengali": ("Ben", "ben"), "ben": ("Ben", "ben"), "bn": ("Ben", "ben"),
+        "punjabi": ("Pan", "pan"), "pan": ("Pan", "pan"), "pa": ("Pan", "pan"),
+        "gujarati": ("Guj", "guj"), "guj": ("Guj", "guj"), "gu": ("Guj", "guj"),
+        "odia": ("Ori", "ori"), "ori": ("Ori", "ori"), "or": ("Ori", "ori"),
+        "japanese": ("Jpn", "jpn"), "jpn": ("Jpn", "jpn"), "ja": ("Jpn", "jpn"),
+        "korean": ("Kor", "kor"), "kor": ("Kor", "kor"), "ko": ("Kor", "kor"),
+        "chinese": ("Chi", "chi"), "chi": ("Chi", "chi"), "zh": ("Chi", "chi"),
+        "spanish": ("Spa", "spa"), "spa": ("Spa", "spa"), "es": ("Spa", "spa"),
+        "french": ("Fre", "fre"), "fre": ("Fre", "fre"), "fr": ("Fre", "fre"),
+        "german": ("Ger", "ger"), "ger": ("Ger", "ger"), "de": ("Ger", "ger"),
+        "russian": ("Rus", "rus"), "rus": ("Rus", "rus"), "ru": ("Rus", "rus"),
+        "arabic": ("Ara", "ara"), "ara": ("Ara", "ara"), "ar": ("Ara", "ara"),
+        "italian": ("Ita", "ita"), "ita": ("Ita", "ita"), "it": ("Ita", "ita"),
+    }
+    if low in mapping:
+        return mapping[low]
+    clean = "".join(ch for ch in low if ch.isalpha())[:3] or "und"
+    return clean.capitalize(), clean
+
+
+@app.post("/api/tmsync/add_track")
+async def tmsync_add_track(request: Request):
+    import asyncio, json, os, time
+    from secrets import token_hex
+
+    ctype = request.headers.get("content-type", "")
+    if "application/json" in ctype:
+        body = await request.json()
+        mid = str(body.get("mid", ""))
+        token = str(body.get("token", ""))
+        file_idx = int(body.get("file", 0))
+        kind = str(body.get("kind", "audio")).lower()
+        source = "url"
+        url = str(body.get("url", "")).strip()
+        lang = str(body.get("lang", "")).strip()
+        title = str(body.get("title", "")).strip()
+        filename = os.path.basename(urlparse(url).path) or ("track.srt" if kind == "sub" else "track.m4a")
+        raw_bytes = None
+    else:
+        q = request.query_params
+        mid = str(q.get("mid", ""))
+        token = str(q.get("token", ""))
+        file_idx = int(q.get("file", 0))
+        kind = str(q.get("kind", "audio")).lower()
+        source = "file"
+        url = ""
+        lang = str(q.get("lang", "")).strip()
+        title = str(q.get("title", "")).strip()
+        filename = os.path.basename(str(q.get("filename", ""))) or ("track.srt" if kind == "sub" else "track.m4a")
+        raw_bytes = await request.body()
+
+    if not lang:
+        raise HTTPException(status_code=400, detail="Language name is required before adding a track")
+    if kind not in ("audio", "sub"):
+        raise HTTPException(status_code=400, detail="Invalid track type")
+
+    path, data = _load_tm_sync(mid, token)
+    files = data.get("files", [])
+    if not 0 <= file_idx < len(files):
+        raise HTTPException(status_code=404, detail="File index out of range")
+
+    os.makedirs(_TM_SYNC_DIR, exist_ok=True)
+    ext = os.path.splitext(filename)[1][:10] or (".srt" if kind == "sub" else ".m4a")
+    ext_path = os.path.join(_TM_SYNC_DIR, f"added_{mid}_{file_idx}_{kind}_{token_hex(4)}{ext}")
+
+    if source == "url":
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="Invalid download URL")
+        sess = await _get_http_session()
+        async with sess.get(url, allow_redirects=True) as resp:
+            if resp.status >= 400:
+                raise HTTPException(status_code=400, detail=f"Download failed (HTTP {resp.status})")
+            total = 0
+            with open(ext_path, "wb") as fh:
+                async for chunk in resp.content.iter_chunked(65536):
+                    total += len(chunk)
+                    if total > 512 * 1024 * 1024:
+                        raise HTTPException(status_code=413, detail="Track file exceeds 512MB limit")
+                    fh.write(chunk)
+    else:
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        with open(ext_path, "wb") as fh:
+            fh.write(raw_bytes)
+
+    # Probe with ffprobe to ensure valid audio/subtitle stream
+    sel_type = "a" if kind == "audio" else "s"
+    probe = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-select_streams", sel_type,
+        "-show_entries", "stream=index,codec_name", "-of", "json", ext_path,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out_b, _ = await probe.communicate()
+    try:
+        streams = json.loads(out_b.decode("utf-8", errors="replace")).get("streams", [])
+    except Exception:
+        streams = []
+    if not streams:
+        with open(ext_path, "rb") as _f:
+            pass
+        os.remove(ext_path)
+        raise HTTPException(status_code=400, detail=f"No valid {kind} stream found in the provided file")
+
+    short_lang, full_lang = _resolve_lang_codes(lang)
+    finfo = files[file_idx]
+    track_obj = {
+        "index": 0,
+        "external": True,
+        "ext_path": ext_path,
+        "short_lang": short_lang,
+        "full_lang": full_lang,
+        "title": title or lang.strip(),
+        "default": False,
+        "forced": False,
+        "delay_ms": 0,
+        "metadata_changed": True,
+    }
+    if kind == "audio":
+        new_pos = len(finfo["audio_tracks"])
+        finfo["audio_tracks"].append(track_obj)
+        if new_pos not in finfo["selected_audio"]:
+            finfo["selected_audio"].append(new_pos)
+    else:
+        new_pos = len(finfo["sub_tracks"])
+        finfo["sub_tracks"].append(track_obj)
+        if new_pos not in finfo["selected_sub"]:
+            finfo["selected_sub"].append(new_pos)
+
+    data["updated_at"] = time.time()
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+
+    return JSONResponse({
+        "ok": True,
+        "new_pos": new_pos,
+        "file": {
+            "idx": finfo["idx"],
+            "name": finfo["name"],
+            "audio_tracks": finfo["audio_tracks"],
+            "sub_tracks": finfo["sub_tracks"],
+            "selected_audio": finfo["selected_audio"],
+            "selected_sub": finfo["selected_sub"],
+        },
+    })
+
+
+@app.post("/api/tmsync/save")
+async def tmsync_save(request: Request):
+    import json, time
+    body = await request.json()
+    mid = str(body.get("mid", ""))
+    token = str(body.get("token", ""))
+    path, data = _load_tm_sync(mid, token)
+    updates = body.get("files", [])
+    for upd in updates:
+        idx = int(upd.get("idx", -1))
+        if 0 <= idx < len(data["files"]):
+            f = data["files"][idx]
+            for pos, ms in enumerate(upd.get("audio_delays", [])):
+                if pos < len(f["audio_tracks"]):
+                    f["audio_tracks"][pos]["delay_ms"] = int(ms or 0)
+            for pos, ms in enumerate(upd.get("sub_delays", [])):
+                if pos < len(f["sub_tracks"]):
+                    f["sub_tracks"][pos]["delay_ms"] = int(ms or 0)
+            if "selected_audio" in upd:
+                f["selected_audio"] = [int(x) for x in upd["selected_audio"]]
+            if "selected_sub" in upd:
+                f["selected_sub"] = [int(x) for x in upd["selected_sub"]]
+    data["saved"] = True
+    data["apply_now"] = bool(body.get("apply_now", False))
+    data["updated_at"] = time.time()
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    return JSONResponse({"ok": True})
+
+
 @app.exception_handler(HTTPException)
 async def http_error(request: Request, exc: HTTPException):
     if request.url.path.startswith(("/app/files/", "/api/", "/stream/", "/dl/")):

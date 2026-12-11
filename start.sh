@@ -2,12 +2,21 @@
 set -Eeuo pipefail
 APP_DIR="$(cd -- "$(dirname -- "$(readlink -f "$0")")" && pwd)"
 cd "$APP_DIR"
+export PATH="$HOME/.local/bin:$APP_DIR/bin:$PATH"
 
-# Align web port across PaaS providers (Heroku, Koyeb, Render, Railway, Cloud Run).
+# Align web port across PaaS providers and shell `export port=...` / `export PORT=...`.
+if [[ -z "${PORT:-}" && -n "${port:-}" ]]; then
+  export PORT="$port"
+fi
 if [[ -n "${PORT:-}" && -z "${BASE_URL_PORT:-}" ]]; then
   export BASE_URL_PORT="$PORT"
 fi
+if [[ -z "${BASE_URL_PORT:-}" && -n "${base_url_port:-}" ]]; then
+  export BASE_URL_PORT="$base_url_port"
+fi
 export BASE_URL_PORT="${BASE_URL_PORT:-8080}"
+export PORT="${PORT:-$BASE_URL_PORT}"
+export port="${port:-$PORT}"
 
 # Ensure cbgram SQLite session files have a stable, writable location & Rust core is active.
 export CBGRAM_SESSION_DIR="${CBGRAM_SESSION_DIR:-${WZGRAM_SESSION_DIR:-$APP_DIR/.sessions}}"
@@ -37,15 +46,28 @@ cleanup_tunnel() {
 }
 trap cleanup_tunnel EXIT INT TERM
 
+if [[ "${CLOUDFLARED_AUTO:-1}" == "1" ]] && ! command -v cloudflared >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  CF_ARCH=""
+  case "$(uname -m || true)" in
+    x86_64|amd64) CF_ARCH="amd64" ;;
+    aarch64|arm64) CF_ARCH="arm64" ;;
+  esac
+  if [[ -n "$CF_ARCH" ]]; then
+    mkdir -p "$HOME/.local/bin"
+    curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" -o "$HOME/.local/bin/cloudflared" && \
+      chmod +x "$HOME/.local/bin/cloudflared" || rm -f "$HOME/.local/bin/cloudflared"
+  fi
+fi
+
 if [[ "${CLOUDFLARED_AUTO:-1}" == "1" ]] && command -v cloudflared >/dev/null 2>&1; then
   CF_LOG="/tmp/lmb_cloudflared_$$.log"
   : > "$CF_LOG"
   rm -f "$TUNNEL_URL_FILE" 2>/dev/null || true
-  cloudflared tunnel --no-autoupdate --protocol http2 --url "http://127.0.0.1:${BASE_URL_PORT}" >"$CF_LOG" 2>&1 &
+  cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:${BASE_URL_PORT}" >"$CF_LOG" 2>&1 &
   CF_PID=$!
 
   CF_URL=""
-  for _ in $(seq 1 40); do
+  for _ in $(seq 1 60); do
     CF_URL="$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$CF_LOG" 2>/dev/null | head -1 || true)"
     if [[ -n "$CF_URL" ]]; then
       break

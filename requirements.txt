@@ -16,6 +16,8 @@ aioqbt
 yt-dlp[default,curl-cffi]
 yt-dlp-ejs
 bgutil-ytdlp-pot-provider>=2.0.2
+curl_cffi
+pywidevine
 gallery-dl
 google-api-python-client
 google-auth
@@ -36,6 +38,7 @@ python-magic
 
 # Web UI, Scheduling & Utilities
 fastapi
+python-multipart
 uvicorn
 gunicorn
 jinja2

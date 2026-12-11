@@ -2273,6 +2273,61 @@ class TaskConfig:
         er = self.user_dict.get("ENC_RESOLUTION") or getattr(Config, "ENC_RESOLUTION", "")
         ef = self.user_dict.get("ENC_FPS") or getattr(Config, "ENC_FPS", "")
 
+        en_qualities = list(getattr(self, "en_qualities", None) or [])
+        if en_qualities:
+            from ..helper.video_utils.en_menu import EN_QUALITY_MAP
+
+            last_single_out = None
+            multi_out_dir = None
+            total_encoded = 0
+            total_jobs = len(all_files) * len(en_qualities)
+            job_idx = 0
+            for f_path in all_files:
+                if self.is_cancelled:
+                    return False
+                parent_dir = ospath.dirname(f_path)
+                stem, ext = ospath.splitext(ospath.basename(f_path))
+                out_ext = ext if ext.lower() in (".mp4", ".mkv", ".mov", ".m4v", ".webm") else ".mp4"
+                target_dir = parent_dir
+                if self.is_file and len(en_qualities) > 1:
+                    target_dir = ospath.join(parent_dir, stem)
+                    await makedirs(target_dir, exist_ok=True)
+                    multi_out_dir = target_dir
+                encoded_for_file = []
+                for q_key in en_qualities:
+                    if self.is_cancelled:
+                        return False
+                    job_idx += 1
+                    spec = EN_QUALITY_MAP.get(q_key)
+                    if not spec:
+                        continue
+                    async with task_dict_lock:
+                        if self.mid in task_dict:
+                            task_dict[self.mid]._cstatus = f"Encode ({job_idx}/{total_jobs}: {q_key})"
+                    out_path = ospath.join(target_dir, f"{stem} [{q_key}]{out_ext}")
+                    LOGGER.info(f"Encoding video [{job_idx}/{total_jobs} {q_key}]: {f_path} -> {out_path}")
+                    res = await ffmpeg.encode_video(
+                        f_path,
+                        crf=spec["crf"],
+                        preset=spec["preset"],
+                        codec=spec["codec"],
+                        height=spec["height"],
+                        output_path=out_path,
+                        target_size=int(getattr(self, "en_target_size", 0) or 0),
+                    )
+                    if res and await aiopath.exists(res):
+                        encoded_for_file.append(res)
+                        last_single_out = res
+                        total_encoded += 1
+                if encoded_for_file and await aiopath.exists(f_path):
+                    await remove(f_path)
+            if self.is_file:
+                if total_encoded == 1 and last_single_out and await aiopath.exists(last_single_out):
+                    return last_single_out
+                if total_encoded > 1:
+                    return multi_out_dir or ospath.dirname(dl_path)
+            return dl_path
+
         for f_path in all_files:
             if self.is_cancelled:
                 return False

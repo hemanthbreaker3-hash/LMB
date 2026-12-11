@@ -1,0 +1,10 @@
+Drop your Widevine CDM .wvd file here and rename it to:
+
+    LastPerson07.wvd
+
+So the full path is:
+
+    LastPerson07/LastPerson07.wvd
+
+Alternatively, you can reply to a .wvd file in Telegram with /cr -wvd (Owner/Sudo)
+or set CRUNCHYROLL_WVD in config.py / environment variables.

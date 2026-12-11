@@ -70,6 +70,7 @@ from .users_settings import (
 )
 from .ytdlp import ytdl, ytdl_leech
 from .gallery_dl import gallery_dl, gallery_dl_leech
+from .crunchyroll import crunchy_mirror, crunchy_leech, crunchy_callback
 from .nzb_search import hydra_search
 # VT legacy command aliases now use the exact WZML-X yt-dlp handlers.
 socialdl = ytdl
@@ -140,6 +141,9 @@ __all__ = [
     "ytdl_leech",
     "gallery_dl",
     "gallery_dl_leech",
+    "crunchy_mirror",
+    "crunchy_leech",
+    "crunchy_callback",
     "hydra_search",
     "socialdl",
     "socialdl_leech",

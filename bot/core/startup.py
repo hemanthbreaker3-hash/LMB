@@ -466,7 +466,9 @@ async def load_configurations():
 
     await apply_tunnel_url_once()
 
-    PORT = getenv("PORT", "") or getenv("BASE_URL_PORT", "") or str(getattr(Config, "BASE_URL_PORT", "") or "8080")
+    PORT = getenv("PORT", "") or getenv("port", "") or getenv("BASE_URL_PORT", "") or getenv("base_url_port", "") or str(getattr(Config, "BASE_URL_PORT", "") or "8080")
+    if str(PORT).isdigit():
+        Config.BASE_URL_PORT = int(PORT)
     if PORT:
         access_pwd = getenv("WEB_ACCESS_PASSWORD", "") or Config.WEB_ACCESS_PASSWORD
         if not access_pwd:

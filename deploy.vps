@@ -151,6 +151,7 @@ chmod 700 .sessions 2>/dev/null || true
 # while a second deployment on the same VPS automatically picks a free port if 8080 is taken.
 OWN_WEB_PORT="$("${DOCKER[@]}" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=lmb" --format '{{.Ports}}' 2>/dev/null | sed -nE 's/.*:([0-9]+)->.*/\1/p' | head -n 1 || true)"
 EXPLICIT_PORT_SET="0"
+if [[ -z "${PORT:-}" && -n "${port:-}" ]]; then export PORT="$port"; fi
 if [[ -n "${BASE_URL_PORT:-}" || -n "${PORT:-}" ]]; then EXPLICIT_PORT_SET="1"; fi
 
 # Normalize lowercase cmd_suffix if exported.

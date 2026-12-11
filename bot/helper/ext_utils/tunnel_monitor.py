@@ -12,15 +12,21 @@ TUNNEL_URL_FILE = environ.get("TUNNEL_URL_FILE", "/data/tunnel_url.txt")
 
 
 async def _read_tunnel_url():
-    try:
-        if not await aiopath.isfile(TUNNEL_URL_FILE):
-            return None
-        async with aiopen(TUNNEL_URL_FILE, "r") as f:
-            url = (await f.read()).strip()
-        return url or None
-    except Exception as e:
-        LOGGER.warning(f"tunnel_monitor: read failed: {e}")
-        return None
+    candidates = []
+    for cand in (environ.get("TUNNEL_URL_FILE", ""), TUNNEL_URL_FILE, "/data/tunnel_url.txt", ".tunnel_url.txt"):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+    for cand in candidates:
+        try:
+            if not await aiopath.isfile(cand):
+                continue
+            async with aiopen(cand, "r") as f:
+                url = (await f.read()).strip()
+            if url.startswith(("https://", "http://")):
+                return url
+        except Exception as e:
+            LOGGER.warning(f"tunnel_monitor: read failed ({cand}): {e}")
+    return None
 
 
 async def _tunnel_monitor_loop():

@@ -87,6 +87,9 @@ if [[ -z "${DATABASE_URL:-}" ]]; then
   DATABASE_URL="${MONGODB_URI:-${DATABASE_URI:-}}"
   export DATABASE_URL
 fi
+if [[ -z "${PORT:-}" && -n "${port:-}" ]]; then
+  export PORT="$port"
+fi
 if [[ -z "${BASE_URL_PORT:-}" && -n "${PORT:-}" ]]; then
   export BASE_URL_PORT="$PORT"
 fi
@@ -177,6 +180,30 @@ PYRC
         ln -sf "$HOME/.local/bin/7zz" "$HOME/.local/bin/7z"
       fi
       rm -f /tmp/lmb-7z.tar.xz
+    fi
+  fi
+
+  if ! command -v mp4decrypt >/dev/null 2>&1 && [[ ! -x "$HOME/.local/bin/mp4decrypt" ]]; then
+    BENTO_URL=""
+    case "$ARCH" in
+      x86_64|amd64) BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip" ;;
+      aarch64|arm64) BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.arm64-unknown-linux.zip" ;;
+    esac
+    if [[ -n "$BENTO_URL" ]]; then
+      info "Installing user-local mp4decrypt (Bento4) into $HOME/.local/bin..."
+      if curl -fsSL "$BENTO_URL" -o /tmp/lmb-bento4.zip; then
+        "$PYTHON" - <<'PYB4' || true
+import os, pathlib, zipfile
+dest = pathlib.Path.home() / '.local' / 'bin' / 'mp4decrypt'
+with zipfile.ZipFile('/tmp/lmb-bento4.zip') as zf:
+    for name in zf.namelist():
+        if name.endswith('/bin/mp4decrypt'):
+            dest.write_bytes(zf.read(name))
+            os.chmod(dest, 0o755)
+            break
+PYB4
+        rm -f /tmp/lmb-bento4.zip
+      fi
     fi
   fi
 

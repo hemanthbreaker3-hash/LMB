@@ -26,7 +26,16 @@ RUN apt-get update -qq && apt-get install -y --reinstall \
     PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip uninstall --python /wzvenv/bin/python -y pyrogram kurigram pyrofork wzgram wzxpyro || true && \
     PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir -U -r requirements.txt && \
     PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir -U "cbgram[fast]" cbcrypto && \
-    (/wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python -y mega mega.py || true)
+    (/wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python -y mega mega.py || true) && \
+    (command -v mp4decrypt >/dev/null 2>&1 || ( \
+      ARCH="$(uname -m)" && \
+      if [ "$ARCH" = "x86_64" ]; then BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip"; \
+      elif [ "$ARCH" = "aarch64" ]; then BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.arm64-unknown-linux.zip"; fi && \
+      if [ -n "${BENTO_URL:-}" ]; then \
+        curl -fsSL "$BENTO_URL" -o /tmp/bento4.zip && \
+        /wzvenv/bin/python -c "import zipfile,shutil; z=zipfile.ZipFile('/tmp/bento4.zip'); m=[n for n in z.namelist() if n.endswith('/bin/mp4decrypt')][0]; open('/usr/local/bin/mp4decrypt','wb').write(z.read(m))" && \
+        chmod +x /usr/local/bin/mp4decrypt && rm -f /tmp/bento4.zip || true; \
+      fi))
 
 COPY . .
 

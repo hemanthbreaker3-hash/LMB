@@ -22,6 +22,8 @@ class BotCommands:
         "YtdlLeech": ["ytdlleech", "yl"],
         "Gallerydl": ["gallerydl", "gdl"],
         "GallerydlLeech": ["gallerydlleech", "gdlleech"],
+        "Crunchyroll": ["crunchy", "cr"],
+        "CrunchyrollLeech": ["crunchyleech", "crl", "crleech"],
         "NzbLeech": ["nzbleech", "nl"],
         "SeedrLink": ["seedrlink", "slink", "srlink"],
         "Clone": ["clone", "cl"],

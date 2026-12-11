@@ -1150,58 +1150,168 @@ class FFMpeg:
             i += 1
         return True
 
-    async def encode_video(self, video_file, quality="", crf="", preset="", codec="", resolution="", fps=""):
+    async def encode_video(self, video_file, quality="", crf="", preset="", codec="", resolution="", fps="", height=None, output_path=None, target_size=0):
         cores, threads = ffmpeg_layout()
         self.clear()
         self._total_time = (await get_media_info(video_file))[0]
         base_name, ext = ospath.splitext(video_file)
-        output = f"{base_name}_encoded{ext}"
+        output = output_path or f"{base_name}_encoded{ext}"
+        out_ext = ospath.splitext(output)[1].lower()
+        vcodec = str(codec or "libx264")
+        target_bytes = int(target_size or 0)
 
-        cmd = [
-            "taskset",
-            "-c",
-            f"{cores}",
-            BinConfig.FFMPEG_NAME,
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-progress",
-            "pipe:1",
-            "-i",
-            video_file,
-            "-map",
-            "0",
-        ]
+        # Calculate 2-pass target video/audio bitrates when target_size is specified
+        video_kbps = 0
+        audio_reencode_kbps = 0
+        if target_bytes > 0 and self._total_time > 0:
+            total_bps = int((target_bytes * 0.96 * 8) / max(float(self._total_time), 1.0))
+            audio_bps = 128_000
+            try:
+                _, _a_out, _ = await cmd_exec(
+                    [
+                        BinConfig.FFPROBE_NAME,
+                        "-v",
+                        "error",
+                        "-select_streams",
+                        "a:0",
+                        "-show_entries",
+                        "stream=bit_rate",
+                        "-of",
+                        "default=noprint_wrappers=1:nokey=1",
+                        video_file,
+                    ]
+                )
+                if _a_out and _a_out.strip().isdigit():
+                    audio_bps = int(_a_out.strip())
+            except Exception:
+                pass
+            if audio_bps > total_bps * 0.45:
+                audio_reencode_kbps = 64 if total_bps < 260_000 else 96
+                audio_bps = audio_reencode_kbps * 1000
+            video_bps = max(80_000, total_bps - audio_bps)
+            video_kbps = max(80, video_bps // 1000)
 
-        if codec:
-            cmd.extend(["-c:v", codec])
-        else:
-            cmd.extend(["-c:v", "libx264"])
+        def _build_cmd(include_subs=True, pass_num=0, pass_log=""):
+            c = [
+                "taskset",
+                "-c",
+                f"{cores}",
+                BinConfig.FFMPEG_NAME,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-progress",
+                "pipe:1",
+                "-y",
+                "-i",
+                video_file,
+                "-map",
+                "0:v:0",
+            ]
+            if pass_num != 1:
+                c.extend(["-map", "0:a?"])
+                if include_subs:
+                    c.extend(["-map", "0:s?"])
+            c.extend(["-c:v", vcodec, "-pix_fmt", "yuv420p"])
+            if pass_num == 1:
+                c.append("-an")
+            elif audio_reencode_kbps:
+                c.extend(["-c:a", "aac", "-b:a", f"{audio_reencode_kbps}k"])
+            else:
+                c.extend(["-c:a", "copy"])
+            if pass_num != 1 and include_subs:
+                if out_ext in (".mp4", ".mov", ".m4v"):
+                    c.extend(["-c:s", "mov_text"])
+                else:
+                    c.extend(["-c:s", "copy"])
+            if video_kbps > 0:
+                c.extend([
+                    "-b:v", f"{video_kbps}k",
+                    "-maxrate", f"{int(video_kbps * 1.45)}k",
+                    "-bufsize", f"{int(video_kbps * 2)}k",
+                ])
+                if pass_num in (1, 2) and pass_log:
+                    if "265" in vcodec or "hevc" in vcodec:
+                        c.extend(["-x265-params", f"pass={pass_num}:stats={pass_log}.log:no-info=1"])
+                    else:
+                        c.extend(["-pass", str(pass_num), "-passlogfile", pass_log])
+            elif crf:
+                c.extend(["-crf", str(crf)])
+            if preset:
+                c.extend(["-preset", str(preset)])
+            if height:
+                c.extend(["-vf", f"scale=-2:{int(height)}:flags=lanczos"])
+            elif resolution and "x" in str(resolution):
+                c.extend(["-s", str(resolution)])
+            if fps:
+                c.extend(["-r", str(fps)])
+            if pass_num == 1:
+                c.extend(["-f", "null", "-threads", f"{threads}", "/dev/null"])
+            else:
+                if out_ext in (".mp4", ".mov", ".m4v"):
+                    if "265" in vcodec or "hevc" in vcodec:
+                        c.extend(["-tag:v", "hvc1"])
+                    c.extend(["-movflags", "+faststart"])
+                c.extend(["-max_muxing_queue_size", "1024", "-threads", f"{threads}", output])
+            return c
 
-        cmd.extend(["-c:a", "copy", "-c:s", "copy"])
+        if video_kbps > 0:
+            import glob
+            pass_log = f"{output}.pass"
+            try:
+                # Pass 1
+                self.clear()
+                cmd1 = _build_cmd(include_subs=False, pass_num=1, pass_log=pass_log)
+                self._listener.subproc = await create_subprocess_exec(*cmd1, stdout=PIPE, stderr=PIPE)
+                await self._ffmpeg_progress()
+                _, stderr1 = await self._listener.subproc.communicate()
+                if self._listener.is_cancelled:
+                    return False
+                pass2_ok = self._listener.subproc.returncode == 0
+                for inc_subs in (True, False):
+                    if self._listener.is_cancelled:
+                        return False
+                    self.clear()
+                    cmd2 = _build_cmd(
+                        include_subs=inc_subs,
+                        pass_num=(2 if pass2_ok else 0),
+                        pass_log=pass_log,
+                    )
+                    self._listener.subproc = await create_subprocess_exec(*cmd2, stdout=PIPE, stderr=PIPE)
+                    await self._ffmpeg_progress()
+                    _, stderr2 = await self._listener.subproc.communicate()
+                    if self._listener.subproc.returncode == 0 and await aiopath.exists(output):
+                        return output
+                    if await aiopath.exists(output):
+                        await remove(output)
+                    if inc_subs and not self._listener.is_cancelled:
+                        LOGGER.warning(f"2-pass encode with subtitle stream failed ({stderr2.decode(errors='ignore').strip()[:160]}); retrying without subtitle stream")
+                        continue
+                    break
+                return False
+            finally:
+                for lf in glob.glob(f"{pass_log}*"):
+                    try:
+                        await remove(lf)
+                    except Exception:
+                        pass
 
-        if crf:
-            cmd.extend(["-crf", str(crf)])
-        if preset:
-            cmd.extend(["-preset", str(preset)])
-        if resolution and "x" in str(resolution):
-            cmd.extend(["-s", str(resolution)])
-        if fps:
-            cmd.extend(["-r", str(fps)])
-
-        cmd.extend(["-threads", f"{threads}", output])
-
-        if self._listener.is_cancelled:
-            return False
-        self._listener.subproc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
-        await self._ffmpeg_progress()
-        _, stderr = await self._listener.subproc.communicate()
-        code = self._listener.subproc.returncode
-
-        if code == 0 and await aiopath.exists(output):
-            return output
-        if await aiopath.exists(output):
-            await remove(output)
+        for inc_subs in (True, False):
+            if self._listener.is_cancelled:
+                return False
+            cmd = _build_cmd(include_subs=inc_subs)
+            self._listener.subproc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
+            await self._ffmpeg_progress()
+            _, stderr = await self._listener.subproc.communicate()
+            code = self._listener.subproc.returncode
+            if code == 0 and await aiopath.exists(output):
+                return output
+            if await aiopath.exists(output):
+                await remove(output)
+            if inc_subs and not self._listener.is_cancelled:
+                LOGGER.warning(f"Encode with subtitle stream failed ({stderr.decode(errors='ignore').strip()[:160]}); retrying without subtitle stream")
+                continue
+            break
         return False
 
     async def compress_video(self, video_file, quality="", crf="", preset="", audio_bitrate="", audio_codec=""):

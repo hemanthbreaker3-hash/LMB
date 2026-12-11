@@ -340,6 +340,23 @@ async def add_handlers():
     )
     TgClient.bot.add_handler(
         MessageHandler(
+            crunchy_mirror,
+            filters=command(BotCommands.CrunchyrollCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            crunchy_leech,
+            filters=command(BotCommands.CrunchyrollLeechCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        CallbackQueryHandler(crunchy_callback, filters=regex("^cr "))
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
             socialdl,
             filters=command(BotCommands.SocialdlCommand, case_sensitive=False)
             & CustomFilters.authorized,

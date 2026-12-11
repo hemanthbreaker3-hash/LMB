@@ -463,6 +463,10 @@ def get_help_string():
             help_lines.append(f"<b>{cmd_str}</b>: Get direct Seedr HTTP links.")
         elif key == "YtdlLeech":
             help_lines.append(f"<b>{cmd_str}</b>: Leech link via yt-dlp.")
+        elif key == "Crunchyroll":
+            help_lines.append(f"<b>{cmd_str}</b>: Search or mirror Crunchyroll anime.")
+        elif key == "CrunchyrollLeech":
+            help_lines.append(f"<b>{cmd_str}</b>: Search or leech Crunchyroll anime to Telegram.")
         elif key == "Clone":
             help_lines.append(
                 f"<b>{cmd_str}</b> [drive_url]: Copy files/folders in Google Drive."
@@ -602,6 +606,23 @@ Check gallery-dl configuration options from this <a href='https://github.com/mik
 gdl_opt = """<b>Options</b>: -opt
 
 /cmd link -opt {"cookies": "cookies.txt", "image-range": "1-50"}"""
+
+cr_main = """<b>Crunchyroll Anime Downloader</b>
+
+<code>/cr link_or_search_query</code> (Mirror)
+<code>/crl link_or_search_query</code> (Leech to Telegram)
+
+<b>Options:</b>
+• <code>-s</code>: Interactive Dub / Quality / Subtitles selector
+• <code>-sn 1</code>: Season number
+• <code>-ep 1-5</code> / <code>all</code>: Episode range
+• <code>-q 1080</code>: Video quality (1080, 720, 480, best)
+• <code>-dub ja-JP</code>: Dub language
+• <code>-sub en-US</code> / <code>all</code> / <code>none</code>: Subtitles
+• <code>-etp cookie</code>: Save Crunchyroll <code>etp_rt</code> cookie
+• <code>-wvd</code>: Reply to a <code>.wvd</code> file to install CDM (Sudo)"""
+
+CRUNCHY_HELP_DICT = {"main": cr_main}
 
 GDL_HELP_DICT = {
     "main": gdl_main,

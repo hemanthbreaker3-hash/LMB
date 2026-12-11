@@ -157,3 +157,12 @@ def is_tldv_link(url: str):
             str(url or ""),
         )
     )
+
+
+def is_crunchyroll_link(url: str):
+    return bool(
+        re_match(
+            r"https?://(?:www\.)?crunchyroll\.com/(?:[a-z-]{2,5}/)?(series|watch)/([A-Z0-9]+)",
+            str(url or ""),
+        )
+    )

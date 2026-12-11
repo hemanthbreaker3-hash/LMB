@@ -27,6 +27,7 @@ from ..helper.ext_utils.status_utils import (
 )
 from ..helper.ext_utils.exceptions import DirectDownloadLinkException
 from ..helper.ext_utils.links_utils import (
+    is_crunchyroll_link,
     is_tldv_link,
     is_gdrive_id,
     is_gdrive_link,
@@ -184,6 +185,7 @@ class Mirror(TaskListener):
             "-ses": False,
             "-yt": False,
             "-vt": False,
+            "-en": False,
             "-tmv": False,
             "-as": False,
             "-audosplit": False,
@@ -234,6 +236,26 @@ class Mirror(TaskListener):
         if "-vt" in input_list:
             args["-vt"] = True
             input_list = [token for token in input_list if token != "-vt"]
+        if "-en" in input_list:
+            from re import match as _en_re_match
+            _new_input_list = []
+            _idx = 0
+            while _idx < len(input_list):
+                if input_list[_idx] == "-en":
+                    args["-en"] = True
+                    if _idx + 1 < len(input_list) and _en_re_match(
+                        r"^\d+(?:\.\d+)?\s*(?:k|kb|kib|m|mb|mib|g|gb|gib|b)$",
+                        str(input_list[_idx + 1]).strip(),
+                        flags=2,
+                    ):
+                        args["-en"] = str(input_list[_idx + 1]).strip()
+                        _idx += 2
+                        continue
+                    _idx += 1
+                    continue
+                _new_input_list.append(input_list[_idx])
+                _idx += 1
+            input_list = _new_input_list
         if "-tmv" in input_list:
             args["-tmv"] = True
             input_list = [token for token in input_list if token != "-tmv"]
@@ -334,6 +356,14 @@ class Mirror(TaskListener):
         self.hls_requested = hls_requested
         self.vt_requested = bool(args.get("-vt", False))
         self.vt_mode = None
+        _en_raw = args.get("-en", False)
+        self.en_requested = bool(_en_raw)
+        if isinstance(_en_raw, str) and _en_raw.strip():
+            from ..helper.ext_utils.bot_utils import get_size_bytes as _get_en_size_bytes
+            self.en_target_size = int(_get_en_size_bytes(_en_raw.strip()) or 0)
+        else:
+            self.en_target_size = int(getattr(self, "en_target_size", 0) or 0)
+        self.en_qualities = list(getattr(self, "en_qualities", None) or [])
 
         user_auto_merge = self.user_dict.get("AUTO_MERGE", False) or (
             "AUTO_MERGE" not in self.user_dict and getattr(Config, "AUTO_MERGE", False)
@@ -646,6 +676,36 @@ class Mirror(TaskListener):
 
         # Spawn remaining multi (-i) tasks AFTER ht config is saved so every
         # archive task shares the same -m folder merge/extract settings.
+        if self.en_requested and not self.en_qualities:
+            saved_en = None
+            if getattr(self, "same_dir", None) and "_en_config" in self.same_dir:
+                saved_en = self.same_dir["_en_config"]
+            elif self.multi_tag and self.multi_tag in ht_tasks and "saved_en" in ht_tasks[self.multi_tag]:
+                saved_en = ht_tasks[self.multi_tag]["saved_en"]
+            if saved_en:
+                self.en_qualities = list(saved_en)
+                if not self.en_target_size:
+                    if getattr(self, "same_dir", None) and "_en_target_size" in self.same_dir:
+                        self.en_target_size = int(self.same_dir["_en_target_size"] or 0)
+                    elif self.multi_tag and self.multi_tag in ht_tasks:
+                        self.en_target_size = int(ht_tasks[self.multi_tag].get("saved_en_size", 0) or 0)
+            else:
+                from ..helper.video_utils.en_menu import choose_en_qualities
+                self.en_qualities = await choose_en_qualities(
+                    self.client, self.message, self.user_id, target_size=self.en_target_size
+                )
+                if not self.en_qualities or getattr(self, "is_cancelled", False):
+                    await send_message(self.message, "<blockquote>Encode quality selection cancelled or timed out; download was not started.</blockquote>")
+                    await self.remove_from_same_dir()
+                    await delete_links(self.message)
+                    return
+                if getattr(self, "same_dir", None) is not None:
+                    self.same_dir["_en_config"] = list(self.en_qualities)
+                    self.same_dir["_en_target_size"] = self.en_target_size
+                if self.multi_tag:
+                    ht_tasks.setdefault(self.multi_tag, {})["saved_en"] = list(self.en_qualities)
+                    ht_tasks[self.multi_tag]["saved_en_size"] = self.en_target_size
+
         await self.run_multi(input_list, Mirror)
 
         path = f"{DOWNLOAD_DIR}{self.mid}{self.folder_name}"
@@ -763,6 +823,7 @@ class Mirror(TaskListener):
                 if self.multi_tag:
                     ht_tasks.setdefault(self.multi_tag, {})["saved_vt"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
             self.vt_mode = self.vidMode[0]
+
 
         try:
             await self.before_start()
@@ -888,6 +949,9 @@ class Mirror(TaskListener):
                     vt_requested=self.vt_requested,
                     vidMode=getattr(self, "vidMode", None),
                     vt_mode=self.vt_mode,
+                    en_requested=self.en_requested,
+                    en_qualities=self.en_qualities,
+                    en_target_size=self.en_target_size,
                 ).new_event()
             )
             return
@@ -1077,6 +1141,9 @@ class Mirror(TaskListener):
             await add_gd_download(self, path)
         elif is_mega_link(self.link):
             await add_mega_download(self, f"{path}/")
+        elif is_crunchyroll_link(self.link) and not Config.DISABLE_CRUNCHYROLL:
+            from .crunchyroll import Crunchyroll
+            await Crunchyroll(self.client, self.message, is_leech=self.is_leech).new_event()
         elif is_tldv_link(self.link):
             await add_tldv_download(self, path, headers)
         else:
@@ -1222,6 +1289,9 @@ class Mirror(TaskListener):
                     sub_task.merge_videos = getattr(self, "merge_videos", False)
                     sub_task.vt_requested = getattr(self, "vt_requested", False)
                     sub_task.vt_mode = getattr(self, "vt_mode", None)
+                    sub_task.en_requested = getattr(self, "en_requested", False)
+                    sub_task.en_qualities = list(getattr(self, "en_qualities", None) or [])
+                    sub_task.en_target_size = int(getattr(self, "en_target_size", 0) or 0)
                     if getattr(self, "vidMode", None):
                         sub_task.vidMode = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
                     sub_task.name = self.name

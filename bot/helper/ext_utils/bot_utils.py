@@ -145,10 +145,11 @@ def _build_command_usage(help_dict, command_key):
 
 
 def create_help_buttons():
-    from .help_messages import YT_HELP_DICT
+    from .help_messages import CRUNCHY_HELP_DICT, YT_HELP_DICT
     _build_command_usage(MIRROR_HELP_DICT, "mirror")
     _build_command_usage(CLONE_HELP_DICT, "clone")
     _build_command_usage(YT_HELP_DICT, "yt")
+    _build_command_usage(CRUNCHY_HELP_DICT, "cr")
 
 
 def compare_versions(v1, v2):
@@ -277,6 +278,7 @@ def arg_parser(items, arg_base):
         "-tm",
         "-tc",
         "-vt",
+        "-en",
         "-tmv",
         "-as",
         "-audosplit",
@@ -310,6 +312,7 @@ def arg_parser(items, arg_base):
         "-tm",
         "-tc",
         "-vt",
+        "-en",
         "-as",
         "-audosplit",
         "-zim",
