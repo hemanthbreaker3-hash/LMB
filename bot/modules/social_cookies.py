@@ -141,10 +141,19 @@ async def _wait_for_cookie(client, query, user_id, platform):
                     f"{describe_cookie_report(report)}"
                 )
             else:
+                cookie_txt = ""
+                with suppress(Exception):
+                    with open(path, "r", encoding="utf-8", errors="ignore") as _cf:
+                        cookie_txt = _cf.read()
                 update_user_ldata(user_id, "SOCIAL_COOKIE_FILES", {
                     **user_data.get(user_id, {}).get("SOCIAL_COOKIE_FILES", {}),
                     platform: path,
                 })
+                if cookie_txt:
+                    update_user_ldata(user_id, "SOCIAL_COOKIE_DATA", {
+                        **user_data.get(user_id, {}).get("SOCIAL_COOKIE_DATA", {}),
+                        platform: cookie_txt,
+                    })
                 await database.update_user_data(user_id)
                 await send_message(
                     msg,

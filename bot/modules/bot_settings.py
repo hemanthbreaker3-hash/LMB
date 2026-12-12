@@ -1985,15 +1985,17 @@ async def load_config():
             try:
                 from os import environ
 
+                from ..helper.ext_utils.db_handler import bson_safe
                 settings = sys.modules.get("config")
                 config_file = {}
+                valid_keys = set(var_list) | set(Config.get_all().keys())
                 if settings:
-                    config_file = {
-                        k: v.strip() if isinstance(v, str) else v
-                        for k, v in vars(settings).items()
-                        if not k.startswith("__")
-                    }
-                config_file.update({k: environ[k].strip() for k in var_list if k in environ})
+                    for k, v in vars(settings).items():
+                        if not k.startswith("__") and k.upper() in valid_keys:
+                            config_file[k.upper()] = bson_safe(v.strip() if isinstance(v, str) else v)
+                for k in var_list:
+                    if k in environ and environ[k].strip():
+                        config_file[k] = environ[k].strip()
 
                 part = db_partition_id((Config.BOT_TOKEN or "").split(":", 1)[0])
                 deploy_filter = {"_id": part}
@@ -2017,7 +2019,7 @@ async def load_config():
 
                 Config.load_dict(db_config)
                 await database.db.settings.deployConfig.replace_one(
-                    deploy_filter, config_file, upsert=True
+                    deploy_filter, bson_safe(config_file), upsert=True
                 )
                 await database.update_config(Config.get_all())
             except Exception as e:

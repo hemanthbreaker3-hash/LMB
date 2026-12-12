@@ -6,10 +6,10 @@ from uuid import uuid4
 from aiofiles import open as aiopen
 from aiofiles.os import path as aiopath
 from pymongo import AsyncMongoClient
-from pymongo.errors import PyMongoError
+from pymongo.errors import AutoReconnect, ConnectionFailure, NetworkTimeout, PyMongoError
 from pymongo.server_api import ServerApi
 
-from ... import LOGGER, qbit_options, rss_dict, user_data
+from ... import LOGGER, qbit_options, rss_dict, user_data, var_list
 from ...core.config_manager import Config
 from ...core.tg_client import TgClient, db_partition_id
 
@@ -62,14 +62,43 @@ def _new_uuid():
     return uuid4().hex
 
 
+def bson_safe(val):
+    if val is None or isinstance(val, (bool, int, float, str, bytes, bytearray)):
+        return val
+    if isinstance(val, (list, tuple, set)):
+        return [bson_safe(v) for v in val]
+    if isinstance(val, dict):
+        out = {}
+        for k, v in val.items():
+            sk = str(k)
+            if sk.startswith("$") or "." in sk:
+                sk = sk.lstrip("$").replace(".", "_") or "_"
+            out[sk] = bson_safe(v)
+        return out
+    return str(val)
+
+
 def _safe_db(default_return=None):
     def decorator(func):
         @wraps(func)
         async def wrapper(self, *args, **kwargs):
             if self._return or self.db is None:
-                return default_return() if callable(default_return) else default_return
+                if Config.DATABASE_URL:
+                    await self.connect()
+                if self._return or self.db is None:
+                    return default_return() if callable(default_return) else default_return
             try:
                 return await func(self, *args, **kwargs)
+            except (AutoReconnect, ConnectionFailure, NetworkTimeout) as net_err:
+                LOGGER.warning(f"MongoDB connection lost in {func.__name__} ({net_err}); reconnecting...")
+                await self.connect()
+                if not self._return and self.db is not None:
+                    try:
+                        return await func(self, *args, **kwargs)
+                    except Exception as retry_err:
+                        LOGGER.warning(f"MongoDB operation {func.__name__} retry failed ({retry_err}); skipping.")
+                        return default_return() if callable(default_return) else default_return
+                return default_return() if callable(default_return) else default_return
             except Exception as e:
                 LOGGER.warning(f"MongoDB operation {func.__name__} failed ({e}); skipping.")
                 return default_return() if callable(default_return) else default_return
@@ -104,9 +133,11 @@ class DbManager:
             self._conn = AsyncMongoClient(
                 database_url,
                 server_api=ServerApi("1"),
-                serverSelectionTimeoutMS=6000,
-                connectTimeoutMS=6000,
-                socketTimeoutMS=10000,
+                serverSelectionTimeoutMS=12000,
+                connectTimeoutMS=12000,
+                socketTimeoutMS=20000,
+                retryWrites=True,
+                retryReads=True,
             )
             await self._conn.admin.command("ping")
             self.db = self._conn.wzmlx
@@ -164,38 +195,45 @@ class DbManager:
         try:
             settings = import_module("config")
         except ModuleNotFoundError:
-            return
-        config_file = {
-            key: value.strip() if isinstance(value, str) else value
-            for key, value in vars(settings).items()
-            if not key.startswith("__")
-        }
+            settings = None
+        valid_keys = set(var_list) | set(Config.get_all().keys())
+        config_file = {}
+        if settings is not None:
+            for key, value in vars(settings).items():
+                if key.startswith("__"):
+                    continue
+                ukey = key.upper()
+                if ukey in valid_keys:
+                    config_file[ukey] = bson_safe(value.strip() if isinstance(value, str) else value)
         await self.db.settings.deployConfig.replace_one(
             {"_id": _part()}, config_file, upsert=True
         )
 
     @_safe_db()
     async def update_config(self, dict_):
+        safe_dict = bson_safe(dict_ or {})
+        if not safe_dict:
+            return
         await self.db.settings.config.update_one(
-            {"_id": _part()}, {"$set": dict_}, upsert=True
+            {"_id": _part()}, {"$set": safe_dict}, upsert=True
         )
 
     @_safe_db()
     async def update_aria2(self, key, value):
         await self.db.settings.aria2c.update_one(
-            {"_id": _part()}, {"$set": {key: value}}, upsert=True
+            {"_id": _part()}, {"$set": {str(key): bson_safe(value)}}, upsert=True
         )
 
     @_safe_db()
     async def update_qbittorrent(self, key, value):
         await self.db.settings.qbittorrent.update_one(
-            {"_id": _part()}, {"$set": {key: value}}, upsert=True
+            {"_id": _part()}, {"$set": {str(key): bson_safe(value)}}, upsert=True
         )
 
     @_safe_db()
     async def save_qbit_settings(self):
         await self.db.settings.qbittorrent.update_one(
-            {"_id": _part()}, {"$set": qbit_options}, upsert=True
+            {"_id": _part()}, {"$set": bson_safe(qbit_options)}, upsert=True
         )
 
     @_safe_db()
@@ -226,15 +264,22 @@ class DbManager:
 
     @_safe_db()
     async def update_user_data(self, user_id):
-        data = user_data.get(user_id, {})
-        data = data.copy()
-        for key in (
+        if isinstance(user_id, str) and user_id.lstrip("-").isdigit():
+            uid_key = int(user_id)
+            raw_data = user_data.get(uid_key) or user_data.get(user_id) or {}
+        else:
+            uid_key = user_id
+            raw_data = user_data.get(uid_key, {})
+        data = bson_safe(dict(raw_data))
+        data.pop("_id", None)
+        binary_keys = (
             "THUMBNAIL",
             "RCLONE_CONFIG",
             "TOKEN_PICKLE",
             "USER_COOKIE_FILE",
             "INTRO_SUB_IMAGE",
-        ):
+        )
+        for key in binary_keys:
             data.pop(key, None)
         pipeline = [
             {
@@ -247,18 +292,7 @@ class DbManager:
                                     "$filter": {
                                         "input": {"$objectToArray": "$$ROOT"},
                                         "as": "field",
-                                        "cond": {
-                                            "$in": [
-                                                "$$field.k",
-                                                [
-                                                    "THUMBNAIL",
-                                                    "RCLONE_CONFIG",
-                                                    "TOKEN_PICKLE",
-                                                    "USER_COOKIE_FILE",
-                                                    "INTRO_SUB_IMAGE",
-                                                ],
-                                            ]
-                                        },
+                                        "cond": {"$in": ["$$field.k", list(binary_keys)]},
                                     }
                                 }
                             },
@@ -267,7 +301,13 @@ class DbManager:
                 }
             }
         ]
-        await self.db.users[_part()].update_one({"_id": user_id}, pipeline, upsert=True)
+        try:
+            await self.db.users[_part()].update_one({"_id": uid_key}, pipeline, upsert=True)
+        except PyMongoError:
+            if data:
+                await self.db.users[_part()].update_one({"_id": uid_key}, {"$set": data}, upsert=True)
+            else:
+                await self.db.users[_part()].update_one({"_id": uid_key}, {"$setOnInsert": {"_id": uid_key}}, upsert=True)
 
     @_safe_db()
     async def update_user_doc(self, user_id, key, path=""):
@@ -286,13 +326,13 @@ class DbManager:
     async def rss_update_all(self):
         for user_id in list(rss_dict.keys()):
             await self.db.rss[_part()].replace_one(
-                {"_id": user_id}, rss_dict[user_id], upsert=True
+                {"_id": user_id}, bson_safe(rss_dict[user_id]), upsert=True
             )
 
     @_safe_db()
     async def rss_update(self, user_id):
         await self.db.rss[_part()].replace_one(
-            {"_id": user_id}, rss_dict[user_id], upsert=True
+            {"_id": user_id}, bson_safe(rss_dict[user_id]), upsert=True
         )
 
     @_safe_db()

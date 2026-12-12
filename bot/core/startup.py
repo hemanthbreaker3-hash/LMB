@@ -31,7 +31,7 @@ from .. import (
 )
 from ..helper.ext_utils.bot_utils import cmd_exec, derive_service_password
 from ..helper.ext_utils.deprecations import Deprecations
-from ..helper.ext_utils.db_handler import database
+from ..helper.ext_utils.db_handler import bson_safe, database
 from .config_manager import Config, BinConfig
 from .tg_client import TgClient, db_partition_id
 from .torrent_manager import TorrentManager
@@ -146,19 +146,25 @@ async def load_settings():
                 PART = db_partition_id(BOT_ID)
                 TgClient.PARTITION = PART
             deploy_filter = {"_id": PART}
+            config_file = {}
             try:
-                Config.load_config()
-                config_file = Config.get_all()
+                from importlib import util as _imp_util
+                from pathlib import Path as _Path
+                _cfg_path = _Path(__file__).resolve().parents[2] / "config.py"
+                if _cfg_path.is_file():
+                    _spec = _imp_util.spec_from_file_location("_cdmlx_deploy_snapshot", _cfg_path)
+                    if _spec and _spec.loader:
+                        _cfg_mod = _imp_util.module_from_spec(_spec)
+                        _spec.loader.exec_module(_cfg_mod)
+                        _valid_keys = set(var_list) | set(Config.get_all().keys())
+                        for _k, _v in vars(_cfg_mod).items():
+                            if not _k.startswith("__") and _k.upper() in _valid_keys:
+                                config_file[_k.upper()] = bson_safe(_v.strip() if isinstance(_v, str) else _v)
             except Exception as exc:
                 LOGGER.warning(f"Could not load root config.py snapshot: {exc}")
-                config_file = {}
-            config_file.update(
-                {
-                    key: value.strip() if isinstance(value, str) else value
-                    for key, value in environ.items()
-                    if key in var_list
-                }
-            )
+            for key, value in environ.items():
+                if key in var_list and str(value).strip() != "":
+                    config_file[key] = value.strip() if isinstance(value, str) else value
 
             old_config = await database.db.settings.deployConfig.find_one(
                 deploy_filter, {"_id": 0}
@@ -212,9 +218,9 @@ async def load_settings():
 
             if config_dict:
                 Config.load_dict(config_dict)
-
-            Config.load_config()
-            Config.load_env()
+            else:
+                Config.load_config()
+                Config.load_env()
             Config.validate_required()
 
             if pf_dict:
@@ -272,6 +278,14 @@ async def load_settings():
                         if row.get(key):
                             await save_file(path, row[key])
                             row[key] = path
+                    if isinstance(row.get("SOCIAL_COOKIE_DATA"), dict):
+                        sc_files = dict(row.get("SOCIAL_COOKIE_FILES") or {})
+                        for plat, content in row["SOCIAL_COOKIE_DATA"].items():
+                            if content:
+                                sc_path = f"cookies/{uid}/social_{plat}.txt"
+                                await save_file(sc_path, content)
+                                sc_files[plat] = sc_path
+                        row["SOCIAL_COOKIE_FILES"] = sc_files
                     Deprecations.migrate_user(row)
                     user_data[uid] = row
                 LOGGER.info("Users Data has been imported from MongoDB")
@@ -297,7 +311,7 @@ async def save_settings():
     if database.db is None:
         return
     try:
-        config_file = Config.get_all()
+        config_file = bson_safe(Config.get_all())
         if TgClient.PARTITION:
             PART = str(TgClient.PARTITION)
         else:
@@ -309,7 +323,7 @@ async def save_settings():
         )
         if await database.db.settings.aria2c.find_one(deploy_filter) is None:
             await database.db.settings.aria2c.update_one(
-                deploy_filter, {"$set": aria2_options}, upsert=True
+                deploy_filter, {"$set": bson_safe(aria2_options)}, upsert=True
             )
         if await database.db.settings.qbittorrent.find_one(deploy_filter) is None:
             await database.save_qbit_settings()
