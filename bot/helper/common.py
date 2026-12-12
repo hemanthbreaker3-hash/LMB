@@ -2662,6 +2662,28 @@ class TaskConfig:
             return ospath.dirname(dl_path)
         return dl_path
 
+    def _add_auto_merge_dumps(self):
+        if not hasattr(self, "leech_dests") or self.leech_dests is None:
+            self.leech_dests = []
+        for raw_src in (
+            self.user_dict.get("AUTO_MERGE_DUMP", ""),
+            getattr(Config, "AUTO_MERGE_DUMP", ""),
+        ):
+            if not raw_src:
+                continue
+            tokens = (
+                [str(x).strip() for x in raw_src.values()]
+                if isinstance(raw_src, dict)
+                else (
+                    [str(x).strip() for x in raw_src]
+                    if isinstance(raw_src, (list, tuple, set))
+                    else re.split(r"[,\s]+", str(raw_src).strip())
+                )
+            )
+            for tok in tokens:
+                if tok:
+                    self._add_dest_seat(self.leech_dests, tok)
+
     def _is_no_half_merge(self):
         mode = str(self.user_dict.get("AUTO_MERGE_SPLIT_MODE", "default")).lower()
         return mode == "no_half" and self.is_leech and not self.compress and self.split_size > 0
@@ -2826,6 +2848,7 @@ class TaskConfig:
                     self.merged_source_videos = [ospath.basename(vf) for vf in v_files]
                     self.is_file = False
                     self.name = ospath.basename(work_dir)
+                    self._add_auto_merge_dumps()
                     return work_dir
                 return dl_path
 
@@ -2835,6 +2858,7 @@ class TaskConfig:
         if res and await aiopath.exists(output_file) and await get_path_size(output_file) > 0:
             src_names = [ospath.basename(vf) for vf in v_files]
             self.merged_source_videos = src_names
+            self._add_auto_merge_dumps()
             self.merged_video_map[ospath.abspath(output_file)] = src_names
             if not save_files:
                 for vf in v_files:
@@ -3268,6 +3292,7 @@ class TaskConfig:
                     self.merged_source_videos = [ospath.basename(vf) for vf in v_files]
                     self.is_file = False
                     self.name = ospath.basename(work_dir)
+                    self._add_auto_merge_dumps()
                     return work_dir
                 return dl_path
 
@@ -3283,6 +3308,7 @@ class TaskConfig:
             if len(v_files) >= 2:
                 src_names = [ospath.basename(vf) for vf in v_files]
                 self.merged_source_videos = src_names
+                self._add_auto_merge_dumps()
                 self.merged_video_map[ospath.abspath(output_file)] = src_names
             save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
             if not save_files:

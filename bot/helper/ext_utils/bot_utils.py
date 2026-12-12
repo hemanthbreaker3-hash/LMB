@@ -286,6 +286,8 @@ def arg_parser(items, arg_base):
         "-zim",
         "-zipimages",
         "-mv",
+        "-am",
+        "-merge",
         "-ses",
         "-tb",
     }
@@ -318,6 +320,8 @@ def arg_parser(items, arg_base):
         "-zim",
         "-zipimages",
         "-mv",
+        "-am",
+        "-merge",
         "-ses",
         "-tb",
     }

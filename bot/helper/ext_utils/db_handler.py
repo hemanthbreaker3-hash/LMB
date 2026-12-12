@@ -117,6 +117,8 @@ def _backup_file_path():
 
 def save_local_backup():
     try:
+        if Config.DATABASE_URL and not getattr(database, "_settings_loaded", False):
+            return
         from json import dump as _jdump
         from os import replace as _os_replace, path as ospath
         bpath = _backup_file_path()
@@ -350,6 +352,11 @@ class DbManager:
             }
         ]
         save_local_backup()
+        if Config.DATABASE_URL and not getattr(self, "_settings_loaded", False):
+            # Never run destructive $replaceRoot before initial DB load completes
+            if data:
+                await self.db.users[_part()].update_one({"_id": uid_key}, {"$set": data}, upsert=True)
+            return
         try:
             await self.db.users[_part()].update_one({"_id": uid_key}, pipeline, upsert=True)
         except PyMongoError:

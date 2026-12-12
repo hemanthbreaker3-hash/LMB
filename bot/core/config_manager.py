@@ -153,6 +153,7 @@ class Config:
     ARCHIVE_LIMIT = 0
     STORAGE_LIMIT = 0
     LEECH_LOG_CHAT = ""
+    AUTO_MERGE_DUMP = ""
     LEECH_DUMP_CHATS = {}
     LINKS_LOG_ID = ""
     MIRROR_LOG_ID = ""

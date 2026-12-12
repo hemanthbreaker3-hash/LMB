@@ -272,11 +272,11 @@ zip_images_arg = """<b>Zip Images Only:</b> -zim / -zipimages
 
 <blockquote>Packs all image files in the task folder into <code>Images.zip</code> while keeping videos and other files normal.</blockquote>"""
 
-merge_videos_arg = """<b>Merge Videos:</b> -mv
+merge_videos_arg = """<b>Merge Videos / Force Auto Merge:</b> -mv / -am / -merge
 
-<code>/cmd -i 3 -m Pack -mv</code>
+<code>/cmd -i 3 -m Pack -mv</code> or <code>/cmd link -am</code>
 
-<blockquote>Automatically merges multiple video files in the folder into a single <code>.mkv</code> via FFmpeg concat before upload.</blockquote>"""
+<blockquote><code>-mv</code> merges multiple video files via FFmpeg concat. <code>-am</code> / <code>-merge</code> forces Auto Merge (videos + audio/subtitle tracks) for that task even if Auto Merge is off in User Settings.</blockquote>"""
 
 user_dumps_arg = """<b>Selective Dump Routing:</b> -ud
 

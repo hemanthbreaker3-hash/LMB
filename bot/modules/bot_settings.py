@@ -233,6 +233,7 @@ DEFAULT_DESP = {
     "STORAGE_LIMIT": "Min free storage limit in GB.",
     "LEECH_LOG_CHAT": "Chat ID for leeched dumps.",
     "LEECH_DUMP_CHATS": "Named dump chats dict.",
+    "AUTO_MERGE_DUMP": "Default dump chat(s) for auto-merged outputs.",
     "LINKS_LOG_ID": "Chat ID for link logs.",
     "MIRROR_LOG_ID": "Chat ID for mirror logs.",
     "LEECH_PREFIX": "Leech filename prefix.",

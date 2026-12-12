@@ -69,6 +69,8 @@ class OttDownloader(TaskListener):
             "-l": False,
             "-n": "",
             "-z": False,
+            "-am": False,
+            "-merge": False,
             "-up": "",
             "-rcf": "",
         }
@@ -101,6 +103,9 @@ class OttDownloader(TaskListener):
 
         self.link = raw_link
         self.name = args["-n"] or ""
+        if args.get("-am") or args.get("-merge"):
+            self.auto_merge = True
+            self.merge_mode = self.user_dict.get("AUTO_MERGE_MODE", "normal")
         self.compress = args["-z"]
         self.up_dest = args["-up"]
         self.rc_flags = args["-rcf"]

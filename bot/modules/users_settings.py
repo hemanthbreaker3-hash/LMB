@@ -1207,6 +1207,17 @@ Configure custom video encoding, compression, and watermark overlays for uploads
             nh_st = "✓ " if merge_split_mode == "no_half" else ""
             buttons.data_button(f"{d_st}Default", f"{_cb_prefix()} {user_id} set_merge_split_mode default")
             buttons.data_button(f"{nh_st}File No Half", f"{_cb_prefix()} {user_id} set_merge_split_mode no_half")
+            am_dump = str(user_dict.get("AUTO_MERGE_DUMP", "") or "").strip()
+            am_dump_disp = am_dump if am_dump else "None"
+            buttons.data_button(
+                f"📥 Merge Dump: {am_dump_disp[:16]}",
+                f"{_cb_prefix()} {user_id} auto_merge_dump",
+            )
+            if am_dump:
+                buttons.data_button(
+                    "🗑️ Clear Merge Dump",
+                    f"{_cb_prefix()} {user_id} auto_merge_dump_clear",
+                )
 
         save_files = user_dict.get("SAVE_FILES", False)
         buttons.data_button(
@@ -1269,6 +1280,7 @@ Configure custom video encoding, compression, and watermark overlays for uploads
 • <b>Intro Subtitle:</b> <b>{escape(intro_summary)}</b>
 • <b>Auto Video Merge:</b> <b>{'Enabled (' + merge_mode.title() + ' Mode | ' + ('File No Half' if merge_split_mode == 'no_half' else 'Default') + ')' if auto_merge else 'Disabled'}</b>
 • <b>Keep Original Files on Merge:</b> <b>{'Enabled' if save_files else 'Disabled'}</b>
+• <b>Auto Merge Dump:</b> <code>{escape(str(user_dict.get('AUTO_MERGE_DUMP') or getattr(Config, 'AUTO_MERGE_DUMP', '') or 'None'))}</code>
 
 • <b>Automatic Audio Split:</b> <b>{'Enabled' if audio_split_enabled else 'Disabled'}</b>
 {audio_split_details}</blockquote>"""
@@ -4055,6 +4067,42 @@ The session string is a private login credential and is never shown back.</block
         _set_ud(user_id, "AUTO_MERGE_SPLIT_MODE", val)
         await update_user_settings(query, stype="vtools")
         await database.update_user_data(user_id)
+    elif data[2] == "auto_merge_dump_clear":
+        await query.answer("Auto Merge Dump cleared!", show_alert=False)
+        _pop_ud(user_id, "AUTO_MERGE_DUMP")
+        await update_user_settings(query, stype="vtools")
+        await database.update_user_data(user_id)
+    elif data[2] == "auto_merge_dump":
+        await query.answer()
+        cur_dump = str(user_dict.get("AUTO_MERGE_DUMP", "") or "None")
+        prompt_text = (
+            "<b>📥 Auto Merge Dump Chat(s)</b>\n\n"
+            f"• <b>Current:</b> <code>{escape(cur_dump)}</code>\n"
+            "• Send Chat ID (e.g. <code>-1001234567890</code>), <code>@username</code>, or <code>-100123456|topic_id</code>.\n"
+            "• Separate multiple dumps with commas. Send <code>none</code> to clear.\n"
+            "⏱️ <b>Time Left:</b> <code>60 sec</code>"
+        )
+        await edit_message(
+            message,
+            prompt_text,
+            ButtonMaker().data_button("❌ Cancel", f"{_cb_prefix()} {user_id} back vtools").build_menu(1),
+        )
+
+        async def save_auto_merge_dump(_, msg):
+            val = (msg.text or "").strip()
+            with suppress(Exception):
+                await delete_message(msg)
+            if val.lower() in ("none", "clear", "off", "reset"):
+                _pop_ud(user_id, "AUTO_MERGE_DUMP")
+            elif val:
+                _set_ud(user_id, "AUTO_MERGE_DUMP", val)
+            await update_user_settings(query, stype="vtools")
+            await database.update_user_data(user_id)
+
+        async def cancel_auto_merge_dump():
+            await update_user_settings(query, stype="vtools")
+
+        await event_handler(client, query, save_auto_merge_dump, cancel_auto_merge_dump)
     elif data[2] == "split_mode":
         await query.answer()
         _set_ud(user_id, "SPLIT_MODE", data[3])

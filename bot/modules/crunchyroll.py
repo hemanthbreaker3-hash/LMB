@@ -109,6 +109,8 @@ class Crunchyroll(TaskListener):
             "-j": False,
             "-bh": False,
             "-hl": False,
+            "-am": False,
+            "-merge": False,
             "-wvd": False,
             "-i": 0,
             "-sp": 0,

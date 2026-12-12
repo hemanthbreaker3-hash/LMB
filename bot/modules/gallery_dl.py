@@ -65,6 +65,8 @@ class GalleryDL(TaskListener):
             "-zim": False,
             "-zipimages": False,
             "-mv": False,
+            "-am": False,
+            "-merge": False,
             "-ses": False,
             "-sv": False,
             "-ss": False,
@@ -123,6 +125,9 @@ class GalleryDL(TaskListener):
             self.up_dest = "buzzheavier"
         self.zip_images = bool(args["-zim"] or args["-zipimages"])
         self.merge_videos = args["-mv"]
+        if args.get("-am") or args.get("-merge"):
+            self.auto_merge = True
+            self.merge_mode = self.user_dict.get("AUTO_MERGE_MODE", "normal")
         self.split_ext_suffix = args["-ses"]
         self.thumb = args["-t"]
         self.split_size = args["-sp"]

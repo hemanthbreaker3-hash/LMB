@@ -344,6 +344,8 @@ class YtDlp(TaskListener):
             "-zim": False,
             "-zipimages": False,
             "-mv": False,
+            "-am": False,
+            "-merge": False,
             "-as": False,
             "-audosplit": False,
             "-trackmanager": False,
@@ -489,6 +491,9 @@ class YtDlp(TaskListener):
             self.up_dest = "buzzheavier"
         self.zip_images = bool(args["-zim"] or args["-zipimages"])
         self.merge_videos = args["-mv"]
+        if args.get("-am") or args.get("-merge"):
+            self.auto_merge = True
+            self.merge_mode = self.user_dict.get("AUTO_MERGE_MODE", "normal")
         self.bot_trans = args["-bt"]
         self.user_trans = args["-ut"]
         self.metadata_dict = self.default_metadata_dict.copy()

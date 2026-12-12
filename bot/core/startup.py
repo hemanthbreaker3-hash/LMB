@@ -162,13 +162,14 @@ async def load_settings():
         )
         _restore_from_local_backup()
         return
-    # Connect first (with retry for transient cold-start DNS/TLS blips).
-    for attempt in range(3):
+    # Connect first (with progressive retry for cold-start DNS/TLS blips).
+    _delays = (2, 3, 5, 8)
+    for attempt in range(5):
         await database.connect()
         if database.db is not None:
             break
-        if attempt < 2:
-            await sleep(2)
+        if attempt < len(_delays):
+            await sleep(_delays[attempt])
     if database.db is None:
         LOGGER.error(
             "DATABASE_URL is configured but MongoDB is unavailable. "
@@ -268,6 +269,8 @@ async def load_settings():
             if pf_dict:
                 for key, value in pf_dict.items():
                     if value:
+                        if key == "config__py":
+                            continue
                         file_ = key.replace("__", ".")
                         async with aiopen(file_, "wb+") as f:
                             await f.write(value)
@@ -354,14 +357,14 @@ async def load_settings():
 
 
 async def save_settings():
-    save_local_backup()
     if database.db is None:
         if Config.DATABASE_URL:
             await database.connect()
         if database.db is None:
+            save_local_backup()
             return
     if Config.DATABASE_URL and not getattr(database, "_settings_loaded", False):
-        # Never overwrite existing MongoDB settings if initial load_settings failed.
+        # Never overwrite existing MongoDB settings or local backup if initial load_settings failed.
         try:
             part = str(TgClient.PARTITION or db_partition_id(TgClient.ID or (Config.BOT_TOKEN or "").split(":", 1)[0]))
             existing = await database.db.settings.config.find_one({"_id": part}, {"_id": 1})
@@ -369,8 +372,12 @@ async def save_settings():
                 LOGGER.warning("Skipping save_settings overwrite because initial DB load had not completed; loading from DB instead.")
                 await load_settings()
                 return
+            await load_settings()
+            if not getattr(database, "_settings_loaded", False):
+                return
         except Exception:
             return
+    save_local_backup()
     try:
         config_file = bson_safe(Config.get_all())
         if TgClient.PARTITION:
