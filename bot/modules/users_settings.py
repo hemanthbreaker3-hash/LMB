@@ -297,8 +297,8 @@ A dict works too: <code>{'Movies': -1001234567890}</code></i>
     ),
     "LEECH_CAPTION": (
         "Text",
-        "Custom caption added to uploaded Telegram files.",
-        "<blockquote>Send custom caption text.\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>",
+        "Custom caption added to uploaded Telegram files (supports {filename}, {size}, {duration}, {quality}, {languages}, {subtitles}, {episodeslist}).",
+        "<blockquote>Send custom caption text.\n• Use <code>{episodeslist}</code> to show episode range (e.g. <code>E01 - E06</code>) on merged outputs only (automatically hidden for normal files).\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>",
     ),
     "THUMBNAIL_LAYOUT": (
         "Dimensions (WxH)",

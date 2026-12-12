@@ -298,3 +298,81 @@ def format_auto_rename(format_template: str, metadata: dict) -> str:
             existing_ext = ospath.splitext(formatted)[1]
             formatted = (ospath.splitext(formatted)[0].rstrip() if existing_ext else formatted.rstrip()) + suffix
     return formatted.strip(" .")
+
+_ANIME_DASH_EP_REGEX = re.compile(
+    r"(?<![A-Za-z0-9])[-–—]\s*(\d{1,3})(?:v\d+)?(?=\s*(?:\[|\(|\b(?:4320p|2160p|1440p|1080p|720p|576p|540p|480p|360p|240p|4k|web|hevc|x264|x265|h264|h265|av1|aac|ddp|10bit|8bit|multi|dual)\b|\.[a-z0-9]{2,4}$|$))",
+    re.IGNORECASE,
+)
+_BRACKET_EP_REGEX = re.compile(r"\[(\d{1,3})\](?!p|bit)", re.IGNORECASE)
+_COMPACT_EP_REGEX = re.compile(r"(?<![A-Za-z0-9])(?:EP?|Episode)[ ._-]*(\d{1,3})(?=[A-Za-z_.-]|$)", re.IGNORECASE)
+
+
+def extract_episode_number(filename: str) -> int | None:
+    """Extract numeric episode index from a media filename using Auto-Rename patterns."""
+    if not filename:
+        return None
+    base = ospath.splitext(ospath.basename(str(filename)))[0]
+    se_match = _SEASON_EPISODE_REGEX.search(base)
+    if se_match:
+        e_num = se_match.group(2) or se_match.group(4) or se_match.group(6)
+        if e_num is not None:
+            return int(e_num)
+    ep_match = _EPISODE_REGEX.search(base)
+    if ep_match:
+        e_num = ep_match.group(1) or ep_match.group(2)
+        if e_num is not None:
+            return int(e_num)
+    dash_match = _ANIME_DASH_EP_REGEX.search(base)
+    if dash_match:
+        return int(dash_match.group(1))
+    br_match = _BRACKET_EP_REGEX.search(base)
+    if br_match:
+        return int(br_match.group(1))
+    comp_match = _COMPACT_EP_REGEX.search(base)
+    if comp_match:
+        return int(comp_match.group(1))
+    return None
+
+
+def format_episodes_list(filenames: list[str] | tuple[str, ...]) -> str:
+    """Return 'E01 - E06' (or 'E01' for single episode) from merged source filenames."""
+    if not filenames:
+        return ""
+    ep_nums = []
+    for fn in filenames:
+        num = extract_episode_number(fn)
+        if num is not None:
+            ep_nums.append(num)
+    if not ep_nums:
+        return ""
+    first_ep = min(ep_nums)
+    last_ep = max(ep_nums)
+    if first_ep == last_ep:
+        return f"E{first_ep:02d}"
+    return f"E{first_ep:02d} - E{last_ep:02d}"
+
+
+def strip_episodes_placeholder(template: str) -> str:
+    """Hide {episodeslist} cleanly from a caption template for non-merged / non-episode files."""
+    if not template or "{episodeslist}" not in template:
+        return template
+    out_lines = []
+    for line in template.splitlines():
+        if "{episodeslist}" not in line:
+            out_lines.append(line)
+            continue
+        other_placeholders = [
+            m for m in re.findall(r"\{([^}]+)\}", line)
+            if m.lower() != "episodeslist"
+        ]
+        if not other_placeholders:
+            # Dedicated line for {episodeslist} (e.g. "Episodes: {episodeslist}") -> hide entire line
+            continue
+        cleaned = re.sub(r"\[\s*\{episodeslist\}\s*\]|\(\s*\{episodeslist\}\s*\)", "", line)
+        cleaned = cleaned.replace("{episodeslist}", "")
+        cleaned = re.sub(r"\s*([|\-•·])\s*(?:\1\s*)+", r" \1 ", cleaned)
+        cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+        cleaned = re.sub(r"^(?:[|\-•·]\s*)+|(?:\s*[|\-•·])+$", "", cleaned).strip()
+        if cleaned:
+            out_lines.append(cleaned)
+    return "\n".join(out_lines)

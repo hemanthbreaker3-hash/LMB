@@ -1081,11 +1081,18 @@ class TaskListener(TaskConfig):
         out_mode = str(self.mode[1]) if len(self.mode) > 1 else ('#Leech' if self.is_leech else '#Mirror')
         msg_date = getattr(self.message, "date", None)
         elapsed_sec = (time() - msg_date.timestamp()) if msg_date else 0
+        merged_sources = getattr(self, "merged_source_videos", None) or []
+        merged_info_lines = ""
+        if len(merged_sources) >= 2:
+            merged_info_lines = (
+                f"\n• <b>Merged First:</b> <code>{escape(str(merged_sources[0]))}</code>"
+                f"\n• <b>Merged Last:</b> <code>{escape(str(merged_sources[-1]))}</code>"
+            )
         msg = (
             f"<b>✅ {escape(self.name)}</b>\n\n"
             f"<blockquote>• <b>Size:</b> {get_readable_file_size(self.size)}\n"
             f"• <b>Elapsed:</b> {get_readable_time(elapsed_sec)}\n"
-            f"• <b>Mode:</b> {escape(in_mode)} ➜ {escape(out_mode)}</blockquote>"
+            f"• <b>Mode:</b> {escape(in_mode)} ➜ {escape(out_mode)}{merged_info_lines}</blockquote>"
         )
         LOGGER.info(f"Task Done: {self.name}")
         if self.is_leech:

@@ -367,6 +367,8 @@ class TaskConfig:
         self.buzzheavier = False
         self.zip_images = False
         self.merge_videos = False
+        self.merged_source_videos = []
+        self.merged_video_map = {}
         self.transmission_mode = "bot"
         self.extract = False
         self.compress = False
@@ -2802,10 +2804,12 @@ class TaskConfig:
                             else:
                                 await copy2(single_v, part_out)
                         created_parts.append(part_out)
+                        self.merged_video_map[ospath.abspath(part_out)] = [ospath.basename(single_v)]
                     else:
                         res = await self._concat_videos_with_fallback(ffmpeg, batch, part_out, gid)
                         if res and await aiopath.exists(part_out) and await get_path_size(part_out) > 0:
                             created_parts.append(part_out)
+                            self.merged_video_map[ospath.abspath(part_out)] = [ospath.basename(vf) for vf in batch]
                             if not save_files:
                                 for vf in batch:
                                     if vf != part_out:
@@ -2819,6 +2823,7 @@ class TaskConfig:
                                 if not await listdir(dp):
                                     with suppress(Exception):
                                         await rmtree(dp)
+                    self.merged_source_videos = [ospath.basename(vf) for vf in v_files]
                     self.is_file = False
                     self.name = ospath.basename(work_dir)
                     return work_dir
@@ -2828,6 +2833,9 @@ class TaskConfig:
         LOGGER.info("Merging %d videos (-mv) into %s via FFmpeg concat", len(v_files), output_file)
         res = await self._concat_videos_with_fallback(ffmpeg, v_files, output_file, gid)
         if res and await aiopath.exists(output_file) and await get_path_size(output_file) > 0:
+            src_names = [ospath.basename(vf) for vf in v_files]
+            self.merged_source_videos = src_names
+            self.merged_video_map[ospath.abspath(output_file)] = src_names
             if not save_files:
                 for vf in v_files:
                     if vf != output_file:
@@ -3233,10 +3241,12 @@ class TaskConfig:
                             else:
                                 await copy2(single_v, part_out)
                         created_parts.append(part_out)
+                        self.merged_video_map[ospath.abspath(part_out)] = [ospath.basename(single_v)]
                     else:
                         res = await ffmpeg.merge_tracks(batch, a_files, s_files, part_out, gid, a_langs=a_langs, s_langs=s_langs)
                         if res and await aiopath.exists(part_out):
                             created_parts.append(part_out)
+                            self.merged_video_map[ospath.abspath(part_out)] = [ospath.basename(vf) for vf in batch]
                             if not save_files:
                                 for vf in batch:
                                     if vf != part_out:
@@ -3255,6 +3265,7 @@ class TaskConfig:
                                     if not await listdir(dp):
                                         with suppress(Exception):
                                             await rmtree(dp)
+                    self.merged_source_videos = [ospath.basename(vf) for vf in v_files]
                     self.is_file = False
                     self.name = ospath.basename(work_dir)
                     return work_dir
@@ -3269,6 +3280,10 @@ class TaskConfig:
         res = await ffmpeg.merge_tracks(v_files, a_files, s_files, output_file, gid, a_langs=a_langs, s_langs=s_langs)
 
         if res and await aiopath.exists(output_file):
+            if len(v_files) >= 2:
+                src_names = [ospath.basename(vf) for vf in v_files]
+                self.merged_source_videos = src_names
+                self.merged_video_map[ospath.abspath(output_file)] = src_names
             save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
             if not save_files:
                 merged_sources = v_files + a_files + s_files

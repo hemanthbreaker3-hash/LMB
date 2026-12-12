@@ -40,6 +40,7 @@ from ...telegram_helper.message_utils import delete_message
 from ...telegram_helper.tg_copy import call_with_flood_retry as _call_with_flood_retry
 from ...ext_utils.hyperul_utils import HypertgUpload
 from ...ext_utils.media_utils import format_tg_thumbnail
+from ...ext_utils.rename_utils import format_episodes_list, strip_episodes_placeholder
 
 LOGGER = getLogger(__name__)
 _USER_COPY_LOCKS: dict[int, Lock] = {}
@@ -366,7 +367,20 @@ class TelegramUploader:
                 if "{md5_hash}" in parts[0]
                 else ""
             )
-            cap_mono = parts[0].format(
+            merged_map = getattr(self._listener, "merged_video_map", None) or {}
+            merged_videos = merged_map.get(ospath.abspath(up_path))
+            if not merged_videos and split_match:
+                merged_videos = merged_map.get(ospath.abspath(probe_path))
+                if not merged_videos and family_key:
+                    for mk, mv in merged_map.items():
+                        if ospath.splitext(ospath.basename(mk))[0] == ospath.splitext(family_key)[0] or family_key in ospath.basename(mk):
+                            merged_videos = mv
+                            break
+                if not merged_videos:
+                    merged_videos = getattr(self._listener, "merged_source_videos", None) or []
+            episodes_list_str = format_episodes_list(merged_videos) if merged_videos else ""
+            cap_template = parts[0] if episodes_list_str else strip_episodes_placeholder(parts[0])
+            cap_mono = cap_template.format(
                 filename=cap_file_,
                 size=get_readable_file_size(await aiopath.getsize(up_path)),
                 duration=get_readable_time(dur),
@@ -375,6 +389,7 @@ class TelegramUploader:
                 languagesr=langr,
                 subtitles=subs,
                 md5_hash=md5_val,
+                episodeslist=episodes_list_str,
                 mime_type=self._listener.file_details.get("mime_type", "text/plain"),
                 prefilename=apply_name_swap(self._listener.file_details.get("filename", ""), _swaps, preserve_ext=True) if _swaps else self._listener.file_details.get("filename", ""),
                 precaption=apply_name_swap(self._listener.file_details.get("caption", ""), _swaps, preserve_ext=False) if _swaps else self._listener.file_details.get("caption", ""),
