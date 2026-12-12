@@ -1195,11 +1195,18 @@ Configure custom video encoding, compression, and watermark overlays for uploads
         )
 
         merge_mode = user_dict.get("AUTO_MERGE_MODE", "normal")
+        merge_split_mode = str(user_dict.get("AUTO_MERGE_SPLIT_MODE", "default")).lower()
+        if merge_split_mode not in ("default", "no_half"):
+            merge_split_mode = "default"
         if auto_merge:
             n_st = "✓ " if merge_mode == "normal" else ""
             a_st = "✓ " if merge_mode == "advanced" else ""
             buttons.data_button(f"{n_st}Normal Mode", f"{_cb_prefix()} {user_id} set_merge_mode normal")
             buttons.data_button(f"{a_st}Advanced Mode", f"{_cb_prefix()} {user_id} set_merge_mode advanced")
+            d_st = "✓ " if merge_split_mode == "default" else ""
+            nh_st = "✓ " if merge_split_mode == "no_half" else ""
+            buttons.data_button(f"{d_st}Default", f"{_cb_prefix()} {user_id} set_merge_split_mode default")
+            buttons.data_button(f"{nh_st}File No Half", f"{_cb_prefix()} {user_id} set_merge_split_mode no_half")
 
         save_files = user_dict.get("SAVE_FILES", False)
         buttons.data_button(
@@ -1260,7 +1267,7 @@ Configure custom video encoding, compression, and watermark overlays for uploads
 
 <blockquote>• <b>User:</b> {user_name}
 • <b>Intro Subtitle:</b> <b>{escape(intro_summary)}</b>
-• <b>Auto Video Merge:</b> <b>{'Enabled (' + merge_mode.title() + ' Mode)' if auto_merge else 'Disabled'}</b>
+• <b>Auto Video Merge:</b> <b>{'Enabled (' + merge_mode.title() + ' Mode | ' + ('File No Half' if merge_split_mode == 'no_half' else 'Default') + ')' if auto_merge else 'Disabled'}</b>
 • <b>Keep Original Files on Merge:</b> <b>{'Enabled' if save_files else 'Disabled'}</b>
 
 • <b>Automatic Audio Split:</b> <b>{'Enabled' if audio_split_enabled else 'Disabled'}</b>
@@ -4040,6 +4047,12 @@ The session string is a private login credential and is never shown back.</block
     elif data[2] == "set_merge_mode":
         await query.answer()
         _set_ud(user_id, "AUTO_MERGE_MODE", data[3])
+        await update_user_settings(query, stype="vtools")
+        await database.update_user_data(user_id)
+    elif data[2] == "set_merge_split_mode":
+        await query.answer()
+        val = "no_half" if str(data[3]).lower() == "no_half" else "default"
+        _set_ud(user_id, "AUTO_MERGE_SPLIT_MODE", val)
         await update_user_settings(query, stype="vtools")
         await database.update_user_data(user_id)
     elif data[2] == "split_mode":

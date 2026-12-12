@@ -9,7 +9,7 @@ from secrets import token_hex
 from shlex import split
 
 from aiofiles.os import listdir, makedirs, remove, path as aiopath
-from aioshutil import move, rmtree
+from aioshutil import copy2, move, rmtree
 from pyrogram.enums import ButtonStyle, ChatAction, ChatType
 
 from .. import (
@@ -2660,6 +2660,76 @@ class TaskConfig:
             return ospath.dirname(dl_path)
         return dl_path
 
+    def _is_no_half_merge(self):
+        mode = str(self.user_dict.get("AUTO_MERGE_SPLIT_MODE", "default")).lower()
+        return mode == "no_half" and self.is_leech and not self.compress and self.split_size > 0
+
+    async def _plan_no_half_batches(self, v_files):
+        effective_limit = max(1, int(self.split_size * 0.98))
+        batches = []
+        cur_batch = []
+        cur_size = 0
+        for vf in v_files:
+            try:
+                f_size = await get_path_size(vf)
+            except Exception:
+                f_size = 0
+            if cur_batch and (cur_size + f_size > effective_limit):
+                batches.append(cur_batch)
+                cur_batch = [vf]
+                cur_size = f_size
+            else:
+                cur_batch.append(vf)
+                cur_size += f_size
+        if cur_batch:
+            batches.append(cur_batch)
+        return batches
+
+    async def _concat_videos_with_fallback(self, ffmpeg, v_files, output_file, gid):
+        res = await ffmpeg.merge_tracks(v_files, [], [], output_file, gid)
+        if (not res or not await aiopath.exists(output_file)) and not self.is_cancelled:
+            LOGGER.info("Fast stream-copy concat failed for -mv; retrying with FFmpeg re-encode concat.")
+            from asyncio import create_subprocess_exec as _cse
+            from asyncio.subprocess import PIPE as _PIPE
+            from ..core.config_manager import BinConfig as _BC
+            try:
+                first_streams = await ffmpeg.get_streams(v_files[0])
+                v0 = next((s for s in (first_streams or []) if s.get("codec_type") == "video"), {})
+                w = int(v0.get("width") or 1280)
+                h = int(v0.get("height") or 720)
+                w = w if w % 2 == 0 else w + 1
+                h = h if h % 2 == 0 else h + 1
+                has_all_audio = True
+                for vf in v_files:
+                    sts = await ffmpeg.get_streams(vf)
+                    if not any(s.get("codec_type") == "audio" for s in (sts or [])):
+                        has_all_audio = False
+                        break
+                fc_parts = []
+                concat_in = []
+                rcmd = [_BC.FFMPEG_NAME, "-hide_banner", "-loglevel", "error", "-y"]
+                for idx_v, vf in enumerate(v_files):
+                    rcmd.extend(["-i", vf])
+                    fc_parts.append(f"[{idx_v}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v{idx_v}]")
+                    concat_in.append(f"[v{idx_v}]")
+                    if has_all_audio:
+                        fc_parts.append(f"[{idx_v}:a:0]aresample=48000,aformat=channel_layouts=stereo[a{idx_v}]")
+                        concat_in.append(f"[a{idx_v}]")
+                n_v = len(v_files)
+                if has_all_audio:
+                    fc = ";".join(fc_parts) + f";{''.join(concat_in)}concat=n={n_v}:v=1:a=1[outv][outa]"
+                    rcmd.extend(["-filter_complex", fc, "-map", "[outv]", "-map", "[outa]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", output_file])
+                else:
+                    fc = ";".join(fc_parts) + f";{''.join(concat_in)}concat=n={n_v}:v=1:a=0[outv]"
+                    rcmd.extend(["-filter_complex", fc, "-map", "[outv]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", output_file])
+                self.subproc = await _cse(*rcmd, stdout=_PIPE, stderr=_PIPE)
+                _, _err = await self.subproc.communicate()
+                if self.subproc.returncode == 0 and await aiopath.exists(output_file):
+                    res = output_file
+            except Exception as mv_err:
+                LOGGER.error("Re-encode concat fallback for -mv failed: %s", mv_err)
+        return res
+
     async def proceed_merge_videos(self, dl_path, gid, custom_name=""):
         if not dl_path or not await aiopath.exists(dl_path):
             return dl_path
@@ -2698,59 +2768,66 @@ class TaskConfig:
             out_filename = f"{out_base}_merged.mkv"
             output_file = ospath.join(work_dir, out_filename)
 
-        self.name = out_filename
         ffmpeg = FFMpeg(self)
         async with task_dict_lock:
             task_dict[self.mid] = FFmpegStatus(self, ffmpeg, gid, "Merge")
-
-        LOGGER.info("Merging %d videos (-mv) into %s via FFmpeg concat", len(v_files), output_file)
         self.progress = True
-        res = await ffmpeg.merge_tracks(v_files, [], [], output_file, gid)
-        if (not res or not await aiopath.exists(output_file)) and not self.is_cancelled:
-            # Fallback: normalize & concat mixed-codec/resolution videos via filter_complex
-            LOGGER.info("Fast stream-copy concat failed for -mv; retrying with FFmpeg re-encode concat.")
-            from asyncio import create_subprocess_exec as _cse
-            from asyncio.subprocess import PIPE as _PIPE
-            from .ext_utils.media_utils import get_media_info as _gmi
-            from ..core.config_manager import BinConfig as _BC
-            try:
-                first_streams = await ffmpeg.get_streams(v_files[0])
-                v0 = next((s for s in (first_streams or []) if s.get("codec_type") == "video"), {})
-                w = int(v0.get("width") or 1280)
-                h = int(v0.get("height") or 720)
-                w = w if w % 2 == 0 else w + 1
-                h = h if h % 2 == 0 else h + 1
-                has_all_audio = True
-                for vf in v_files:
-                    sts = await ffmpeg.get_streams(vf)
-                    if not any(s.get("codec_type") == "audio" for s in (sts or [])):
-                        has_all_audio = False
-                        break
-                fc_parts = []
-                concat_in = []
-                rcmd = [_BC.FFMPEG_NAME, "-hide_banner", "-loglevel", "error", "-y"]
-                for idx_v, vf in enumerate(v_files):
-                    rcmd.extend(["-i", vf])
-                    fc_parts.append(f"[{idx_v}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v{idx_v}]")
-                    concat_in.append(f"[v{idx_v}]")
-                    if has_all_audio:
-                        fc_parts.append(f"[{idx_v}:a:0]aresample=48000,aformat=channel_layouts=stereo[a{idx_v}]")
-                        concat_in.append(f"[a{idx_v}]")
-                n_v = len(v_files)
-                if has_all_audio:
-                    fc = ";".join(fc_parts) + f";{''.join(concat_in)}concat=n={n_v}:v=1:a=1[outv][outa]"
-                    rcmd.extend(["-filter_complex", fc, "-map", "[outv]", "-map", "[outa]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", output_file])
-                else:
-                    fc = ";".join(fc_parts) + f";{''.join(concat_in)}concat=n={n_v}:v=1:a=0[outv]"
-                    rcmd.extend(["-filter_complex", fc, "-map", "[outv]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", output_file])
-                self.subproc = await _cse(*rcmd, stdout=_PIPE, stderr=_PIPE)
-                _, _err = await self.subproc.communicate()
-                if self.subproc.returncode == 0 and await aiopath.exists(output_file):
-                    res = output_file
-            except Exception as mv_err:
-                LOGGER.error("Re-encode concat fallback for -mv failed: %s", mv_err)
+
+        save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
+        if self._is_no_half_merge():
+            batches = await self._plan_no_half_batches(v_files)
+            if len(batches) > 1:
+                LOGGER.info(
+                    "File No Half merge (-mv): packing %d videos into %d whole-file parts (limit=%d).",
+                    len(v_files), len(batches), self.split_size,
+                )
+                pad = 2 if len(batches) >= 10 else 1
+                created_parts = []
+                for idx, batch in enumerate(batches, start=1):
+                    if self.is_cancelled:
+                        return dl_path
+                    part_name = f"{out_base} - Part {idx:0{pad}d}.mkv"
+                    part_out = ospath.join(work_dir, part_name)
+                    if part_out in v_files:
+                        part_name = f"{out_base}_merged - Part {idx:0{pad}d}.mkv"
+                        part_out = ospath.join(work_dir, part_name)
+                    if len(batch) == 1:
+                        single_v = batch[0]
+                        single_ext = ospath.splitext(single_v)[1] or ".mkv"
+                        part_name = f"{out_base} - Part {idx:0{pad}d}{single_ext}"
+                        part_out = ospath.join(work_dir, part_name)
+                        if single_v != part_out:
+                            if not save_files:
+                                await move(single_v, part_out)
+                            else:
+                                await copy2(single_v, part_out)
+                        created_parts.append(part_out)
+                    else:
+                        res = await self._concat_videos_with_fallback(ffmpeg, batch, part_out, gid)
+                        if res and await aiopath.exists(part_out) and await get_path_size(part_out) > 0:
+                            created_parts.append(part_out)
+                            if not save_files:
+                                for vf in batch:
+                                    if vf != part_out:
+                                        with suppress(Exception):
+                                            await remove(vf)
+                if created_parts:
+                    if not save_files and work_dir != dl_path:
+                        for root, dirs, _ in await sync_to_async(walk, work_dir, topdown=False):
+                            for d in dirs:
+                                dp = ospath.join(root, d)
+                                if not await listdir(dp):
+                                    with suppress(Exception):
+                                        await rmtree(dp)
+                    self.is_file = False
+                    self.name = ospath.basename(work_dir)
+                    return work_dir
+                return dl_path
+
+        self.name = out_filename
+        LOGGER.info("Merging %d videos (-mv) into %s via FFmpeg concat", len(v_files), output_file)
+        res = await self._concat_videos_with_fallback(ffmpeg, v_files, output_file, gid)
         if res and await aiopath.exists(output_file) and await get_path_size(output_file) > 0:
-            save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
             if not save_files:
                 for vf in v_files:
                     if vf != output_file:
@@ -3124,6 +3201,64 @@ class TaskConfig:
                     s_langs = harvested
             except Exception as e:
                 LOGGER.debug(f"Could not harvest subtitle languages from source video: {e}")
+
+        save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
+        if len(v_files) > 1 and self._is_no_half_merge():
+            batches = await self._plan_no_half_batches(v_files)
+            if len(batches) > 1:
+                LOGGER.info(
+                    "File No Half auto-merge: packing %d videos into %d whole-file parts (limit=%d).",
+                    len(v_files), len(batches), self.split_size,
+                )
+                stem, ext = ospath.splitext(out_filename)
+                pad = 2 if len(batches) >= 10 else 1
+                self.progress = True
+                created_parts = []
+                for idx, batch in enumerate(batches, start=1):
+                    if self.is_cancelled:
+                        return dl_path
+                    part_name = f"{stem} - Part {idx:0{pad}d}{ext}"
+                    part_out = ospath.join(work_dir, part_name)
+                    if part_out in v_files:
+                        part_name = f"{stem}_merged - Part {idx:0{pad}d}{ext}"
+                        part_out = ospath.join(work_dir, part_name)
+                    if len(batch) == 1 and not a_files and not s_files:
+                        single_v = batch[0]
+                        single_ext = ospath.splitext(single_v)[1] or ext
+                        part_name = f"{stem} - Part {idx:0{pad}d}{single_ext}"
+                        part_out = ospath.join(work_dir, part_name)
+                        if single_v != part_out:
+                            if not save_files:
+                                await move(single_v, part_out)
+                            else:
+                                await copy2(single_v, part_out)
+                        created_parts.append(part_out)
+                    else:
+                        res = await ffmpeg.merge_tracks(batch, a_files, s_files, part_out, gid, a_langs=a_langs, s_langs=s_langs)
+                        if res and await aiopath.exists(part_out):
+                            created_parts.append(part_out)
+                            if not save_files:
+                                for vf in batch:
+                                    if vf != part_out:
+                                        with suppress(Exception):
+                                            await remove(vf)
+                if created_parts:
+                    if not save_files:
+                        for sf in a_files + s_files:
+                            if sf not in created_parts:
+                                with suppress(Exception):
+                                    await remove(sf)
+                        if work_dir != dl_path:
+                            for root, dirs, _ in await sync_to_async(walk, work_dir, topdown=False):
+                                for d in dirs:
+                                    dp = ospath.join(root, d)
+                                    if not await listdir(dp):
+                                        with suppress(Exception):
+                                            await rmtree(dp)
+                    self.is_file = False
+                    self.name = ospath.basename(work_dir)
+                    return work_dir
+                return dl_path
 
         LOGGER.info(
             f"Merging {len(v_files)} video(s) + {len(a_files)} audio track(s) + "
