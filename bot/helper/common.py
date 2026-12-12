@@ -1277,28 +1277,32 @@ class TaskConfig:
                     self.split_size = int(self.split_size)
                 else:
                     self.split_size = get_size_bytes(self.split_size)
+            self.max_split_size = (
+                TgClient.max_split_size_for_user(self.user_id, self.user_dict)
+                if ((TgClient.user or TgClient.helper_users) and not self.bot_trans)
+                else TgClient.BOT_MAX_BYTES
+            )
+            self.max_split_size = int(self.max_split_size or 0) or TgClient.MAX_SPLIT_SIZE or TgClient.BOT_MAX_BYTES
             self.split_size = (
                 self.split_size
                 or self.user_dict.get("LEECH_SPLIT_SIZE")
                 or Config.LEECH_SPLIT_SIZE
+                or self.max_split_size
             )
             self.equal_splits = (
                 self.user_dict.get("EQUAL_SPLITS")
                 or Config.EQUAL_SPLITS
                 and "EQUAL_SPLITS" not in self.user_dict
             )
-            self.max_split_size = (
-                TgClient.max_split_size_for_user(self.user_id, self.user_dict)
-                if ((TgClient.user or TgClient.helper_users) and not self.bot_trans)
-                else TgClient.BOT_MAX_BYTES
-            )
             if (
                 not explicit_split
                 and self.max_split_size == TgClient.TELEGRAM_PREMIUM_MAX_BYTES
-                and int(self.split_size) in (2_000_000_000, TgClient.BOT_MAX_BYTES, 2_147_483_648, 4_000_000_000)
+                and int(self.split_size or 0) in (2_000_000_000, TgClient.BOT_MAX_BYTES, 2_147_483_648, 4_000_000_000)
             ):
                 self.split_size = TgClient.TELEGRAM_PREMIUM_MAX_BYTES
-            self.split_size = min(int(self.split_size), self.max_split_size)
+            self.split_size = min(int(self.split_size or self.max_split_size), self.max_split_size)
+            if self.split_size <= 0:
+                self.split_size = self.max_split_size
 
             if not self.as_doc:
                 self.as_doc = (
@@ -3336,6 +3340,8 @@ class TaskConfig:
         return dl_path
 
     async def proceed_split(self, dl_path, gid):
+        if not self.split_size or int(self.split_size) <= 0:
+            self.split_size = int(getattr(self, "max_split_size", 0) or TgClient.MAX_SPLIT_SIZE or TgClient.BOT_MAX_BYTES)
         self.files_to_proceed = {}
         if self.is_file:
             f_size = await get_path_size(dl_path)

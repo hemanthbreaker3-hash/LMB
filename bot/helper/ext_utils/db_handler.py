@@ -178,9 +178,9 @@ class DbManager:
             self._conn = AsyncMongoClient(
                 database_url,
                 server_api=ServerApi("1"),
-                serverSelectionTimeoutMS=12000,
-                connectTimeoutMS=12000,
-                socketTimeoutMS=20000,
+                serverSelectionTimeoutMS=25000,
+                connectTimeoutMS=25000,
+                socketTimeoutMS=60000,
                 retryWrites=True,
                 retryReads=True,
             )

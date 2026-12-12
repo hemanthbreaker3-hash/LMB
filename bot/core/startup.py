@@ -292,8 +292,25 @@ async def load_settings():
                 LOGGER.info("Loaded.. Sabnzbd Data from MongoDB")
 
             if user_exists:
-                rows = database.db.users[PART].find({})
-                async for row in rows:
+                user_rows = []
+                try:
+                    user_rows = await database.db.users[PART].find({}).to_list(length=None)
+                except Exception as u_err:
+                    LOGGER.warning(f"Full users import timed out/failed ({u_err}); retrying without binary blobs...")
+                    try:
+                        user_rows = await database.db.users[PART].find(
+                            {},
+                            {
+                                "THUMBNAIL": 0,
+                                "RCLONE_CONFIG": 0,
+                                "TOKEN_PICKLE": 0,
+                                "USER_COOKIE_FILE": 0,
+                                "INTRO_SUB_IMAGE": 0,
+                            },
+                        ).to_list(length=None)
+                    except Exception as u_err2:
+                        LOGGER.warning(f"Users import retry also failed ({u_err2}); keeping existing user_data.")
+                for row in user_rows:
                     raw_uid = row["_id"]
                     uid = int(raw_uid) if isinstance(raw_uid, str) and raw_uid.lstrip("-").isdigit() else raw_uid
                     del row["_id"]
@@ -337,8 +354,12 @@ async def load_settings():
                 LOGGER.info("Users Data has been imported from MongoDB")
 
             if rss_exists:
-                rows = database.db.rss[PART].find({})
-                async for row in rows:
+                try:
+                    rss_rows = await database.db.rss[PART].find({}).to_list(length=None)
+                except Exception as r_err:
+                    LOGGER.warning(f"RSS import failed ({r_err}); skipping.")
+                    rss_rows = []
+                for row in rss_rows:
                     user_id = row["_id"]
                     del row["_id"]
                     rss_dict[user_id] = row
@@ -371,8 +392,10 @@ async def save_settings():
             if existing is not None:
                 LOGGER.warning("Skipping save_settings overwrite because initial DB load had not completed; loading from DB instead.")
                 await load_settings()
+                await update_variables()
                 return
             await load_settings()
+            await update_variables()
             if not getattr(database, "_settings_loaded", False):
                 return
         except Exception:
