@@ -247,5 +247,42 @@ nzb_pwd = derive_service_password(_bot_id, "sabnzbd")
 LOGGER.info(f"Web UI: qBittorrent: /qbit/?pass={qbit_pwd}")
 LOGGER.info(f"Web UI: SABnzbd: /nzb/?pass={nzb_pwd}")
 
+async def _periodic_db_backup():
+    from asyncio import sleep as _asleep
+    from .core.startup import save_settings
+    while True:
+        await _asleep(300)
+        try:
+            await save_settings()
+        except Exception as _exc:
+            LOGGER.debug(f"Periodic DB backup skipped: {_exc}")
+
+
+bot_loop.create_task(_periodic_db_backup())
+
+try:
+    import signal as _signal
+
+    async def _graceful_db_shutdown(sig_name):
+        LOGGER.info(f"Received {sig_name}; flushing settings and database before exit...")
+        try:
+            from .core.startup import save_settings
+            from .helper.ext_utils.db_handler import database
+            await save_settings()
+            await database.disconnect()
+        except Exception as _exc:
+            LOGGER.warning(f"Graceful shutdown DB flush error: {_exc}")
+        bot_loop.stop()
+
+    for _sig in (_signal.SIGTERM, _signal.SIGINT):
+        try:
+            bot_loop.add_signal_handler(
+                _sig, lambda s=_sig.name: bot_loop.create_task(_graceful_db_shutdown(s))
+            )
+        except NotImplementedError:
+            pass
+except Exception:
+    pass
+
 LOGGER.info("WZ Client(s) & Services Started !")
 bot_loop.run_forever()

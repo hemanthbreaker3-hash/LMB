@@ -31,7 +31,7 @@ from .. import (
 )
 from ..helper.ext_utils.bot_utils import cmd_exec, derive_service_password
 from ..helper.ext_utils.deprecations import Deprecations
-from ..helper.ext_utils.db_handler import bson_safe, database
+from ..helper.ext_utils.db_handler import bson_safe, database, load_local_backup, save_local_backup
 from .config_manager import Config, BinConfig
 from .tg_client import TgClient, db_partition_id
 from .torrent_manager import TorrentManager
@@ -121,21 +121,60 @@ async def update_nzb_options():
             await sleep(2)
 
 
+def _restore_from_local_backup():
+    backup = load_local_backup()
+    if not backup:
+        return False
+    restored = False
+    cfg = backup.get("config")
+    if isinstance(cfg, dict) and cfg:
+        try:
+            Config.load_dict(cfg)
+            restored = True
+        except Exception as exc:
+            LOGGER.warning(f"Local backup config restore skipped: {exc}")
+    users = backup.get("users")
+    if isinstance(users, dict) and users:
+        for raw_uid, udata in users.items():
+            if not isinstance(udata, dict):
+                continue
+            uid = int(raw_uid) if str(raw_uid).lstrip("-").isdigit() else raw_uid
+            Deprecations.migrate_user(udata)
+            user_data[uid] = udata
+        restored = True
+    rss = backup.get("rss")
+    if isinstance(rss, dict) and rss:
+        for raw_uid, rdata in rss.items():
+            if isinstance(rdata, dict):
+                uid = int(raw_uid) if str(raw_uid).lstrip("-").isdigit() else raw_uid
+                rss_dict[uid] = rdata
+        restored = True
+    if restored:
+        LOGGER.info("Restored settings & user data from local backup.")
+    return restored
+
+
 async def load_settings():
     if not Config.DATABASE_URL:
         LOGGER.error(
             "DATABASE_URL is empty. MongoDB persistence is disabled; configure a valid "
             "mongodb:// or mongodb+srv:// URL in the DATABASE_URL environment variable."
         )
+        _restore_from_local_backup()
         return
-    # Connect first. Never remove local user assets during startup: a failed
-    # MongoDB connection or an empty collection must not erase the only copy.
-    await database.connect()
+    # Connect first (with retry for transient cold-start DNS/TLS blips).
+    for attempt in range(3):
+        await database.connect()
+        if database.db is not None:
+            break
+        if attempt < 2:
+            await sleep(2)
     if database.db is None:
         LOGGER.error(
             "DATABASE_URL is configured but MongoDB is unavailable. "
-            "Keeping local data untouched; database-backed persistence is paused."
+            "Restoring from local backup if available; database-backed persistence is paused."
         )
+        _restore_from_local_backup()
         return
     if database.db is not None:
         try:
@@ -206,8 +245,11 @@ async def load_settings():
                 )
                 config_dict = config_dict or {}
                 for k, v in config_file.items():
-                    if k not in old_config or old_config.get(k) != v:
+                    if k not in old_config:
                         if v is not None:
+                            config_dict.setdefault(k, v)
+                    elif old_config.get(k) != v:
+                        if v not in (None, "", [], {}):
                             config_dict[k] = v
                 await database.db.settings.deployConfig.replace_one(
                     deploy_filter, config_file, upsert=True
@@ -249,7 +291,8 @@ async def load_settings():
             if user_exists:
                 rows = database.db.users[PART].find({})
                 async for row in rows:
-                    uid = row["_id"]
+                    raw_uid = row["_id"]
+                    uid = int(raw_uid) if isinstance(raw_uid, str) and raw_uid.lstrip("-").isdigit() else raw_uid
                     del row["_id"]
                     paths = {
                         "THUMBNAIL": f"thumbnails/{uid}.jpg",
@@ -297,19 +340,37 @@ async def load_settings():
                     del row["_id"]
                     rss_dict[user_id] = row
                 LOGGER.info("RSS data has been imported from MongoDB")
+            database._settings_loaded = True
+            save_local_backup()
         except Exception as e:
             LOGGER.warning(
-                f"Failed to load settings from MongoDB ({e}); continuing with local config.py settings."
+                f"Failed to load settings from MongoDB ({e}); restoring local backup / config.py settings."
             )
             await database.disconnect()
-            Config.load_config()
-            Config.load_env()
+            if not _restore_from_local_backup():
+                Config.load_config()
+                Config.load_env()
             Config.validate_required()
 
 
 async def save_settings():
+    save_local_backup()
     if database.db is None:
-        return
+        if Config.DATABASE_URL:
+            await database.connect()
+        if database.db is None:
+            return
+    if Config.DATABASE_URL and not getattr(database, "_settings_loaded", False):
+        # Never overwrite existing MongoDB settings if initial load_settings failed.
+        try:
+            part = str(TgClient.PARTITION or db_partition_id(TgClient.ID or (Config.BOT_TOKEN or "").split(":", 1)[0]))
+            existing = await database.db.settings.config.find_one({"_id": part}, {"_id": 1})
+            if existing is not None:
+                LOGGER.warning("Skipping save_settings overwrite because initial DB load had not completed; loading from DB instead.")
+                await load_settings()
+                return
+        except Exception:
+            return
     try:
         config_file = bson_safe(Config.get_all())
         if TgClient.PARTITION:

@@ -108,11 +108,54 @@ def _safe_db(default_return=None):
     return decorator
 
 
+def _backup_file_path():
+    from os import access, W_OK, path as ospath
+    if ospath.isdir("/data") and access("/data", W_OK):
+        return "/data/.lmb_db_backup.json"
+    return ".lmb_db_backup.json"
+
+
+def save_local_backup():
+    try:
+        from json import dump as _jdump
+        from os import replace as _os_replace, path as ospath
+        bpath = _backup_file_path()
+        tmp = f"{bpath}.tmp"
+        safe_users = {str(k): bson_safe(v) for k, v in dict(user_data).items() if isinstance(v, dict)}
+        safe_rss = {str(k): bson_safe(v) for k, v in dict(rss_dict).items() if isinstance(v, dict)}
+        payload = {
+            "config": bson_safe(Config.get_all()),
+            "users": safe_users,
+            "rss": safe_rss,
+        }
+        with open(tmp, "w", encoding="utf-8") as fh:
+            _jdump(payload, fh, ensure_ascii=False)
+        _os_replace(tmp, bpath)
+    except Exception as exc:
+        LOGGER.debug(f"Local backup save skipped: {exc}")
+
+
+def load_local_backup():
+    try:
+        from json import load as _jload
+        from os import path as ospath
+        bpath = _backup_file_path()
+        if not ospath.isfile(bpath):
+            return None
+        with open(bpath, "r", encoding="utf-8") as fh:
+            data = _jload(fh)
+        return data if isinstance(data, dict) else None
+    except Exception as exc:
+        LOGGER.debug(f"Local backup load skipped: {exc}")
+        return None
+
+
 class DbManager:
     def __init__(self):
         self._return = True
         self._conn = None
         self.db = None
+        self._settings_loaded = False
 
     async def connect(self):
         try:
@@ -159,8 +202,12 @@ class DbManager:
 
     async def flush_all(self):
         """Persist all in-memory user and RSS records before shutdown/restart."""
+        save_local_backup()
         if self._return or self.db is None:
-            LOGGER.warning("Skipping database flush: MongoDB is not connected.")
+            if Config.DATABASE_URL:
+                await self.connect()
+        if self._return or self.db is None:
+            LOGGER.warning("Skipping database flush: MongoDB is not connected (local backup updated).")
             return False
         failed = False
         for user_id in list(user_data):
@@ -211,6 +258,7 @@ class DbManager:
 
     @_safe_db()
     async def update_config(self, dict_):
+        save_local_backup()
         safe_dict = bson_safe(dict_ or {})
         if not safe_dict:
             return
@@ -301,6 +349,7 @@ class DbManager:
                 }
             }
         ]
+        save_local_backup()
         try:
             await self.db.users[_part()].update_one({"_id": uid_key}, pipeline, upsert=True)
         except PyMongoError:

@@ -1,9 +1,11 @@
-# REQUIRED CONFIG
-BOT_TOKEN = __import__("os").getenv("BOT_TOKEN", "9189206170:AAHiXO8xV4O9AvYscDoMs208DTLfRM3lVgM")
-OWNER_ID = 8663988850
-TELEGRAM_API = 22266643
-TELEGRAM_HASH = __import__("os").getenv("TELEGRAM_HASH", "7d0b85b4146034511b8776ed7ff99de4")
-DATABASE_URL = __import__("os").getenv("DATABASE_URL", "mongodb+srv://hemanthbreaker3_db_user:9550399779htr@cluster0.mysm1dt.mongodb.net/")
+import os as _os
+
+# REQUIRED CONFIG (shell-exported environment variables take top priority)
+BOT_TOKEN = _os.getenv("BOT_TOKEN", "").strip()
+OWNER_ID = int((_os.getenv("OWNER_ID", "0") or "0").strip() or "0")
+TELEGRAM_API = int((_os.getenv("TELEGRAM_API", "0") or "0").strip() or "0")
+TELEGRAM_HASH = _os.getenv("TELEGRAM_HASH", "").strip()
+DATABASE_URL = _os.getenv("DATABASE_URL", "").strip()
 # OPTIONAL CONFIG
 DEFAULT_LANG = "en"
 TG_PROXY = None  # {"scheme": "socks5", "hostname": "", "port": 1234, "username": "user", "password": "pass"}

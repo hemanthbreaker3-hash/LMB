@@ -107,12 +107,12 @@ def _fetch_config_from_db(config_file, db_part):
     env_keys = {k: config_file[k] for k in _VAR_LIST if k in environ}
 
     if old_config is not None and old_config != config_file:
-        merged = dict(config_file)
-        for k, v in db_config.items():
-            if k in old_config and config_file.get(k) is not None:
-                if old_config.get(k) == config_file.get(k):
-                    merged[k] = v
-            elif k not in merged or merged[k] is None:
+        merged = dict(db_config)
+        for k, v in config_file.items():
+            if k not in old_config:
+                if v is not None:
+                    merged.setdefault(k, v)
+            elif old_config.get(k) != v and v not in (None, "", [], {}):
                 merged[k] = v
         config_file.clear()
         config_file.update(merged)

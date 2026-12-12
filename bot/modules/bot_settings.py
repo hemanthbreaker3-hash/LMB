@@ -998,6 +998,12 @@ async def edit_variable(_, message, pre_message, key):
         await sync_bot_premium_emojis(TgClient.bot)
     await update_buttons(pre_message, key, "editvar", False)
     await delete_message(message)
+    if key == "DATABASE_URL" and value:
+        await database.connect()
+        if database.db is not None:
+            database._settings_loaded = True
+            from ..core.startup import save_settings
+            await save_settings()
     await database.update_config({key: value, **extra_db_updates})
     if key in ["SEARCH_PLUGINS", "SEARCH_API_LINK"]:
         await initiate_search_tools()
@@ -2013,8 +2019,11 @@ async def load_config():
                             db_config.setdefault(k, v)
                 elif old_config != config_file:
                     for k, v in config_file.items():
-                        if k not in old_config or old_config.get(k) != v:
+                        if k not in old_config:
                             if v is not None:
+                                db_config.setdefault(k, v)
+                        elif old_config.get(k) != v:
+                            if v not in (None, "", [], {}):
                                 db_config[k] = v
 
                 Config.load_dict(db_config)

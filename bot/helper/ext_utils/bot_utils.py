@@ -450,6 +450,8 @@ async def get_content_type(url):
 
 
 def update_user_ldata(id_, key, value):
+    if isinstance(id_, str) and id_.lstrip("-").isdigit():
+        id_ = int(id_)
     user_data.setdefault(id_, {})
     user_data[id_][key] = value
 
