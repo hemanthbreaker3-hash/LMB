@@ -51,6 +51,13 @@ async def add_handlers():
     )
     TgClient.bot.add_handler(
         MessageHandler(
+            set_wvd_handler,
+            filters=command(BotCommands.SetWvdCommand, case_sensitive=False)
+            & CustomFilters.sudo,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
             gen_session_cmd,
             filters=command(BotCommands.GenSessionCommand, case_sensitive=False)
             & CustomFilters.sudo,

@@ -63,6 +63,9 @@ class Config:
     CRUNCHYROLL_QUALITY = "1080"
     CRUNCHYROLL_AUDIO = "ja-JP"
     CRUNCHYROLL_SUBS = "en-US"
+    WVD_JIOHOTSTAR = "devices/jiohotstar.wvd"
+    WVD_VOOTKIDS = "devices/vootkids.wvd"
+    WVD_CRUNCHYROLL = "devices/crunchyroll.wvd"
     DISABLE_VIDTOOLS = []
     ENABLE_ENCODE = False
     ENABLE_COMPRESS = False
