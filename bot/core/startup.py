@@ -292,25 +292,31 @@ async def load_settings():
                 LOGGER.info("Loaded.. Sabnzbd Data from MongoDB")
 
             if user_exists:
-                user_rows = []
-                try:
-                    user_rows = await database.db.users[PART].find({}).to_list(length=None)
-                except Exception as u_err:
-                    LOGGER.warning(f"Full users import timed out/failed ({u_err}); retrying without binary blobs...")
+                async def _iter_user_rows():
                     try:
-                        user_rows = await database.db.users[PART].find(
-                            {},
-                            {
-                                "THUMBNAIL": 0,
-                                "RCLONE_CONFIG": 0,
-                                "TOKEN_PICKLE": 0,
-                                "USER_COOKIE_FILE": 0,
-                                "INTRO_SUB_IMAGE": 0,
-                            },
-                        ).to_list(length=None)
-                    except Exception as u_err2:
-                        LOGGER.warning(f"Users import retry also failed ({u_err2}); keeping existing user_data.")
-                for row in user_rows:
+                        cursor = database.db.users[PART].find({}, batch_size=10)
+                        async for r in cursor:
+                            yield r
+                    except Exception as u_err:
+                        LOGGER.warning(f"Full users import timed out/failed ({u_err}); retrying without binary blobs...")
+                        try:
+                            cursor2 = database.db.users[PART].find(
+                                {},
+                                {
+                                    "THUMBNAIL": 0,
+                                    "RCLONE_CONFIG": 0,
+                                    "TOKEN_PICKLE": 0,
+                                    "USER_COOKIE_FILE": 0,
+                                    "INTRO_SUB_IMAGE": 0,
+                                },
+                                batch_size=25,
+                            )
+                            async for r in cursor2:
+                                yield r
+                        except Exception as u_err2:
+                            LOGGER.warning(f"Users import retry also failed ({u_err2}); keeping existing user_data.")
+
+                async for row in _iter_user_rows():
                     raw_uid = row["_id"]
                     uid = int(raw_uid) if isinstance(raw_uid, str) and raw_uid.lstrip("-").isdigit() else raw_uid
                     del row["_id"]
@@ -338,9 +344,12 @@ async def load_settings():
                                 await f.write(content)
 
                     for key, path in paths.items():
-                        if row.get(key):
-                            await save_file(path, row[key])
+                        val = row.get(key)
+                        if isinstance(val, (bytes, bytearray, str)) and val:
+                            await save_file(path, val)
                             row[key] = path
+                        elif isinstance(val, str) and val:
+                            row[key] = val
                     if isinstance(row.get("SOCIAL_COOKIE_DATA"), dict):
                         sc_files = dict(row.get("SOCIAL_COOKIE_FILES") or {})
                         for plat, content in row["SOCIAL_COOKIE_DATA"].items():

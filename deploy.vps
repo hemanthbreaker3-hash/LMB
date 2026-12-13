@@ -364,9 +364,9 @@ if [[ "${DOCKER[0]}" == sudo ]]; then
   LOG_CMD="sudo docker compose -p ${COMPOSE_PROJECT_NAME} logs -f lmb"
 fi
 
-info "Waiting up to 90s for LMB bot inside container (${COMPOSE_PROJECT_NAME}) to finish startup..."
+info "Waiting up to 120s for LMB bot inside container (${COMPOSE_PROJECT_NAME}) to finish startup..."
 sleep 4
-for _ in $(seq 1 43); do
+for _ in $(seq 1 58); do
   if ! "${COMPOSE[@]}" ps --status running 2>/dev/null | grep -q "lmb" || \
      ! "${COMPOSE[@]}" exec -T lmb pgrep -f 'python.*-m bot' >/dev/null 2>&1; then
     break
@@ -393,4 +393,8 @@ fi
 warn "Bot process inside container did not stay running. Showing status and recent logs:"
 "${COMPOSE[@]}" ps || true
 "${COMPOSE[@]}" logs --tail=120 lmb || true
-die "LMB bot failed to start inside container. Check credentials (BOT_TOKEN/TELEGRAM_API/TELEGRAM_HASH/OWNER_ID) and logs above."
+CID="$("${COMPOSE[@]}" ps -q lmb 2>/dev/null || true)"
+if [[ -n "$CID" ]]; then
+  "${DOCKER[@]}" inspect --format='Container ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "$CID" 2>/dev/null || true
+fi
+die "LMB bot failed to start inside container. Check container exit status and logs above."

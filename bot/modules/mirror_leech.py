@@ -1747,6 +1747,34 @@ async def planner_callback(client, query):
 
 
 @new_task
+async def websel_callback(client, query):
+    data = query.data.split()
+    action = data[1] if len(data) > 1 else ""
+    mid = data[2] if len(data) > 2 else ""
+    owner_uid = data[3] if len(data) > 3 else ""
+    if str(query.from_user.id) != str(owner_uid):
+        return await query.answer("This selector is not for you!", show_alert=True)
+
+    import json, os, tempfile
+    s_mid = "".join(ch for ch in str(mid) if ch.isalnum() or ch in ("_", "-"))
+    s_uid = "".join(ch for ch in str(owner_uid) if ch.isalnum() or ch in ("_", "-"))
+    sel_json = os.path.join(tempfile.gettempdir(), "lmb_web_select", f"{s_mid}_{s_uid}.json")
+    if not os.path.isfile(sel_json):
+        return await query.answer("Selector session expired or already finished.", show_alert=True)
+
+    try:
+        with open(sel_json, "r", encoding="utf-8") as fh:
+            cur = json.load(fh)
+        cur["status"] = "saved" if action == "save" else "cancelled"
+        tmp = sel_json + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(cur, fh)
+        os.replace(tmp, sel_json)
+        await query.answer("Saved! Processing..." if action == "save" else "Cancelled!")
+    except Exception as e:
+        await query.answer(f"Failed: {e}", show_alert=True)
+
+
 async def start_merge_callback(client, query):
     data = query.data.split()
     mid = data[1] if len(data) > 1 else ""

@@ -399,6 +399,85 @@ async def delete_planner_data(request: Request):
     return JSONResponse({"success": True})
 
 
+def _web_select_path(mid: str, user_id: str) -> str:
+    import tempfile
+    s_mid = "".join(ch for ch in str(mid or "") if ch.isalnum() or ch in ("_", "-"))
+    s_uid = "".join(ch for ch in str(user_id or "") if ch.isalnum() or ch in ("_", "-"))
+    d = os.path.join(tempfile.gettempdir(), "lmb_web_select")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"{s_mid}_{s_uid}.json")
+
+
+@app.api_route("/app/select", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def web_selector_page(request: Request):
+    response = templates.TemplateResponse(request, "selector.html")
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
+@app.get("/api/select/data")
+async def get_web_select_data(mid: str, user_id: str):
+    p = _web_select_path(mid, user_id)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "Web selector session not found or expired"}, status_code=404)
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return JSONResponse(data)
+    except Exception as e:
+        return JSONResponse({"error": f"Failed reading session: {e}"}, status_code=500)
+
+
+@app.post("/api/select/save")
+async def save_web_select_data(request: Request):
+    body = await request.json()
+    mid = str(body.get("mid") or "")
+    user_id = str(body.get("user_id") or "")
+    p = _web_select_path(mid, user_id)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "Web selector session not found or expired"}, status_code=404)
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        files = body.get("files", [])
+        if not isinstance(files, list) or not files:
+            return JSONResponse({"error": "At least 1 file must be selected"}, status_code=400)
+        data["files"] = files
+        data["status"] = "saved"
+        data["updated_at"] = time.time()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, p)
+        return JSONResponse({"success": True})
+    except Exception as e:
+        return JSONResponse({"error": f"Failed saving selection: {e}"}, status_code=500)
+
+
+@app.post("/api/select/cancel")
+async def cancel_web_select_data(request: Request):
+    body = await request.json()
+    mid = str(body.get("mid") or "")
+    user_id = str(body.get("user_id") or "")
+    p = _web_select_path(mid, user_id)
+    if not os.path.isfile(p):
+        return JSONResponse({"success": True})
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["status"] = "cancelled"
+        data["updated_at"] = time.time()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, p)
+        return JSONResponse({"success": True})
+    except Exception as e:
+        return JSONResponse({"error": f"Failed cancelling: {e}"}, status_code=500)
+
+
 @app.get("/app/watermark", response_class=HTMLResponse)
 async def watermark_picker(request: Request):
     response = templates.TemplateResponse(request, "watermark.html")

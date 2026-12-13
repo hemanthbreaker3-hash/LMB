@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Web File Selector</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --card: #131a2e;
+      --card-2: #1a2340;
+      --border: rgba(255,255,255,0.1);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #6366f1;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #17203d 0%, var(--bg) 65%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .timer {
+      font-size: 0.85rem;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(56,189,248,0.15);
+      color: var(--accent);
+      border: 1px solid rgba(56,189,248,0.3);
+      font-weight: 600;
+    }
+    .stats {
+      font-size: 0.88rem;
+      color: var(--muted);
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .search-box {
+      flex: 1 1 200px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      font-size: 0.9rem;
+      outline: none;
+    }
+    .search-box:focus { border-color: var(--accent); }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.15s, background 0.15s;
+    }
+    .btn:hover { background: #232f54; }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--green), #16a34a);
+      border-color: transparent;
+      color: #fff;
+      padding: 12px 18px;
+      font-size: 0.95rem;
+      flex: 1 1 180px;
+    }
+    .btn-danger {
+      background: rgba(239,68,68,0.18);
+      border-color: rgba(239,68,68,0.4);
+      color: #fca5a5;
+      padding: 12px 18px;
+      font-size: 0.95rem;
+      flex: 1 1 140px;
+    }
+    .file-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 58vh;
+      overflow-y: auto;
+    }
+    .file-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      cursor: grab;
+    }
+    .file-item.dragging { opacity: 0.45; border-color: var(--accent); }
+    .idx-badge {
+      min-width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: rgba(99,102,241,0.2);
+      color: #c7d2fe;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .file-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .file-name {
+      font-size: 0.9rem;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .file-meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .item-actions {
+      display: flex;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.05);
+      color: var(--text);
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.82rem;
+    }
+    .icon-btn:disabled { opacity: 0.3; cursor: default; }
+    .icon-btn.del {
+      background: rgba(239,68,68,0.18);
+      border-color: rgba(239,68,68,0.35);
+      color: #fca5a5;
+    }
+    .actions-bar {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
+      flex-wrap: wrap;
+    }
+    #status {
+      margin-top: 12px;
+      font-size: 0.88rem;
+      padding: 10px 12px;
+      border-radius: 10px;
+      display: none;
+    }
+    #status.info { display: block; background: rgba(56,189,248,0.15); color: #bae6fd; }
+    #status.success { display: block; background: rgba(34,197,94,0.18); color: #bbf7d0; }
+    #status.error { display: block; background: rgba(239,68,68,0.18); color: #fecaca; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>📂 Web File Selector</h1>
+      <span class="timer" id="timer">⏱️ --:--</span>
+    </div>
+
+    <div id="loading" style="padding:24px;text-align:center;color:var(--muted);">Loading files...</div>
+
+    <div id="main" style="display:none;">
+      <div class="stats">
+        <span id="summary-count">0 files</span>
+        <span id="summary-size">0 B</span>
+      </div>
+
+      <div class="toolbar">
+        <input class="search-box" id="search" type="text" placeholder="Filter files..." oninput="render()" />
+        <button class="btn" onclick="shuffleFiles()">🔀 Shuffle</button>
+        <button class="btn" onclick="reverseFiles()">🔄 Reverse</button>
+        <button class="btn" onclick="sortFiles()">🔤 A-Z</button>
+        <button class="btn" onclick="resetFiles()">↺ Reset</button>
+      </div>
+
+      <ul class="file-list" id="file-list"></ul>
+
+      <div class="actions-bar">
+        <button class="btn btn-primary" onclick="saveSelection()">✅ Save &amp; Send</button>
+        <button class="btn btn-danger" onclick="cancelSelection()">❌ Cancel Task</button>
+      </div>
+    </div>
+
+    <div id="status"></div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) { tg.expand(); tg.ready(); }
+
+    const params = new URLSearchParams(window.location.search);
+    const mid = params.get('mid') || '';
+    const user_id = params.get('user_id') || (tg?.initDataUnsafe?.user?.id ? String(tg.initDataUnsafe.user.id) : '');
+
+    let originalFiles = [];
+    let files = [];
+    let createdAt = Date.now() / 1000;
+    let timeoutSec = 600;
+    let dragIdx = null;
+
+    function fmtSize(bytes) {
+      if (!bytes || bytes <= 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0;
+      let val = bytes;
+      while (val >= 1024 && i < units.length - 1) { val /= 1024; i++; }
+      return `${val.toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+    }
+
+    function setStatus(msg, type = 'info') {
+      const el = document.getElementById('status');
+      el.className = type;
+      el.innerText = msg;
+    }
+
+    async function loadData() {
+      if (!mid || !user_id) {
+        document.getElementById('loading').style.display = 'none';
+        setStatus('Missing mid or user_id parameter.', 'error');
+        return;
+      }
+      try {
+        const resp = await fetch(`/api/select/data?mid=${encodeURIComponent(mid)}&user_id=${encodeURIComponent(user_id)}`);
+        const data = await resp.json();
+        if (!resp.ok) {
+          document.getElementById('loading').style.display = 'none';
+          setStatus(data.error || 'Selection session not found or expired.', 'error');
+          return;
+        }
+        originalFiles = (data.files || []).map(f => ({ ...f, new_rel: f.new_rel || f.rel }));
+        files = originalFiles.map(f => ({ ...f }));
+        createdAt = data.created_at || (Date.now() / 1000);
+        timeoutSec = data.timeout_seconds || 600;
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('main').style.display = 'block';
+        render();
+        startTimer();
+      } catch (e) {
+        document.getElementById('loading').style.display = 'none';
+        setStatus('Failed to load file list.', 'error');
+      }
+    }
+
+    function startTimer() {
+      const el = document.getElementById('timer');
+      const tick = () => {
+        const rem = Math.max(0, Math.floor(timeoutSec - ((Date.now() / 1000) - createdAt)));
+        const m = String(Math.floor(rem / 60)).padStart(2, '0');
+        const s = String(rem % 60).padStart(2, '0');
+        el.innerText = `⏱️ ${m}:${s}`;
+      };
+      tick();
+      setInterval(tick, 1000);
+    }
+
+    function render() {
+      const q = (document.getElementById('search').value || '').trim().toLowerCase();
+      const list = document.getElementById('file-list');
+      list.innerHTML = '';
+
+      let totalBytes = 0;
+      files.forEach(f => { totalBytes += (f.size || 0); });
+      document.getElementById('summary-count').innerText = `${files.length} file(s) selected`;
+      document.getElementById('summary-size').innerText = `Total: ${fmtSize(totalBytes)}`;
+
+      files.forEach((f, idx) => {
+        const dispName = f.new_rel || f.rel;
+        if (q && !dispName.toLowerCase().includes(q)) return;
+        const li = document.createElement('li');
+        li.className = 'file-item';
+        li.draggable = !q;
+        li.ondragstart = () => { dragIdx = idx; li.classList.add('dragging'); };
+        li.ondragend = () => { li.classList.remove('dragging'); dragIdx = null; };
+        li.ondragover = (e) => { e.preventDefault(); };
+        li.ondrop = (e) => {
+          e.preventDefault();
+          if (dragIdx === null || dragIdx === idx) return;
+          const [moved] = files.splice(dragIdx, 1);
+          files.splice(idx, 0, moved);
+          render();
+        };
+
+        li.innerHTML = `
+          <div class="idx-badge">${idx + 1}</div>
+          <div class="file-info">
+            <div class="file-name">${escapeHtml(dispName)}</div>
+            <div class="file-meta">${fmtSize(f.size || 0)}</div>
+          </div>
+          <div class="item-actions">
+            <button class="icon-btn" onclick="renameItem(${idx})" title="Rename">✏️</button>
+            <button class="icon-btn" ${idx === 0 ? 'disabled' : ''} onclick="moveItem(${idx}, -1)" title="Move Up">▲</button>
+            <button class="icon-btn" ${idx === files.length - 1 ? 'disabled' : ''} onclick="moveItem(${idx}, 1)" title="Move Down">▼</button>
+            <button class="icon-btn del" onclick="deleteItem(${idx})" title="Delete">🗑️</button>
+          </div>
+        `;
+        list.appendChild(li);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function moveItem(idx, dir) {
+      const t = idx + dir;
+      if (t < 0 || t >= files.length) return;
+      [files[idx], files[t]] = [files[t], files[idx]];
+      render();
+    }
+
+    function deleteItem(idx) {
+      files.splice(idx, 1);
+      if (files.length === 0) setStatus('At least 1 file must remain to send.', 'error');
+      render();
+    }
+
+    function renameItem(idx) {
+      const cur = files[idx].new_rel || files[idx].rel;
+      const next = prompt('Enter new filename/path:', cur);
+      if (next && next.trim()) {
+        files[idx].new_rel = next.trim();
+        render();
+      }
+    }
+
+    function shuffleFiles() {
+      for (let i = files.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [files[i], files[j]] = [files[j], files[i]];
+      }
+      render();
+    }
+
+    function reverseFiles() {
+      files.reverse();
+      render();
+    }
+
+    function sortFiles() {
+      files.sort((a, b) => (a.new_rel || a.rel).localeCompare((b.new_rel || b.rel), undefined, { numeric: true, sensitivity: 'base' }));
+      render();
+    }
+
+    function resetFiles() {
+      files = originalFiles.map(f => ({ ...f }));
+      render();
+    }
+
+    async function saveSelection() {
+      if (files.length === 0) {
+        setStatus('Please keep at least 1 file to send!', 'error');
+        return;
+      }
+      try {
+        setStatus('Saving selection and starting upload...', 'info');
+        const resp = await fetch('/api/select/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mid, user_id, files })
+        });
+        const res = await resp.json();
+        if (resp.ok && res.success) {
+          setStatus('✅ Saved! Your files are now being processed and sent.', 'success');
+          if (tg) setTimeout(() => tg.close(), 1000);
+        } else {
+          setStatus(res.error || 'Failed to save selection.', 'error');
+        }
+      } catch (e) {
+        setStatus('Error saving selection.', 'error');
+      }
+    }
+
+    async function cancelSelection() {
+      if (!confirm('Cancel this task?')) return;
+      try {
+        const resp = await fetch('/api/select/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mid, user_id })
+        });
+        const res = await resp.json();
+        if (resp.ok && res.success) {
+          setStatus('❌ Task cancelled.', 'info');
+          if (tg) setTimeout(() => tg.close(), 1000);
+        } else {
+          setStatus(res.error || 'Failed to cancel.', 'error');
+        }
+      } catch (e) {
+        setStatus('Error cancelling task.', 'error');
+      }
+    }
+
+    window.onload = loadData;
+  </script>
+</body>
+</html>

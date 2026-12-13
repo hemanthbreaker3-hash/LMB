@@ -2780,104 +2780,136 @@ class TaskConfig:
 
         is_single_file = await aiopath.isfile(dl_path)
         file_map = {}
+        file_entries = []
         if is_single_file:
             rel_name = ospath.basename(dl_path)
+            sz = await get_path_size(dl_path)
             file_map[rel_name] = dl_path
+            file_entries.append({"rel": rel_name, "new_rel": rel_name, "size": int(sz or 0)})
         else:
             for dirpath, _, files in await sync_to_async(walk, dl_path):
                 for file_ in sorted(files):
                     abs_p = ospath.join(dirpath, file_)
                     rel_p = ospath.relpath(abs_p, dl_path).replace("\\", "/")
+                    sz = await get_path_size(abs_p)
                     file_map[rel_p] = abs_p
+                    file_entries.append({"rel": rel_p, "new_rel": rel_p, "size": int(sz or 0)})
 
-        file_names = list(file_map.keys())
-        if not file_names:
+        if not file_entries:
             return dl_path
 
-        from bot import planner_tasks, bot_loop
-        from web.wserver import planner_store
+        import json
+        import tempfile
         from time import time
-        from asyncio import wait_for, TimeoutError as AsyncTimeoutError
 
-        key = f"{self.mid}_{self.user_id}"
-        fut = bot_loop.create_future()
-        orig_out_name = self.name or ospath.basename(dl_path)
-
-        planner_info = {
-            "mid": self.mid,
-            "user_id": self.user_id,
-            "mode": "select",
-            "files": list(file_names),
-            "orig_files": list(file_names),
-            "file_map": file_map,
-            "output_filename": orig_out_name,
-            "saved": False,
-            "future": fut,
+        sel_dir = ospath.join(tempfile.gettempdir(), "lmb_web_select")
+        os.makedirs(sel_dir, exist_ok=True)
+        sel_json = ospath.join(sel_dir, f"{self.mid}_{self.user_id}.json")
+        state_payload = {
+            "mid": str(self.mid),
+            "user_id": str(self.user_id),
+            "status": "pending",
             "created_at": time(),
             "timeout_seconds": 600,
+            "files": file_entries,
         }
-        planner_tasks[key] = planner_info
-        planner_store[key] = planner_info
+        tmp_json = sel_json + ".tmp"
+        with open(tmp_json, "w", encoding="utf-8") as fh:
+            json.dump(state_payload, fh)
+        os.replace(tmp_json, sel_json)
 
-        web_url = f"{base_url}/app/planner?mid={self.mid}&user_id={self.user_id}"
+        web_url = f"{base_url}/app/select?mid={self.mid}&user_id={self.user_id}"
         btns = ButtonMaker()
-        btns.url_button("🌐 Open Web Preview", web_url)
-        btns.data_button("✅ Save & Send", f"plcb save {self.mid}")
-        btns.data_button("❌ Cancel", f"plcb delete {self.mid}")
+        btns.url_button("🌐 Open Web Selector", web_url)
+        btns.data_button("✅ Save & Send", f"websel save {self.mid} {self.user_id}")
+        btns.data_button("❌ Cancel", f"websel cancel {self.mid} {self.user_id}")
 
         preview_lines = "\n".join(
-            f"{i + 1}. <code>{escape(fn)}</code>" for i, fn in enumerate(file_names[:15])
+            f"{i + 1}. <code>{escape(f['rel'])}</code>" for i, f in enumerate(file_entries[:15])
         )
-        more_line = f"\n<i>...and {len(file_names) - 15} more file(s)</i>" if len(file_names) > 15 else ""
+        more_line = f"\n<i>...and {len(file_entries) - 15} more file(s)</i>" if len(file_entries) > 15 else ""
         msg_text = (
-            f"<b>📂 File Selector &amp; Web Preview</b>\n"
-            f"• <b>Files ({len(file_names)}):</b>\n{preview_lines}{more_line}\n\n"
-            f"<blockquote>Open <b>Web Preview</b> to delete, shuffle, reorder, or rename, then click <b>Save &amp; Send</b>.</blockquote>"
+            f"<b>📂 Web File Selector</b>\n"
+            f"• <b>Files ({len(file_entries)}):</b>\n{preview_lines}{more_line}\n\n"
+            f"<blockquote>Open <b>Web Selector</b> to delete, shuffle, move, or rename files, then click <b>Save &amp; Send</b>.</blockquote>"
         )
         sel_msg = await send_message(self.message, msg_text, btns.build_menu(2))
-        planner_info["msg"] = sel_msg
 
-        cancelled_by_user = False
-
-        async def on_save(p_data):
-            nonlocal sel_msg
-            kept = len(p_data.get("files", []))
-            with suppress(Exception):
-                await edit_message(sel_msg, f"<b>✅ Selection Saved!</b>\n<i>Processing and sending {kept} file(s)...</i>")
-
-        async def on_delete(p_data):
-            nonlocal cancelled_by_user
-            cancelled_by_user = True
-            if not fut.done():
-                fut.set_result(False)
-            with suppress(Exception):
-                await edit_message(sel_msg, "<b>❌ Task cancelled from Web Preview.</b>")
-
-        planner_info["on_save_cb"] = on_save
-        planner_info["on_delete_cb"] = on_delete
-
+        final_status = "timeout"
+        final_entries = list(file_entries)
+        deadline = time() + 600
         try:
-            res = await wait_for(fut, timeout=600)
-            if res is False or cancelled_by_user:
-                self.is_cancelled = True
-                await self.on_download_error("Cancelled by user in file preview!")
-                return None
-            ordered_names = planner_info.get("files", list(file_names))
-        except AsyncTimeoutError:
-            LOGGER.info(f"Web Select timed out after 10 min for {key}. Proceeding with all files.")
-            ordered_names = planner_info.get("files", list(file_names))
-            with suppress(Exception):
-                await edit_message(sel_msg, f"<b>⏰ Web Preview Timed Out</b>\n<i>Proceeding with {len(ordered_names)} file(s)...</i>")
+            while time() < deadline:
+                if self.is_cancelled:
+                    final_status = "cancelled"
+                    break
+                if ospath.isfile(sel_json):
+                    try:
+                        with open(sel_json, "r", encoding="utf-8") as fh:
+                            cur = json.load(fh)
+                        st = cur.get("status", "pending")
+                        if st == "saved":
+                            final_status = "saved"
+                            final_entries = cur.get("files") or final_entries
+                            break
+                        if st == "cancelled":
+                            final_status = "cancelled"
+                            break
+                    except Exception:
+                        pass
+                await sleep(0.5)
         finally:
-            planner_tasks.pop(key, None)
-            planner_store.pop(key, None)
+            if ospath.isfile(sel_json):
+                with suppress(Exception):
+                    os.remove(sel_json)
 
-        kept_set = set(ordered_names)
+        if final_status == "cancelled":
+            with suppress(Exception):
+                await edit_message(sel_msg, "<b>❌ Task cancelled from Web Selector.</b>")
+            self.is_cancelled = True
+            await self.on_download_error("Cancelled by user in Web Selector!")
+            return None
+
+        if final_status == "saved":
+            with suppress(Exception):
+                await edit_message(
+                    sel_msg,
+                    f"<b>✅ Selection Saved!</b>\n<i>Processing and sending {len(final_entries)} file(s)...</i>",
+                )
+        else:
+            with suppress(Exception):
+                await edit_message(
+                    sel_msg,
+                    f"<b>⏰ Web Selector Timed Out</b>\n<i>Proceeding with {len(final_entries)} file(s)...</i>",
+                )
+
+        kept_rels = {str(item.get("rel") or "") for item in final_entries}
         for rel_n, abs_p in list(file_map.items()):
-            if rel_n not in kept_set and await aiopath.exists(abs_p):
+            if rel_n not in kept_rels and await aiopath.exists(abs_p):
                 with suppress(Exception):
                     await remove(abs_p)
-                    LOGGER.info(f"Web Select deleted deselected file: {abs_p}")
+                    LOGGER.info(f"Web Selector deleted deselected file: {abs_p}")
+
+        ordered_abs = []
+        base_root = ospath.dirname(dl_path) if is_single_file else dl_path
+        for item in final_entries:
+            rel_n = str(item.get("rel") or "")
+            new_rel = str(item.get("new_rel") or rel_n).strip().lstrip("/\\")
+            abs_p = file_map.get(rel_n)
+            if not abs_p or not await aiopath.exists(abs_p):
+                continue
+            if new_rel and new_rel != rel_n and ".." not in new_rel.split("/"):
+                target_p = ospath.join(base_root, new_rel)
+                target_dir = ospath.dirname(target_p)
+                if target_dir and not await aiopath.exists(target_dir):
+                    await makedirs(target_dir, exist_ok=True)
+                if target_p != abs_p:
+                    await move(abs_p, target_p)
+                    abs_p = target_p
+                    if is_single_file:
+                        dl_path = target_p
+                        self.name = ospath.basename(target_p)
+            ordered_abs.append(abs_p)
 
         if not is_single_file and await aiopath.isdir(dl_path):
             for dirpath, dirnames, filenames in await sync_to_async(walk, dl_path, topdown=False):
@@ -2885,29 +2917,12 @@ class TaskConfig:
                     with suppress(Exception):
                         await rmdir(dirpath)
 
-        ordered_abs = [
-            file_map[fn]
-            for fn in ordered_names
-            if fn in file_map and await aiopath.exists(file_map[fn])
-        ]
         if not ordered_abs:
             self.is_cancelled = True
             await self.on_download_error("No files selected to send!")
             return None
 
         self.selected_order_files = ordered_abs
-        p_out = str(planner_info.get("output_filename") or "").strip()
-        if p_out and p_out != orig_out_name:
-            if is_single_file:
-                new_p = ospath.join(ospath.dirname(dl_path), p_out)
-                if new_p != dl_path:
-                    await move(dl_path, new_p)
-                    dl_path = new_p
-                    self.selected_order_files = [new_p]
-            else:
-                self.merge_custom_name = p_out
-            self.name = p_out
-
         return dl_path
 
     async def proceed_merge_videos(self, dl_path, gid, custom_name=""):

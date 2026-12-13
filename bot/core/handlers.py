@@ -609,6 +609,9 @@ async def add_handlers():
     TgClient.bot.add_handler(
         CallbackQueryHandler(planner_callback, filters=regex("^plcb"))
     )
+    bot.add_handler(
+        CallbackQueryHandler(websel_callback, filters=regex("^websel"))
+    )
     TgClient.bot.add_handler(
         CallbackQueryHandler(start_merge_callback, filters=regex("^startmerge"))
     )

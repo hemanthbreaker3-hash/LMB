@@ -38,6 +38,7 @@ from .mirror_leech import (
     uphoster,
     ht_merge_callback,
     planner_callback,
+    websel_callback,
     start_merge_callback,
     auto_task_handler,
 )
@@ -127,6 +128,7 @@ __all__ = [
     "uphoster",
     "ht_merge_callback",
     "planner_callback",
+    "websel_callback",
     "start_merge_callback",
     "auto_task_handler",
     "mirror",
