@@ -1,3 +1,4 @@
+import os
 import re
 from asyncio import gather, sleep, wait_for
 from contextlib import suppress
@@ -8,7 +9,7 @@ from re import sub
 from secrets import token_hex
 from shlex import split
 
-from aiofiles.os import listdir, makedirs, remove, path as aiopath
+from aiofiles.os import listdir, makedirs, remove, rmdir, path as aiopath
 from aioshutil import copy2, move, rmtree
 from pyrogram.enums import ButtonStyle, ChatAction, ChatType
 
