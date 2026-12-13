@@ -6,6 +6,7 @@ import math
 import os
 from os import path as ospath, walk
 import random
+import re
 import subprocess
 import tempfile
 
