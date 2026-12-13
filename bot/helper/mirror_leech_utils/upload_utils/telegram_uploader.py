@@ -959,7 +959,7 @@ class TelegramUploader:
                     + (1 if TgClient.user else 0)
                     + 1
                 )
-                ul_sem = Semaphore(min(6, max(2, pool_sz)))
+                ul_sem = Semaphore(min(10, max(3, pool_sz)))
 
                 async def _run_parallel_job(pos, dirpath, file_, f_path, part_user_session, s_idx):
                     async with ul_sem:

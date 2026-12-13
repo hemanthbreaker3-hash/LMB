@@ -225,7 +225,7 @@ def build_taskuser_view(user_id, from_user):
     user_limit = safe_int(user_dict.get("maxtask", Config.USER_MAX_TASKS))
     admin_max = safe_int(Config.USER_MAX_TASKS)
 
-    limit_str = f"<b>{user_limit}</b>" if user_limit > 0 else f"<b>{admin_max} (Max Default)</b>"
+    limit_str = f"<b>{user_limit}</b>" if user_limit > 0 else (f"<b>{admin_max} (Max Default)</b>" if admin_max > 0 else "<b>Unlimited (Default)</b>")
     admin_cap_str = f"<code>{admin_max}</code>" if admin_max > 0 else "<i>No Global Limit</i>"
 
     running_list, queued_list = _get_task_details(user_id)
@@ -261,6 +261,7 @@ def build_taskuser_view(user_id, from_user):
         buttons.data_button(str(val), f"taskuser set {user_id} {val}")
 
     buttons.data_button("✏️ Custom Input", f"taskuser custom {user_id}", position="header")
+    buttons.data_button("🔄 Default", f"taskuser reset {user_id}", position="header")
     buttons.data_button("♻️ Refresh", f"taskuser ref {user_id}", position="header")
     buttons.data_button("❌ Close", "taskuser close", position="footer", style=ButtonStyle.DANGER)
 
@@ -301,13 +302,24 @@ async def taskuser_command(client, message):
     await send_message(message, text, buttons)
 
 
+_pending_taskuser_futures = {}
+
+
+def _cancel_pending_taskuser(uid):
+    fut = _pending_taskuser_futures.pop(uid, None)
+    if fut and not fut.done():
+        fut.set_result(False)
+
+
 @new_task
 async def taskuser_callback(client, query):
+    from contextlib import suppress
     user_id = query.from_user.id
     data = query.data.split()
     action = data[1]
 
     if action == "close":
+        _cancel_pending_taskuser(user_id)
         await query.answer()
         await delete_message(query.message)
         return
@@ -319,11 +331,26 @@ async def taskuser_callback(client, query):
     admin_max = safe_int(Config.USER_MAX_TASKS)
 
     if action == "ref":
+        _cancel_pending_taskuser(target_user_id)
         await query.answer("Refreshed!")
         text, buttons = build_taskuser_view(target_user_id, query.from_user)
-        await edit_message(query.message, text, buttons)
+        with suppress(Exception):
+            await edit_message(query.message, text, buttons)
+
+    elif action == "reset":
+        _cancel_pending_taskuser(target_user_id)
+        if target_user_id in user_data and isinstance(user_data[target_user_id], dict):
+            user_data[target_user_id].pop("maxtask", None)
+        await database.update_user_data(target_user_id)
+        from bot.helper.ext_utils.task_manager import start_from_queued
+        await start_from_queued()
+        await query.answer("Task limit reset to default!", show_alert=True)
+        text, buttons = build_taskuser_view(target_user_id, query.from_user)
+        with suppress(Exception):
+            await edit_message(query.message, text, buttons)
 
     elif action == "set":
+        _cancel_pending_taskuser(target_user_id)
         new_val = safe_int(data[3])
         if new_val <= 0:
             return await query.answer("Normal users cannot set unlimited task limit!", show_alert=True)
@@ -335,16 +362,20 @@ async def taskuser_callback(client, query):
         await start_from_queued()
         await query.answer(f"Task limit set to {new_val}!", show_alert=True)
         text, buttons = build_taskuser_view(target_user_id, query.from_user)
-        await edit_message(query.message, text, buttons)
+        with suppress(Exception):
+            await edit_message(query.message, text, buttons)
 
     elif action == "custom":
+        _cancel_pending_taskuser(target_user_id)
         await query.answer()
         buttons = ButtonMaker()
         buttons.data_button("◀️ Back", f"taskuser ref {target_user_id}", position="footer")
         prompt = f"<b>✏️ Personal Task Limit</b>\nSend a number from <code>1</code> to <code>{admin_max if admin_max > 0 else 'your available limit'}</code> in this chat.\n\n<blockquote>⏱️ This prompt expires in 30 seconds.\n🔒 Only your own message is accepted.</blockquote>"
-        await edit_message(query.message, prompt, buttons.build_menu(1))
+        with suppress(Exception):
+            await edit_message(query.message, prompt, buttons.build_menu(1))
 
         event_done = bot_loop.create_future()
+        _pending_taskuser_futures[target_user_id] = event_done
         user_input = []
 
         origin_chat_id = query.message.chat.id
@@ -359,14 +390,18 @@ async def taskuser_callback(client, query):
 
         async def limit_handler(_, msg):
             user_input.append(msg.text.strip())
-            await delete_message(msg)
+            with suppress(Exception):
+                await delete_message(msg)
             if not event_done.done():
                 event_done.set_result(True)
 
         h = client.add_handler(MessageHandler(limit_handler, filters=create(limit_filter)), group=-1)
+        cancelled_by_btn = False
         try:
-            await wait_for(event_done, timeout=30)
-            if user_input:
+            res = await wait_for(event_done, timeout=30)
+            if res is False:
+                cancelled_by_btn = True
+            elif user_input:
                 raw_value = user_input[0].strip()
                 if not raw_value.isdigit():
                     await send_message(query.message, "<blockquote>Invalid limit. Send a whole number greater than zero.</blockquote>")
@@ -388,6 +423,10 @@ async def taskuser_callback(client, query):
             LOGGER.exception("/taskuser custom limit update failed for user %s", target_user_id)
             await send_message(query.message, "<blockquote>Could not update your task limit. Please try again.</blockquote>")
         finally:
+            if _pending_taskuser_futures.get(target_user_id) is event_done:
+                _pending_taskuser_futures.pop(target_user_id, None)
             client.remove_handler(*h)
-            text, buttons = build_taskuser_view(target_user_id, query.from_user)
-            await edit_message(query.message, text, buttons)
+            if not cancelled_by_btn:
+                text, buttons = build_taskuser_view(target_user_id, query.from_user)
+                with suppress(Exception):
+                    await edit_message(query.message, text, buttons)

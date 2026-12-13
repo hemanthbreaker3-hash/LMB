@@ -124,6 +124,8 @@ async def main():
     bot_loop.create_task(start_tmv_monitors())
 
 
+from .helper.ext_utils.bot_utils import THREAD_POOL
+bot_loop.set_default_executor(THREAD_POOL)
 bot_loop.run_until_complete(main())
 
 

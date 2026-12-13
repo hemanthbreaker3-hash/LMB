@@ -874,6 +874,110 @@ def _video_encoder_args_for_ext(ext: str):
     return ["-c:v:0", "libx264", "-preset", "superfast", "-crf", "23", "-pix_fmt", "yuv420p"]
 
 
+def _build_intro_srt_subtitle(srt_path: str, duration: int, text: str) -> bool:
+    if not text or not str(text).strip():
+        return False
+    mins, secs = divmod(int(duration), 60)
+    hrs, mins = divmod(mins, 60)
+    end_ts = f"{hrs:02d}:{mins:02d}:{secs:02d},000"
+    clean_text = str(text).strip().replace("\r\n", "\n")
+    try:
+        with open(srt_path, "w", encoding="utf-8") as f:
+            f.write(f"1\n00:00:00,000 --> {end_ts}\n{clean_text}\n\n")
+        return True
+    except Exception as e:
+        LOGGER.warning(f"Failed writing SRT subtitle file: {e}")
+        return False
+
+
+def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, duration: int, text: str, text_pos: str, animation: str, transition: str) -> bool:
+    try:
+        content = open(ass_path, "r", encoding="utf-8", errors="replace").read()
+        pos_align_map = {
+            "Top-Left": (7, 40, 40),
+            "Top-Center": (8, canvas_w // 2, 40),
+            "Top-Right": (9, canvas_w - 40, 40),
+            "Center-Left": (4, 40, canvas_h // 2),
+            "Center": (5, canvas_w // 2, canvas_h // 2),
+            "Center-Right": (6, canvas_w - 40, canvas_h // 2),
+            "Bottom-Left": (1, 40, canvas_h - 45),
+            "Bottom-Center": (2, canvas_w // 2, canvas_h - 45),
+            "Bottom-Right": (3, canvas_w - 40, canvas_h - 45),
+        }
+        an, px, py = pos_align_map.get(normalize_position_name(text_pos), (2, canvas_w // 2, canvas_h - 45))
+        anim = normalize_animation_name(animation)
+        trans = normalize_transition_name(transition)
+        fade_in_ms = 650 if anim in ("Fade", "Float In", "Zoom", "Grow & Turn") else 0
+        fade_out_ms = 650 if trans in ("Fade", "Reveal", "Cover", "Flash") else 0
+        tags = [f"\\an{an}", f"\\pos({px},{py})"]
+        if fade_in_ms or fade_out_ms:
+            tags.append(f"\\fad({fade_in_ms},{fade_out_ms})")
+        mins, secs = divmod(int(duration), 60)
+        hrs, mins = divmod(mins, 60)
+        end_ts = f"{hrs}:{mins:02d}:{secs:02d}.00"
+        clean_text = str(text).strip().replace("\r\n", "\n").replace("\n", "\\N")
+        font_size = max(24, min(64, int(canvas_h * 0.05)))
+        style_line = f"Style: IntroSub,DejaVu Sans,{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,2,{an},30,30,30,1"
+        dialogue_line = f"Dialogue: 0,{hrs}:00:00.00,{end_ts},IntroSub,,0,0,0,,{{{''.join(tags)}}}{clean_text}".replace(f"{hrs}:00:00.00", "0:00:00.00", 1)
+
+        if "[V4+ Styles]" in content and "Style: IntroSub," not in content:
+            content = content.replace("[V4+ Styles]", f"[V4+ Styles]\n{style_line}", 1)
+            # Move Style line after Format: line if Format: follows [V4+ Styles]
+            lines = content.splitlines()
+            out_lines = []
+            inserted_style = False
+            skip_next_style = False
+            for idx, ln in enumerate(lines):
+                if ln == style_line and idx > 0 and lines[idx - 1].strip() == "[V4+ Styles]":
+                    skip_next_style = True
+                    continue
+                out_lines.append(ln)
+                if skip_next_style and not inserted_style and ln.strip().startswith("Format:"):
+                    out_lines.append(style_line)
+                    inserted_style = True
+                    skip_next_style = False
+            if skip_next_style and not inserted_style:
+                out_lines.append(style_line)
+            content = "\n".join(out_lines)
+
+        lines = content.splitlines()
+        out_lines = []
+        in_events = False
+        inserted_dlg = False
+        for ln in lines:
+            out_lines.append(ln)
+            s = ln.strip()
+            if s.lower() == "[events]":
+                in_events = True
+            elif in_events and not inserted_dlg and s.lower().startswith("format:"):
+                out_lines.append(dialogue_line)
+                inserted_dlg = True
+        if not inserted_dlg:
+            out_lines.append(dialogue_line)
+        with open(ass_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(out_lines) + "\n")
+        return True
+    except Exception as e:
+        LOGGER.warning(f"Failed prepending intro cue to ASS: {e}")
+        return False
+
+
+def _prepend_cue_to_existing_srt(srt_path: str, duration: int, text: str) -> bool:
+    try:
+        orig = open(srt_path, "r", encoding="utf-8", errors="replace").read().lstrip("\ufeff")
+        mins, secs = divmod(int(duration), 60)
+        hrs, mins = divmod(mins, 60)
+        end_ts = f"{hrs:02d}:{mins:02d}:{secs:02d},000"
+        clean_text = str(text).strip().replace("\r\n", "\n")
+        prefix = f"0\n00:00:00,000 --> {end_ts}\n{clean_text}\n\n"
+        with open(srt_path, "w", encoding="utf-8") as f:
+            f.write(prefix + orig)
+        return True
+    except Exception as e:
+        LOGGER.warning(f"Failed prepending intro cue to SRT: {e}")
+        return False
+
+
 async def _apply_intro_to_single_video(
     listener,
     ffmpeg: FFMpeg,
@@ -897,176 +1001,185 @@ async def _apply_intro_to_single_video(
     if not has_video:
         return False
 
+    if not text or not str(text).strip():
+        return False
+
     canvas_w, canvas_h, _ = _video_dimensions_and_codec(streams)
     ext = ospath.splitext(file_path)[1] or ".mkv"
-    base_dir = ospath.dirname(file_path) or "."
+    ext_l = ext.lower()
+    if ext_l not in (".mkv", ".mp4", ".m4v", ".mov"):
+        return False
 
-    fd_mov, temp_mov = tempfile.mkstemp(prefix=".intro_ovl_", suffix=".mov", dir=base_dir)
-    os.close(fd_mov)
-    fd_ass, temp_ass = tempfile.mkstemp(prefix=".intro_sub_", suffix=".ass", dir=base_dir)
-    os.close(fd_ass)
+    media_info = await get_media_info(file_path)
+    clip_dur = int(media_info[0]) if media_info and media_info[0] else 0
+    effective_dur = max(1, min(int(duration), clip_dur)) if clip_dur > 0 else max(1, int(duration))
+
+    base_dir = ospath.dirname(file_path) or "."
+    use_ass = ext_l == ".mkv"
+    sub_ext = ".ass" if use_ass else ".srt"
+    fd_sub, temp_sub = tempfile.mkstemp(prefix=".intro_sub_", suffix=sub_ext, dir=base_dir)
+    os.close(fd_sub)
     temp_out = f"{ospath.splitext(file_path)[0]}.intro_temp{ext}"
 
     try:
-        ok_mov = await sync_to_async(
-            _build_intro_overlay_mov_sync,
-            temp_mov,
-            canvas_w,
-            canvas_h,
-            duration,
-            text,
-            text_pos,
-            image_path,
-            img_pos,
-            animation,
-            transition,
-        )
-        if not ok_mov:
-            return False
+        text_sub_codecs = {"ass", "ssa", "subrip", "srt", "webvtt", "mov_text", "text"}
+        sub_streams = [st for st in streams if st.get("codec_type") == "subtitle"]
+        target_sub_pos = None
+        target_sub_idx = None
+        for pos, st in enumerate(sub_streams):
+            cname = str(st.get("codec_name") or "").lower()
+            if cname in text_sub_codecs:
+                target_sub_pos = pos
+                target_sub_idx = st.get("index")
+                break
 
-        has_ass = bool(text) and await sync_to_async(
-            _build_intro_ass_subtitle,
-            temp_ass,
-            canvas_w,
-            canvas_h,
-            duration,
-            text,
-            text_pos,
-            animation,
-            transition,
-        )
-
-        cores, threads = ffmpeg_layout()
-        ffmpeg.clear()
-        media_info = await get_media_info(file_path)
-        if media_info:
-            ffmpeg._total_time = media_info[0]
-
-        ext_l = ext.lower()
-        can_mux_soft_sub = has_ass and ext_l in (".mkv", ".mp4", ".m4v", ".mov")
-
-        async def _run_ffmpeg_mux(include_soft_sub: bool) -> bool:
-            cmd = [
-                "taskset",
-                "-c",
-                f"{cores}",
+        prefixed_existing = False
+        if target_sub_idx is not None:
+            extract_fmt = "ass" if use_ass else "srt"
+            ex_cmd = [
                 BinConfig.FFMPEG_NAME,
                 "-y",
                 "-hide_banner",
                 "-loglevel",
                 "error",
-                "-progress",
-                "pipe:1",
                 "-i",
                 file_path,
-                "-i",
-                temp_mov,
+                "-map",
+                f"0:{target_sub_idx}",
+                "-c:s",
+                extract_fmt,
+                temp_sub,
             ]
-            if include_soft_sub:
-                cmd.extend(["-i", temp_ass])
+            ex_proc = await create_subprocess_exec(*ex_cmd, stdout=PIPE, stderr=PIPE)
+            await ex_proc.communicate()
+            if ex_proc.returncode == 0 and await aiopath.exists(temp_sub) and await get_path_size(temp_sub) > 0:
+                if use_ass:
+                    prefixed_existing = await sync_to_async(
+                        _prepend_cue_to_existing_ass,
+                        temp_sub,
+                        canvas_w,
+                        canvas_h,
+                        effective_dur,
+                        text,
+                        text_pos,
+                        animation,
+                        transition,
+                    )
+                else:
+                    prefixed_existing = await sync_to_async(
+                        _prepend_cue_to_existing_srt,
+                        temp_sub,
+                        effective_dur,
+                        text,
+                    )
 
-            # Overlay the animated RGBA intro during 0..duration; pass original frames untouched afterwards
-            cmd.extend(
-                [
-                    "-filter_complex",
-                    # Keep the source video as the timeline master. The overlay is
-                    # visible only from t=0 through the configured intro duration;
-                    # once it ends, FFmpeg passes the untouched source frames through.
-                    f"[0:v:0][1:v:0]overlay=0:0:eof_action=pass:repeatlast=0:format=auto:enable=between(t\\,0\\,{duration})[outv]",
-                    "-map",
-                    "[outv]",
-                ]
-            )
-
-            # Map remaining streams from input 0 (preserving attached pictures, audio, subtitles, attachments)
-            existing_sub_count = 0
-            first_video_seen = False
-            for st in streams:
-                idx = st.get("index")
-                ctype = st.get("codec_type")
-                if ctype == "video":
-                    if not first_video_seen and not (st.get("disposition") or {}).get("attached_pic", 0):
-                        first_video_seen = True
-                        continue
-                    cmd.extend(["-map", f"0:{idx}"])
-                elif ctype == "audio":
-                    cmd.extend(["-map", f"0:{idx}"])
-                elif ctype == "subtitle":
-                    cmd.extend(["-map", f"0:{idx}"])
-                    existing_sub_count += 1
-                elif ext_l == ".mkv":
-                    cmd.extend(["-map", f"0:{idx}"])
-
-            if include_soft_sub:
-                cmd.extend(["-map", "2:s:0"])
-
-            # Preserve all container & stream metadata and chapters processed earlier
-            cmd.extend(
-                [
-                    "-map_metadata",
-                    "0",
-                    "-map_chapters",
-                    "0",
-                ]
-            )
-
-            cmd.extend(_video_encoder_args_for_ext(ext_l))
-            # Copy any attached cover-art video streams
-            v_total = sum(1 for st in streams if st.get("codec_type") == "video")
-            for v_idx in range(1, v_total):
-                cmd.extend([f"-c:v:{v_idx}", "copy"])
-
-            cmd.extend(["-c:a", "copy"])
-
-            if include_soft_sub:
-                for s_idx in range(existing_sub_count):
-                    cmd.extend([f"-c:s:{s_idx}", "copy"])
-                sub_codec = "ass" if ext_l == ".mkv" else "mov_text"
-                cmd.extend(
-                    [
-                        f"-c:s:{existing_sub_count}",
-                        sub_codec,
-                        f"-metadata:s:s:{existing_sub_count}",
-                        "title=Intro Subtitle",
-                        f"-metadata:s:s:{existing_sub_count}",
-                        "language=eng",
-                    ]
+        if not prefixed_existing:
+            if use_ass:
+                ok_sub = await sync_to_async(
+                    _build_intro_ass_subtitle,
+                    temp_sub,
+                    canvas_w,
+                    canvas_h,
+                    effective_dur,
+                    text,
+                    text_pos,
+                    animation,
+                    transition,
                 )
             else:
-                cmd.extend(["-c:s", "copy"])
-
-            if ext_l in (".mp4", ".m4v", ".mov"):
-                cmd.extend(["-movflags", "+faststart"])
-
-            cmd.extend(["-threads", str(threads), temp_out])
-
-            listener.subproc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
-            await ffmpeg._ffmpeg_progress()
-            _, stderr = await listener.subproc.communicate()
-            if listener.is_cancelled:
+                ok_sub = await sync_to_async(
+                    _build_intro_srt_subtitle,
+                    temp_sub,
+                    effective_dur,
+                    text,
+                )
+            if not ok_sub:
                 return False
-            if listener.subproc.returncode == 0 and await aiopath.exists(temp_out) and await get_path_size(temp_out) > 0:
-                return True
-            err_txt = stderr.decode("utf-8", "replace").strip() if stderr else ""
-            LOGGER.warning(f"Intro Subtitle FFmpeg pass (soft_sub={include_soft_sub}) failed on {file_path}: {err_txt}")
-            if await aiopath.exists(temp_out):
-                with suppress(Exception):
-                    await remove(temp_out)
+
+        cores, threads = ffmpeg_layout()
+        ffmpeg.clear()
+        if media_info:
+            ffmpeg._total_time = media_info[0]
+
+        cmd = [
+            "taskset",
+            "-c",
+            f"{cores}",
+            BinConfig.FFMPEG_NAME,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-progress",
+            "pipe:1",
+            "-i",
+            file_path,
+            "-i",
+            temp_sub,
+        ]
+
+        # Zero-encode stream copy: map all video, audio, attachments, and preserve existing subtitles
+        sub_out_idx = 0
+        for st in streams:
+            idx = st.get("index")
+            ctype = st.get("codec_type")
+            if ctype == "subtitle":
+                if prefixed_existing and idx == target_sub_idx:
+                    cmd.extend(["-map", "1:s:0"])
+                else:
+                    cmd.extend(["-map", f"0:{idx}"])
+                sub_out_idx += 1
+            elif ctype in ("video", "audio") or ext_l == ".mkv":
+                cmd.extend(["-map", f"0:{idx}"])
+
+        if not prefixed_existing:
+            cmd.extend(["-map", "1:s:0"])
+
+        cmd.extend(["-map_metadata", "0", "-map_chapters", "0", "-c:v", "copy", "-c:a", "copy"])
+
+        if prefixed_existing:
+            for s_pos in range(sub_out_idx):
+                if s_pos == target_sub_pos:
+                    cmd.extend([f"-c:s:{s_pos}", "ass" if use_ass else "mov_text"])
+                else:
+                    cmd.extend([f"-c:s:{s_pos}", "copy"])
+        else:
+            for s_pos in range(sub_out_idx):
+                cmd.extend([f"-c:s:{s_pos}", "copy"])
+            sub_codec = "ass" if use_ass else "mov_text"
+            cmd.extend(
+                [
+                    f"-c:s:{sub_out_idx}",
+                    sub_codec,
+                    f"-metadata:s:s:{sub_out_idx}",
+                    "title=Intro Subtitle",
+                    f"-metadata:s:s:{sub_out_idx}",
+                    "language=eng",
+                ]
+            )
+
+        if ext_l in (".mp4", ".m4v", ".mov"):
+            cmd.extend(["-movflags", "+faststart"])
+
+        cmd.extend(["-threads", str(threads), temp_out])
+
+        listener.subproc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
+        await ffmpeg._ffmpeg_progress()
+        _, stderr = await listener.subproc.communicate()
+        if listener.is_cancelled:
             return False
-
-        success = await _run_ffmpeg_mux(include_soft_sub=can_mux_soft_sub)
-        if not success and can_mux_soft_sub and not listener.is_cancelled:
-            # Fallback without soft-subtitle muxing if container rejected extra subtitle track
-            success = await _run_ffmpeg_mux(include_soft_sub=False)
-
-        if success and await aiopath.exists(temp_out):
+        if listener.subproc.returncode == 0 and await aiopath.exists(temp_out) and await get_path_size(temp_out) > 0:
             await remove(file_path)
             await move(temp_out, file_path)
-            LOGGER.info(f"Applied Intro Subtitle ({duration}s, anim={animation}, trans={transition}) to {file_path}")
+            LOGGER.info(
+                f"Added Intro Subtitle prefix ({effective_dur}s, no-encode copy, merged_existing={prefixed_existing}) to {file_path}"
+            )
             return True
+        err_txt = stderr.decode("utf-8", "replace").strip() if stderr else ""
+        LOGGER.warning(f"Intro Subtitle no-encode mux failed on {file_path}: {err_txt}")
         return False
     finally:
-        for p in (temp_mov, temp_ass, temp_out):
+        for p in (temp_sub, temp_out):
             if p and await aiopath.exists(p):
                 with suppress(Exception):
                     await remove(p)

@@ -1,7 +1,7 @@
 from math import ceil
 from os import cpu_count
 
-AUTO_SHARE = 0.6
+AUTO_SHARE = 1.0
 
 
 def allowed_cpus():
@@ -78,7 +78,7 @@ def service_cores():
     too few cores for a split to be worth it.
     """
     cpus = allowed_cpus()
-    if len(cpus) <= 2:
+    if len(cpus) <= 4:
         return ""
     taken = set(ffmpeg_cpus())
     return ",".join(str(i) for i in cpus if i not in taken)

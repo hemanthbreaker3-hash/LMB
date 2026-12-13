@@ -50,7 +50,7 @@ $ARIA2_CMD \
     --rpc-listen-all=true \
     --enable-rpc=true \
     --rpc-max-request-size=1024M \
-    --max-concurrent-downloads=8 \
+    --max-concurrent-downloads=16 \
     --max-connection-per-server=16 \
     --split=16 \
     --min-split-size=8M \
