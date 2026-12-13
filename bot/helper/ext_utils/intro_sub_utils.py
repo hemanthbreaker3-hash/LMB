@@ -874,6 +874,44 @@ def _video_encoder_args_for_ext(ext: str):
     return ["-c:v:0", "libx264", "-preset", "superfast", "-crf", "23", "-pix_fmt", "yuv420p"]
 
 
+_CREDIT_CUE_RE = re.compile(
+    r"(?i)(?:\b(?:en|de)coded\s*by\b|\b(?:ripped|subbed|uploaded|synced|translated|provided|presented|edited|muxed|timed|typeset|brought\s+to\s+you)\s*by\b|\b(?:join|follow|visit|subscribe)\b.{0,30}(?:@|t\.me/|https?://|discord))"
+)
+_INTRO_PROMO_RE = re.compile(r"(?i)(?:@[A-Za-z0-9_]{3,}|https?://\S+|t\.me/\S+|www\.\S+)")
+
+
+def _parse_ass_seconds(ts: str) -> float:
+    try:
+        parts = ts.strip().split(":")
+        if len(parts) == 3:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+    except Exception:
+        pass
+    return 9999.0
+
+
+def _parse_srt_seconds(ts: str) -> float:
+    try:
+        parts = ts.strip().replace(",", ".").split(":")
+        if len(parts) == 3:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+    except Exception:
+        pass
+    return 9999.0
+
+
+def _is_intro_credit_cue(raw_text: str, start_sec: float) -> bool:
+    plain = re.sub(r"\{[^}]*\}|<[^>]+>", "", str(raw_text or ""))
+    plain = plain.replace("\\N", " ").replace("\\n", " ").strip()
+    if not plain:
+        return False
+    if _CREDIT_CUE_RE.search(plain):
+        return True
+    if start_sec <= 25.0 and _INTRO_PROMO_RE.search(plain):
+        return True
+    return False
+
+
 def _build_intro_srt_subtitle(srt_path: str, duration: int, text: str) -> bool:
     if not text or not str(text).strip():
         return False
@@ -892,7 +930,7 @@ def _build_intro_srt_subtitle(srt_path: str, duration: int, text: str) -> bool:
 
 def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, duration: int, text: str, text_pos: str, animation: str, transition: str) -> bool:
     try:
-        content = open(ass_path, "r", encoding="utf-8", errors="replace").read()
+        content = open(ass_path, "r", encoding="utf-8", errors="replace").read().replace("\x00", "")
         pos_align_map = {
             "Top-Left": (7, 40, 40),
             "Top-Center": (8, canvas_w // 2, 40),
@@ -918,40 +956,59 @@ def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, du
         clean_text = str(text).strip().replace("\r\n", "\n").replace("\n", "\\N")
         font_size = max(24, min(64, int(canvas_h * 0.05)))
         style_line = f"Style: IntroSub,DejaVu Sans,{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,2,{an},30,30,30,1"
-        dialogue_line = f"Dialogue: 0,{hrs}:00:00.00,{end_ts},IntroSub,,0,0,0,,{{{''.join(tags)}}}{clean_text}".replace(f"{hrs}:00:00.00", "0:00:00.00", 1)
+        dialogue_line = f"Dialogue: 0,0:00:00.00,{end_ts},IntroSub,,0,0,0,,{{{''.join(tags)}}}{clean_text}"
 
         if "[V4+ Styles]" in content and "Style: IntroSub," not in content:
-            content = content.replace("[V4+ Styles]", f"[V4+ Styles]\n{style_line}", 1)
-            # Move Style line after Format: line if Format: follows [V4+ Styles]
             lines = content.splitlines()
             out_lines = []
+            in_styles = False
             inserted_style = False
-            skip_next_style = False
-            for idx, ln in enumerate(lines):
-                if ln == style_line and idx > 0 and lines[idx - 1].strip() == "[V4+ Styles]":
-                    skip_next_style = True
-                    continue
+            for ln in lines:
                 out_lines.append(ln)
-                if skip_next_style and not inserted_style and ln.strip().startswith("Format:"):
+                s = ln.strip()
+                if s.lower() == "[v4+ styles]":
+                    in_styles = True
+                elif in_styles and not inserted_style and s.lower().startswith("format:"):
                     out_lines.append(style_line)
                     inserted_style = True
-                    skip_next_style = False
-            if skip_next_style and not inserted_style:
+            if not inserted_style:
                 out_lines.append(style_line)
             content = "\n".join(out_lines)
 
         lines = content.splitlines()
         out_lines = []
         in_events = False
+        seen_events_hdr = False
+        seen_events_fmt = False
         inserted_dlg = False
         for ln in lines:
-            out_lines.append(ln)
             s = ln.strip()
-            if s.lower() == "[events]":
+            sl = s.lower()
+            if sl == "[events]":
+                if seen_events_hdr:
+                    continue
+                seen_events_hdr = True
                 in_events = True
-            elif in_events and not inserted_dlg and s.lower().startswith("format:"):
-                out_lines.append(dialogue_line)
-                inserted_dlg = True
+                out_lines.append(ln)
+                continue
+            if in_events and sl.startswith("format:"):
+                if seen_events_fmt:
+                    continue
+                seen_events_fmt = True
+                out_lines.append(ln)
+                if not inserted_dlg:
+                    out_lines.append(dialogue_line)
+                    inserted_dlg = True
+                continue
+            if in_events and sl.startswith("dialogue:"):
+                # Parse ASS Dialogue: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+                parts = ln.split(",", 9)
+                if len(parts) >= 10:
+                    start_sec = _parse_ass_seconds(parts[1])
+                    if _is_intro_credit_cue(parts[9], start_sec):
+                        continue
+            out_lines.append(ln)
+
         if not inserted_dlg:
             out_lines.append(dialogue_line)
         with open(ass_path, "w", encoding="utf-8") as f:
@@ -964,14 +1021,28 @@ def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, du
 
 def _prepend_cue_to_existing_srt(srt_path: str, duration: int, text: str) -> bool:
     try:
-        orig = open(srt_path, "r", encoding="utf-8", errors="replace").read().lstrip("\ufeff")
+        orig = open(srt_path, "r", encoding="utf-8", errors="replace").read().lstrip("\ufeff").replace("\x00", "")
+        blocks = re.split(r"\r?\n\s*\r?\n", orig.strip())
+        kept_blocks = []
+        for blk in blocks:
+            blk_lines = [l for l in blk.splitlines() if l.strip()]
+            if not blk_lines:
+                continue
+            ts_idx = 1 if (len(blk_lines) >= 2 and "-->" in blk_lines[1]) else (0 if "-->" in blk_lines[0] else -1)
+            if ts_idx >= 0:
+                start_ts = blk_lines[ts_idx].split("-->", 1)[0].strip()
+                body = "\n".join(blk_lines[ts_idx + 1:])
+                if _is_intro_credit_cue(body, _parse_srt_seconds(start_ts)):
+                    continue
+                kept_blocks.append((blk_lines[ts_idx], body))
         mins, secs = divmod(int(duration), 60)
         hrs, mins = divmod(mins, 60)
         end_ts = f"{hrs:02d}:{mins:02d}:{secs:02d},000"
         clean_text = str(text).strip().replace("\r\n", "\n")
-        prefix = f"0\n00:00:00,000 --> {end_ts}\n{clean_text}\n\n"
+        all_cues = [(f"00:00:00,000 --> {end_ts}", clean_text)] + kept_blocks
+        rendered = "\n\n".join(f"{idx}\n{ts}\n{body}" for idx, (ts, body) in enumerate(all_cues, 1)) + "\n"
         with open(srt_path, "w", encoding="utf-8") as f:
-            f.write(prefix + orig)
+            f.write(rendered)
         return True
     except Exception as e:
         LOGGER.warning(f"Failed prepending intro cue to SRT: {e}")
@@ -1017,24 +1088,24 @@ async def _apply_intro_to_single_video(
     base_dir = ospath.dirname(file_path) or "."
     use_ass = ext_l == ".mkv"
     sub_ext = ".ass" if use_ass else ".srt"
-    fd_sub, temp_sub = tempfile.mkstemp(prefix=".intro_sub_", suffix=sub_ext, dir=base_dir)
-    os.close(fd_sub)
+    temp_subs = []
     temp_out = f"{ospath.splitext(file_path)[0]}.intro_temp{ext}"
 
     try:
         text_sub_codecs = {"ass", "ssa", "subrip", "srt", "webvtt", "mov_text", "text"}
         sub_streams = [st for st in streams if st.get("codec_type") == "subtitle"]
-        target_sub_pos = None
-        target_sub_idx = None
+        # Map stream index -> extracted+modified temp subtitle file path
+        modified_sub_files = {}
+
         for pos, st in enumerate(sub_streams):
             cname = str(st.get("codec_name") or "").lower()
-            if cname in text_sub_codecs:
-                target_sub_pos = pos
-                target_sub_idx = st.get("index")
-                break
+            if cname not in text_sub_codecs:
+                continue
+            st_idx = st.get("index")
+            fd_s, t_sub = tempfile.mkstemp(prefix=f".intro_sub_{pos}_", suffix=sub_ext, dir=base_dir)
+            os.close(fd_s)
+            temp_subs.append(t_sub)
 
-        prefixed_existing = False
-        if target_sub_idx is not None:
             extract_fmt = "ass" if use_ass else "srt"
             ex_cmd = [
                 BinConfig.FFMPEG_NAME,
@@ -1045,18 +1116,18 @@ async def _apply_intro_to_single_video(
                 "-i",
                 file_path,
                 "-map",
-                f"0:{target_sub_idx}",
+                f"0:{st_idx}",
                 "-c:s",
                 extract_fmt,
-                temp_sub,
+                t_sub,
             ]
             ex_proc = await create_subprocess_exec(*ex_cmd, stdout=PIPE, stderr=PIPE)
             await ex_proc.communicate()
-            if ex_proc.returncode == 0 and await aiopath.exists(temp_sub) and await get_path_size(temp_sub) > 0:
+            if ex_proc.returncode == 0 and await aiopath.exists(t_sub) and await get_path_size(t_sub) > 0:
                 if use_ass:
-                    prefixed_existing = await sync_to_async(
+                    ok_mod = await sync_to_async(
                         _prepend_cue_to_existing_ass,
-                        temp_sub,
+                        t_sub,
                         canvas_w,
                         canvas_h,
                         effective_dur,
@@ -1066,18 +1137,24 @@ async def _apply_intro_to_single_video(
                         transition,
                     )
                 else:
-                    prefixed_existing = await sync_to_async(
+                    ok_mod = await sync_to_async(
                         _prepend_cue_to_existing_srt,
-                        temp_sub,
+                        t_sub,
                         effective_dur,
                         text,
                     )
+                if ok_mod:
+                    modified_sub_files[st_idx] = t_sub
 
-        if not prefixed_existing:
+        created_new_sub = None
+        if not modified_sub_files:
+            fd_s, t_sub = tempfile.mkstemp(prefix=".intro_sub_new_", suffix=sub_ext, dir=base_dir)
+            os.close(fd_s)
+            temp_subs.append(t_sub)
             if use_ass:
                 ok_sub = await sync_to_async(
                     _build_intro_ass_subtitle,
-                    temp_sub,
+                    t_sub,
                     canvas_w,
                     canvas_h,
                     effective_dur,
@@ -1089,12 +1166,13 @@ async def _apply_intro_to_single_video(
             else:
                 ok_sub = await sync_to_async(
                     _build_intro_srt_subtitle,
-                    temp_sub,
+                    t_sub,
                     effective_dur,
                     text,
                 )
             if not ok_sub:
                 return False
+            created_new_sub = t_sub
 
         cores, threads = ffmpeg_layout()
         ffmpeg.clear()
@@ -1114,39 +1192,46 @@ async def _apply_intro_to_single_video(
             "pipe:1",
             "-i",
             file_path,
-            "-i",
-            temp_sub,
         ]
+        # Attach modified/created subtitle files as inputs 1..N
+        sub_input_map = {}
+        if modified_sub_files:
+            for in_idx, (st_idx, sub_fp) in enumerate(modified_sub_files.items(), start=1):
+                cmd.extend(["-i", sub_fp])
+                sub_input_map[st_idx] = in_idx
+        elif created_new_sub:
+            cmd.extend(["-i", created_new_sub])
 
-        # Zero-encode stream copy: map all video, audio, attachments, and preserve existing subtitles
         sub_out_idx = 0
+        modified_out_positions = set()
         for st in streams:
             idx = st.get("index")
             ctype = st.get("codec_type")
             if ctype == "subtitle":
-                if prefixed_existing and idx == target_sub_idx:
-                    cmd.extend(["-map", "1:s:0"])
+                if idx in sub_input_map:
+                    cmd.extend(["-map", f"{sub_input_map[idx]}:s:0"])
+                    modified_out_positions.add(sub_out_idx)
                 else:
                     cmd.extend(["-map", f"0:{idx}"])
                 sub_out_idx += 1
             elif ctype in ("video", "audio") or ext_l == ".mkv":
                 cmd.extend(["-map", f"0:{idx}"])
 
-        if not prefixed_existing:
+        if created_new_sub:
             cmd.extend(["-map", "1:s:0"])
 
         cmd.extend(["-map_metadata", "0", "-map_chapters", "0", "-c:v", "copy", "-c:a", "copy"])
 
-        if prefixed_existing:
+        sub_codec = "ass" if use_ass else "mov_text"
+        if modified_sub_files:
             for s_pos in range(sub_out_idx):
-                if s_pos == target_sub_pos:
-                    cmd.extend([f"-c:s:{s_pos}", "ass" if use_ass else "mov_text"])
+                if s_pos in modified_out_positions:
+                    cmd.extend([f"-c:s:{s_pos}", sub_codec])
                 else:
                     cmd.extend([f"-c:s:{s_pos}", "copy"])
         else:
             for s_pos in range(sub_out_idx):
                 cmd.extend([f"-c:s:{s_pos}", "copy"])
-            sub_codec = "ass" if use_ass else "mov_text"
             cmd.extend(
                 [
                     f"-c:s:{sub_out_idx}",
@@ -1172,14 +1257,14 @@ async def _apply_intro_to_single_video(
             await remove(file_path)
             await move(temp_out, file_path)
             LOGGER.info(
-                f"Added Intro Subtitle prefix ({effective_dur}s, no-encode copy, merged_existing={prefixed_existing}) to {file_path}"
+                f"Added Intro Subtitle prefix ({effective_dur}s, no-encode copy, updated_tracks={len(modified_sub_files)}) to {file_path}"
             )
             return True
         err_txt = stderr.decode("utf-8", "replace").strip() if stderr else ""
         LOGGER.warning(f"Intro Subtitle no-encode mux failed on {file_path}: {err_txt}")
         return False
     finally:
-        for p in (temp_sub, temp_out):
+        for p in [*temp_subs, temp_out]:
             if p and await aiopath.exists(p):
                 with suppress(Exception):
                     await remove(p)
@@ -1218,7 +1303,7 @@ async def apply_intro_subtitle(listener, dl_path: str, gid: str) -> str:
         elif isinstance(raw_img, str) and await aiopath.exists(raw_img):
             image_path = raw_img
 
-    if not text and not image_path:
+    if not text:
         return dl_path
 
     text_pos = normalize_position_name(

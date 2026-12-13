@@ -1304,17 +1304,10 @@ Configure custom video encoding, compression, and watermark overlays for uploads
         )
         font_label = UNICODE_FONT_STYLES.get(font_style, "Normal (As Typed)")
 
-        intro_img_path = f"intro_sub/{user_id}_intro.png"
-        has_intro_img = await aiopath.exists(intro_img_path) or bool(user_dict.get("INTRO_SUB_IMAGE"))
-        intro_img_status = "Configured" if has_intro_img else "Not Set"
-
         intro_anim = normalize_animation_name(user_dict.get("INTRO_SUB_ANIMATION", "None"))
         intro_trans = normalize_transition_name(user_dict.get("INTRO_SUB_TRANSITION", "None"))
         text_pos = normalize_position_name(
             user_dict.get("INTRO_SUB_TEXT_POSITION"), default="Bottom-Center"
-        )
-        img_pos = normalize_position_name(
-            user_dict.get("INTRO_SUB_IMAGE_POSITION"), default="Top-Right"
         )
 
         buttons.data_button(
@@ -1325,11 +1318,9 @@ Configure custom video encoding, compression, and watermark overlays for uploads
         buttons.data_button("⏱️ Duration (1-60s)", f"{_cb_prefix()} {user_id} menu INTRO_SUB_DURATION")
         buttons.data_button("📝 Text", f"{_cb_prefix()} {user_id} menu INTRO_SUB_TEXT")
         buttons.data_button("🔤 Text Font Style", f"{_cb_prefix()} {user_id} intro_sub_font_select")
-        buttons.data_button("🖼️ Image", f"{_cb_prefix()} {user_id} menu INTRO_SUB_IMAGE")
         buttons.data_button("✨ Animation", f"{_cb_prefix()} {user_id} intro_sub_anim_select")
         buttons.data_button("🎞️ Transition", f"{_cb_prefix()} {user_id} intro_sub_trans_select")
         buttons.data_button("📍 Text Position", f"{_cb_prefix()} {user_id} intro_sub_text_pos_select")
-        buttons.data_button("📍 Image Position", f"{_cb_prefix()} {user_id} intro_sub_img_pos_select")
 
         buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} vtools", "footer")
         buttons.data_button(
@@ -1344,11 +1335,10 @@ Configure custom video encoding, compression, and watermark overlays for uploads
 • <b>1. Duration:</b> <code>{intro_dur} sec</code> (Allowed: 1–60s)
 • <b>2. Text:</b> <code>{escape(str(styled_preview))}</code>
 • <b>Font Style:</b> <b>{escape(str(font_label))}</b>
-• <b>3. Image:</b> <b>{intro_img_status}</b>
-• <b>4. Animation:</b> <b>{escape(intro_anim)}</b>
-• <b>5. Transition:</b> <b>{escape(intro_trans)}</b>
+• <b>3. Animation:</b> <b>{escape(intro_anim)}</b>
+• <b>4. Transition:</b> <b>{escape(intro_trans)}</b>
 • <b>Text Position:</b> <b>{escape(text_pos)}</b>
-• <b>Image Position:</b> <b>{escape(img_pos)}</b></blockquote>"""
+• <b>Mode:</b> <i>Zero-Encode Subtitle Prefix (replaces old credit lines in all text subtitle tracks)</i></blockquote>"""
 
     elif stype == "uphoster":
         # Quick metadata action available directly from Uphoster settings.
