@@ -100,9 +100,14 @@ class GoogleDriveHelper:
         else:
             # Preserve support for the standard token and per-user token files.
             token_path = self.token_path
-            if not ospath.isfile(token_path) and token_path != "token.pickle":
-                LOGGER.warning("Per-user token %s is missing; checking token.pickle fallback", token_path)
-                token_path = "token.pickle"
+            if not ospath.isfile(token_path):
+                listener_uid = getattr(getattr(self, "listener", None), "user_id", None)
+                user_tok = f"tokens/{listener_uid}.pickle" if listener_uid else ""
+                if user_tok and ospath.isfile(user_tok):
+                    token_path = user_tok
+                elif token_path != "token.pickle":
+                    LOGGER.warning("Per-user token %s is missing; checking token.pickle fallback", token_path)
+                    token_path = "token.pickle"
             if ospath.isfile(token_path):
                 LOGGER.info("Loading Google Drive OAuth credentials from %s", token_path)
                 try:
@@ -187,7 +192,11 @@ class GoogleDriveHelper:
             link = link.replace("sa:", "", 1)
         elif link.startswith("tp:"):
             self.use_sa = False
+            self.token_path = "token.pickle"
             link = link.replace("tp:", "", 1)
+        elif user_id and ospath.isfile(f"tokens/{user_id}.pickle"):
+            self.use_sa = False
+            self.token_path = f"tokens/{user_id}.pickle"
         if is_gdrive_id(link):
             return link
         if "folders" in link or "file" in link:

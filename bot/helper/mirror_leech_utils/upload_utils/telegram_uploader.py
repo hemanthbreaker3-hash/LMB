@@ -912,6 +912,15 @@ class TelegramUploader:
                         continue
                     for file_ in natsorted(files):
                         ordered_files.append((dirpath, file_))
+                sel_order = getattr(self._listener, "selected_order_files", None)
+                if sel_order:
+                    order_map = {ospath.abspath(p): idx for idx, p in enumerate(sel_order)}
+                    ordered_files.sort(
+                        key=lambda item: (
+                            0 if ospath.abspath(ospath.join(item[0], item[1])) in order_map else 1,
+                            order_map.get(ospath.abspath(ospath.join(item[0], item[1])), 999999),
+                        )
+                    )
 
             seq_idx = 0
             anchor_msg = self._sent_msg

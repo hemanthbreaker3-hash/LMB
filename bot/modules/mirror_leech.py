@@ -1633,7 +1633,7 @@ async def planner_callback(client, query):
         files = p_data.get("files", [])
         if 0 <= idx < len(files):
             removed_file = files.pop(idx)
-            if len(files) < 2:
+            if p_data.get("mode") != "select" and len(files) < 2:
                 p_data["files"] = files
                 await query.answer(f"Removed '{removed_file[:20]}'. Need at least 2 files to merge!", show_alert=True)
             else:

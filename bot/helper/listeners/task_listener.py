@@ -612,6 +612,7 @@ class TaskListener(TaskConfig):
             except Exception:
                 pass
 
+        did_extract = bool(self.extract)
         if (self.extract and not self.is_nzb) or deferred_audio_split is not None:
             LOGGER.info(
                 "Archive EXTRACT after combine (multi_folder=%s, path=%s)",
@@ -659,6 +660,21 @@ class TaskListener(TaskConfig):
         await remove_excluded_files(self.up_dir or self.dir, self.excluded_extensions)
         if getattr(self, "included_extensions", None):
             await remove_non_included_files(self.up_dir or self.dir, self.included_extensions)
+
+        if self.select and Config.BASE_URL and (
+            did_extract
+            or not getattr(self, "files_selected", False)
+            or await aiopath.isdir(up_path)
+        ):
+            up_path = await self._postprocess_or_keep(
+                "Web file selection", self.proceed_web_select(up_path, gid), up_path
+            )
+            if self.is_cancelled or not up_path:
+                return
+            self.is_file = await aiopath.isfile(up_path)
+            await self._set_name_from_path(up_path, up_dir)
+            self.size = await get_path_size(up_dir)
+            self.clear()
 
         if getattr(self, "track_manager", False):
             from ..ext_utils.track_manager import proceed_track_manager

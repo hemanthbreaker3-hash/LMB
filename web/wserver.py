@@ -336,6 +336,7 @@ async def get_planner_data(mid: str, user_id: str):
         "saved": data.get("saved", False),
         "created_at": data.get("created_at", 0),
         "timeout_seconds": data.get("timeout_seconds", 600),
+        "mode": data.get("mode", "merge"),
     }
     return JSONResponse(resp_data)
 

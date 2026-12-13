@@ -476,16 +476,29 @@ class TaskConfig:
             return f"mrcc:{rest}" if ":" in rest else f"mtp:{rest}"
         return val
 
+    def _user_token_pickle_path(self):
+        cfg_tok = str((getattr(self, "user_dict", {}) or {}).get("TOKEN_PICKLE") or "").strip()
+        if cfg_tok and ospath.isfile(cfg_tok):
+            return cfg_tok
+        default_tok = f"tokens/{self.user_id}.pickle"
+        if ospath.isfile(default_tok):
+            return default_tok
+        return None
+
     def get_token_path(self, dest):
-        dest = self._normalize_mt_prefix(dest)
+        dest = self._normalize_mt_prefix(str(dest or ""))
         if dest.startswith("mtp:"):
-            return f"tokens/{self.user_id}.pickle"
-        elif dest.startswith("sa:") or (
-            Config.USE_SERVICE_ACCOUNTS and not dest.startswith("tp:")
-        ):
+            return self._user_token_pickle_path() or f"tokens/{self.user_id}.pickle"
+        if dest.startswith("sa:"):
             return "accounts"
-        else:
+        if dest.startswith("tp:"):
             return "token.pickle"
+        user_tok = self._user_token_pickle_path()
+        if user_tok:
+            return user_tok
+        if Config.USE_SERVICE_ACCOUNTS:
+            return "accounts"
+        return "token.pickle"
 
     def get_config_path(self, dest):
         dest = self._normalize_mt_prefix(dest)
@@ -2757,6 +2770,145 @@ class TaskConfig:
             except Exception as mv_err:
                 LOGGER.error("Re-encode concat fallback for -mv failed: %s", mv_err)
         return res
+
+    async def proceed_web_select(self, dl_path, gid):
+        if not dl_path or not await aiopath.exists(dl_path):
+            return dl_path
+        base_url = str(getattr(Config, "BASE_URL", "") or "").strip().rstrip("/")
+        if not base_url:
+            return dl_path
+
+        is_single_file = await aiopath.isfile(dl_path)
+        file_map = {}
+        if is_single_file:
+            rel_name = ospath.basename(dl_path)
+            file_map[rel_name] = dl_path
+        else:
+            for dirpath, _, files in await sync_to_async(walk, dl_path):
+                for file_ in sorted(files):
+                    abs_p = ospath.join(dirpath, file_)
+                    rel_p = ospath.relpath(abs_p, dl_path).replace("\\", "/")
+                    file_map[rel_p] = abs_p
+
+        file_names = list(file_map.keys())
+        if not file_names:
+            return dl_path
+
+        from bot import planner_tasks, bot_loop
+        from web.wserver import planner_store
+        from time import time
+        from asyncio import wait_for, TimeoutError as AsyncTimeoutError
+
+        key = f"{self.mid}_{self.user_id}"
+        fut = bot_loop.create_future()
+        orig_out_name = self.name or ospath.basename(dl_path)
+
+        planner_info = {
+            "mid": self.mid,
+            "user_id": self.user_id,
+            "mode": "select",
+            "files": list(file_names),
+            "orig_files": list(file_names),
+            "file_map": file_map,
+            "output_filename": orig_out_name,
+            "saved": False,
+            "future": fut,
+            "created_at": time(),
+            "timeout_seconds": 600,
+        }
+        planner_tasks[key] = planner_info
+        planner_store[key] = planner_info
+
+        web_url = f"{base_url}/app/planner?mid={self.mid}&user_id={self.user_id}"
+        btns = ButtonMaker()
+        btns.url_button("🌐 Open Web Preview", web_url)
+        btns.data_button("✅ Save & Send", f"plcb save {self.mid}")
+        btns.data_button("❌ Cancel", f"plcb delete {self.mid}")
+
+        preview_lines = "\n".join(
+            f"{i + 1}. <code>{escape(fn)}</code>" for i, fn in enumerate(file_names[:15])
+        )
+        more_line = f"\n<i>...and {len(file_names) - 15} more file(s)</i>" if len(file_names) > 15 else ""
+        msg_text = (
+            f"<b>📂 File Selector &amp; Web Preview</b>\n"
+            f"• <b>Files ({len(file_names)}):</b>\n{preview_lines}{more_line}\n\n"
+            f"<blockquote>Open <b>Web Preview</b> to delete, shuffle, reorder, or rename, then click <b>Save &amp; Send</b>.</blockquote>"
+        )
+        sel_msg = await send_message(self.message, msg_text, btns.build_menu(2))
+        planner_info["msg"] = sel_msg
+
+        cancelled_by_user = False
+
+        async def on_save(p_data):
+            nonlocal sel_msg
+            kept = len(p_data.get("files", []))
+            with suppress(Exception):
+                await edit_message(sel_msg, f"<b>✅ Selection Saved!</b>\n<i>Processing and sending {kept} file(s)...</i>")
+
+        async def on_delete(p_data):
+            nonlocal cancelled_by_user
+            cancelled_by_user = True
+            if not fut.done():
+                fut.set_result(False)
+            with suppress(Exception):
+                await edit_message(sel_msg, "<b>❌ Task cancelled from Web Preview.</b>")
+
+        planner_info["on_save_cb"] = on_save
+        planner_info["on_delete_cb"] = on_delete
+
+        try:
+            res = await wait_for(fut, timeout=600)
+            if res is False or cancelled_by_user:
+                self.is_cancelled = True
+                await self.on_download_error("Cancelled by user in file preview!")
+                return None
+            ordered_names = planner_info.get("files", list(file_names))
+        except AsyncTimeoutError:
+            LOGGER.info(f"Web Select timed out after 10 min for {key}. Proceeding with all files.")
+            ordered_names = planner_info.get("files", list(file_names))
+            with suppress(Exception):
+                await edit_message(sel_msg, f"<b>⏰ Web Preview Timed Out</b>\n<i>Proceeding with {len(ordered_names)} file(s)...</i>")
+        finally:
+            planner_tasks.pop(key, None)
+            planner_store.pop(key, None)
+
+        kept_set = set(ordered_names)
+        for rel_n, abs_p in list(file_map.items()):
+            if rel_n not in kept_set and await aiopath.exists(abs_p):
+                with suppress(Exception):
+                    await remove(abs_p)
+                    LOGGER.info(f"Web Select deleted deselected file: {abs_p}")
+
+        if not is_single_file and await aiopath.isdir(dl_path):
+            for dirpath, dirnames, filenames in await sync_to_async(walk, dl_path, topdown=False):
+                if dirpath != dl_path and not dirnames and not filenames:
+                    with suppress(Exception):
+                        await rmdir(dirpath)
+
+        ordered_abs = [
+            file_map[fn]
+            for fn in ordered_names
+            if fn in file_map and await aiopath.exists(file_map[fn])
+        ]
+        if not ordered_abs:
+            self.is_cancelled = True
+            await self.on_download_error("No files selected to send!")
+            return None
+
+        self.selected_order_files = ordered_abs
+        p_out = str(planner_info.get("output_filename") or "").strip()
+        if p_out and p_out != orig_out_name:
+            if is_single_file:
+                new_p = ospath.join(ospath.dirname(dl_path), p_out)
+                if new_p != dl_path:
+                    await move(dl_path, new_p)
+                    dl_path = new_p
+                    self.selected_order_files = [new_p]
+            else:
+                self.merge_custom_name = p_out
+            self.name = p_out
+
+        return dl_path
 
     async def proceed_merge_videos(self, dl_path, gid, custom_name=""):
         if not dl_path or not await aiopath.exists(dl_path):

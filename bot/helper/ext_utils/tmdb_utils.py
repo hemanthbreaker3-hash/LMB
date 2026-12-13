@@ -1,5 +1,5 @@
 import re
-from asyncio import sleep
+from asyncio import Lock, sleep
 from io import BytesIO
 from os import path as ospath
 from time import time
@@ -14,13 +14,15 @@ from ...core.config_manager import Config
 from .bot_utils import sync_to_async
 
 TMDB_SEARCH_URL = "https://api.themoviedb.org/3/search/multi"
-TMDB_IMAGE_URL = "https://image.tmdb.org/t/p/original"
+TMDB_IMAGE_URL = "https://image.tmdb.org/t/p/w780"
+ANILIST_GRAPHQL_URL = "https://graphql.anilist.co"
 
 _QUALITY_TAGS = re.compile(
     r"\b(?:\d{3,4}p|4k|x26[45]|h\.?26[45]|hevc|avc|xvid|divx|aac\d?|ac3|eac3|ddp?\d(?:\.\d)?"
-    r"|dts(?:-hd)?|truehd|atmos|hdr\d*|10bit|8bit|web-?dl|web-?rip|blu-?ray|bd-?rip"
+    r"|dts(?:-hd)?|truehd|atmos|hdr\d*|10-?bit|8-?bit|web-?dl|web-?rip|blu-?ray|bd-?rip"
     r"|br-?rip|hd-?rip|dvd-?rip|hdts|cam-?rip|hdtv|remux|repack|esubs?|msubs?|subbed"
-    r"|dubbed|dsnp|amzn|hmax|hotstar|mkv|mp4|m4v|avi|webm|mpe?g|rar|zip|7z|part\d+)\b",
+    r"|dubbed|multi[\s_-]*audio|dual[\s_-]*audio|uncut|hindi|tamil|telugu|malayalam|kannada"
+    r"|japanese|eng(?:lish)?|flac|opus|dsnp|amzn|hmax|hotstar|mkv|mp4|m4v|avi|webm|mpe?g|rar|zip|7z|part\d+)\b",
     re.IGNORECASE,
 )
 _SITE_PREFIX = re.compile(
@@ -31,6 +33,8 @@ _SITE_PREFIX = re.compile(
 )
 
 _poster_cache = {}
+_thumb_file_cache = {}
+_fetch_locks = {}
 
 
 class _Resp:
@@ -78,7 +82,7 @@ def clean_poster_title(raw_title):
         r"(?<!\w)S0*\d{1,2}\s?E\d{1,3}(?!\w)",
         r"\bSeason\s+\d{1,2}\b",
         r"(?<!\w)S0*\d{1,2}(?!\w)",
-        r"(?<!\w)(?:E|EP|EPISODE)\s?\d{1,4}(?!\w)",
+        r"(?<!\w)(?:E|EP|EPISODE)\s?\d{1,4}(?:\s*-\s*\d{1,4})?(?!\w)",
     ):
         marker = re.search(pattern, title, re.IGNORECASE)
         if marker:
@@ -137,10 +141,46 @@ def user_lang(user):
     return code.split("-")[0][:2] or "en"
 
 
+async def _get_anilist_poster_link(title, year=None, as_doc=False):
+    query = """
+    query ($search: String) {
+      Media(search: $search, type: ANIME) {
+        bannerImage
+        coverImage {
+          extraLarge
+          large
+        }
+        seasonYear
+      }
+    }
+    """
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=15)) as client:
+            async with client.post(
+                ANILIST_GRAPHQL_URL,
+                json={"query": query, "variables": {"search": title}},
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            ) as r:
+                if r.status != 200:
+                    return None
+                data = await r.json(content_type=None)
+                media = (data.get("data") or {}).get("Media")
+                if not media:
+                    return None
+                cover = media.get("coverImage") or {}
+                banner = media.get("bannerImage")
+                if as_doc:
+                    return cover.get("extraLarge") or cover.get("large") or banner
+                return banner or cover.get("extraLarge") or cover.get("large")
+    except Exception as e:
+        LOGGER.debug(f"AniList poster lookup failed for '{title}': {e}")
+        return None
+
+
 async def get_tmdb_poster_link(title, year=None, as_doc=False, lang="en"):
     token = _tmdb_token()
     if not token:
-        return None
+        return await _get_anilist_poster_link(title, year=year, as_doc=as_doc)
 
     headers = {"accept": "application/json"}
     params = {
@@ -156,17 +196,17 @@ async def get_tmdb_poster_link(title, year=None, as_doc=False, lang="en"):
 
     for attempt in range(3):
         try:
-            async with ClientSession(timeout=ClientTimeout(total=15)) as client:
+            async with ClientSession(timeout=ClientTimeout(total=20)) as client:
                 resp = await _get(client, TMDB_SEARCH_URL, params, headers)
                 if resp.status == 401:
                     LOGGER.warning("TMDb authentication failed, check TMDB_ACCESS_TOKEN")
-                    return None
+                    break
                 if resp.status >= 500:
-                    await sleep(2)
+                    await sleep(1.5)
                     continue
                 if resp.status != 200:
                     LOGGER.warning(f"TMDb returned {resp.status} for '{title}'")
-                    return None
+                    break
 
                 results = [
                     r
@@ -174,8 +214,8 @@ async def get_tmdb_poster_link(title, year=None, as_doc=False, lang="en"):
                     if r.get("media_type") != "person"
                 ]
                 if not results:
-                    LOGGER.info(f"No TMDb results for '{title}'")
-                    return None
+                    LOGGER.info(f"No TMDb results for '{title}', trying AniList fallback")
+                    break
 
                 first = results[0]
                 if year:
@@ -209,11 +249,12 @@ async def get_tmdb_poster_link(title, year=None, as_doc=False, lang="en"):
                 fallback = (poster or backdrop) if as_doc else (backdrop or poster)
                 if fallback:
                     return f"{TMDB_IMAGE_URL}{fallback}"
-                return None
+                break
         except Exception as e:
             LOGGER.warning(f"TMDb request failed ({attempt + 1}/3): {e}")
             await sleep(1)
-    return None
+
+    return await _get_anilist_poster_link(title, year=year, as_doc=as_doc)
 
 
 def get_auto_cover(thumb):
@@ -226,49 +267,66 @@ def get_auto_cover(thumb):
 
 
 async def get_auto_thumbnail(filename, as_doc=False, lang="en"):
-    """Poster/backdrop from TMDB as a Telegram-ready jpg (max 320px, under
-    200KB) plus the original image as auto_cover.jpg. None if not found."""
-    if not _tmdb_token():
-        return None
+    """Poster/backdrop from TMDb (with AniList fallback) as a cached Telegram-ready jpg."""
     title, year = clean_poster_title(ospath.basename(str(filename or "")).removeprefix("SAMPLE."))
     if len(title) < 2:
         return None
-    key = (title, year, as_doc, lang)
-    poster_url = _poster_cache.get(key)
-    if not poster_url:
-        poster_url = await get_tmdb_poster_link(title, year, as_doc, lang)
+    key = (title.lower(), year, bool(as_doc), lang)
+
+    cached_out = _thumb_file_cache.get(key)
+    if cached_out and ospath.isfile(cached_out):
+        return cached_out
+
+    lock = _fetch_locks.get(key)
+    if lock is None:
+        if len(_fetch_locks) > 200:
+            _fetch_locks.clear()
+        lock = Lock()
+        _fetch_locks[key] = lock
+
+    async with lock:
+        cached_out = _thumb_file_cache.get(key)
+        if cached_out and ospath.isfile(cached_out):
+            return cached_out
+
+        poster_url = _poster_cache.get(key)
         if not poster_url:
+            poster_url = await get_tmdb_poster_link(title, year, as_doc, lang)
+            if not poster_url:
+                return None
+            if len(_poster_cache) > 200:
+                _poster_cache.clear()
+            _poster_cache[key] = poster_url
+        LOGGER.info(f"Auto thumbnail for '{title}': {poster_url}")
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=45)) as client:
+                async with client.get(poster_url) as r:
+                    if r.status != 200:
+                        return None
+                    raw = await r.read()
+            des_dir = ospath.join("thumbnails", f"auto_{int(time() * 1000)}")
+            await makedirs(des_dir, exist_ok=True)
+            output = ospath.join(des_dir, "auto_thumb.jpg")
+            cover = ospath.join(des_dir, "auto_cover.jpg")
+
+            def _save():
+                with Image.open(BytesIO(raw)) as img:
+                    img = img.convert("RGB")
+                    if max(img.size) > 4096:
+                        img.thumbnail((4096, 4096), Image.LANCZOS)
+                    img.save(cover, "JPEG", quality=95, optimize=True)
+                    thumb = img.copy()
+                    thumb.thumbnail((320, 320), Image.LANCZOS)
+                    for quality in (95, 90, 85, 75):
+                        thumb.save(output, "JPEG", quality=quality, optimize=True)
+                        if ospath.getsize(output) < 200 * 1024:
+                            break
+
+            await sync_to_async(_save)
+            if len(_thumb_file_cache) > 200:
+                _thumb_file_cache.clear()
+            _thumb_file_cache[key] = output
+            return output
+        except Exception as e:
+            LOGGER.warning(f"Auto thumbnail download failed: {e}")
             return None
-        if len(_poster_cache) > 200:
-            _poster_cache.clear()
-        _poster_cache[key] = poster_url
-    LOGGER.info(f"Auto thumbnail for '{title}': {poster_url}")
-    try:
-        async with ClientSession(timeout=ClientTimeout(total=60)) as client:
-            async with client.get(poster_url) as r:
-                if r.status != 200:
-                    return None
-                raw = await r.read()
-        des_dir = ospath.join("thumbnails", f"auto_{int(time() * 1000)}")
-        await makedirs(des_dir, exist_ok=True)
-        output = ospath.join(des_dir, "auto_thumb.jpg")
-        cover = ospath.join(des_dir, "auto_cover.jpg")
-
-        def _save():
-            with Image.open(BytesIO(raw)) as img:
-                img = img.convert("RGB")
-                if max(img.size) > 4096:
-                    img.thumbnail((4096, 4096), Image.LANCZOS)
-                img.save(cover, "JPEG", quality=95, optimize=True)
-                thumb = img.copy()
-                thumb.thumbnail((320, 320), Image.LANCZOS)
-                for quality in (95, 90, 85, 75):
-                    thumb.save(output, "JPEG", quality=quality, optimize=True)
-                    if ospath.getsize(output) < 200 * 1024:
-                        break
-
-        await sync_to_async(_save)
-        return output
-    except Exception as e:
-        LOGGER.warning(f"Auto thumbnail download failed: {e}")
-        return None

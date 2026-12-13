@@ -177,7 +177,7 @@ class HypertgUpload(HypertgTransfer):
                         force_document or self._listener.as_doc,
                         u_lang,
                     ),
-                    timeout=1.0,
+                    timeout=15.0,
                 )
                 cov = hd_cover
                 if not cov and t_res:

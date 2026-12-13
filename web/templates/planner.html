@@ -392,7 +392,12 @@
       <div class="section-card">
         <div class="label-row">
           <label>Files to Merge (<span id="file-count">0</span>)</label>
-          <button class="btn-text" onclick="resetOrder()">Reset Order</button>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <button class="btn-text" onclick="shuffleOrder()" title="Shuffle files">🔀 Shuffle</button>
+            <button class="btn-text" onclick="reverseOrder()" title="Reverse order">🔄 Reverse</button>
+            <button class="btn-text" onclick="sortAlpha()" title="Sort A-Z">🔤 A-Z</button>
+            <button class="btn-text" onclick="resetOrder()">Reset</button>
+          </div>
         </div>
         <ul id="file-list" class="file-list">
           <!-- Dynamic list -->
@@ -407,8 +412,8 @@
       </div>
 
       <div class="actions">
-        <button class="btn-action btn-save" onclick="savePlanner()">💾 Save Order</button>
-        <button class="btn-action btn-delete" onclick="deletePlanner()">🗑️ Delete Session</button>
+        <button class="btn-action btn-save" id="btn-save-main" onclick="savePlanner()">💾 Save Order</button>
+        <button class="btn-action btn-delete" id="btn-delete-main" onclick="deletePlanner()">🗑️ Delete Session</button>
       </div>
     </div>
 
@@ -433,6 +438,7 @@
     let timeoutSeconds = 600;
     let currentPage = 1;
     const pageSize = 10;
+    let plannerMode = 'merge';
 
     function showStatus(msg, type = 'info') {
       const statusEl = document.getElementById('status-msg');
@@ -460,9 +466,18 @@
         document.getElementById('loading').style.display = 'none';
         document.getElementById('main-content').style.display = 'block';
 
-        document.getElementById('out-filename').value = data.output_filename || 'output.mkv';
+        plannerMode = data.mode || 'merge';
+        document.getElementById('out-filename').value = data.output_filename || (plannerMode === 'select' ? '' : 'output.mkv');
         originalFiles = [...(data.files || [])];
         fileItems = [...originalFiles];
+        if (plannerMode === 'select') {
+          const h1 = document.querySelector('.header h1');
+          if (h1) h1.innerText = '📂 File Selector & Preview';
+          const sb = document.getElementById('btn-save-main');
+          if (sb) sb.innerText = '✅ Save & Send';
+          const db = document.getElementById('btn-delete-main');
+          if (db) db.innerText = '❌ Cancel Task';
+        }
         createdAt = data.created_at || (Date.now() / 1000);
         timeoutSeconds = data.timeout_seconds || 600;
 
@@ -568,10 +583,35 @@
 
     function removeSingleFile(globalIdx) {
       if (globalIdx < 0 || globalIdx >= fileItems.length) return;
-      const removed = fileItems.splice(globalIdx, 1);
-      if (fileItems.length < 2) {
+      fileItems.splice(globalIdx, 1);
+      if (plannerMode === 'select') {
+        if (fileItems.length === 0) {
+          showStatus('Warning: At least 1 file must remain to send.', 'error');
+        }
+      } else if (fileItems.length < 2) {
         showStatus('Warning: Need at least 2 files to perform video merge.', 'info');
       }
+      renderList();
+    }
+
+    function shuffleOrder() {
+      for (let i = fileItems.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [fileItems[i], fileItems[j]] = [fileItems[j], fileItems[i]];
+      }
+      currentPage = 1;
+      renderList();
+    }
+
+    function reverseOrder() {
+      fileItems.reverse();
+      currentPage = 1;
+      renderList();
+    }
+
+    function sortAlpha() {
+      fileItems.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+      currentPage = 1;
       renderList();
     }
 
@@ -599,7 +639,11 @@
 
     async function savePlanner() {
       const outName = document.getElementById('out-filename').value.trim();
-      if (!outName) {
+      if (plannerMode === 'select' && fileItems.length === 0) {
+        showStatus('Please keep at least 1 file to send!', 'error');
+        return;
+      }
+      if (plannerMode !== 'select' && !outName) {
         showStatus('Please enter a valid output filename!', 'error');
         return;
       }

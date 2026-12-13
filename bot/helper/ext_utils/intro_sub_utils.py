@@ -931,19 +931,27 @@ def _build_intro_srt_subtitle(srt_path: str, duration: int, text: str) -> bool:
 
 def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, duration: int, text: str, text_pos: str, animation: str, transition: str) -> bool:
     try:
-        content = open(ass_path, "r", encoding="utf-8", errors="replace").read().replace("\x00", "")
+        content = open(ass_path, "r", encoding="utf-8", errors="replace").read().lstrip("\ufeff").replace("\x00", "")
+        # Use the ASS file's actual PlayResX/PlayResY (ASS spec defaults to 384x288 if omitted)
+        # so \pos() and font size always land inside the visible frame!
+        m_rx = re.search(r"(?im)^PlayResX\s*:\s*(\d+)", content)
+        m_ry = re.search(r"(?im)^PlayResY\s*:\s*(\d+)", content)
+        ass_w = int(m_rx.group(1)) if m_rx and int(m_rx.group(1)) > 0 else 384
+        ass_h = int(m_ry.group(1)) if m_ry and int(m_ry.group(1)) > 0 else 288
+        mx = max(10, int(ass_w * 0.03))
+        my = max(10, int(ass_h * 0.045))
         pos_align_map = {
-            "Top-Left": (7, 40, 40),
-            "Top-Center": (8, canvas_w // 2, 40),
-            "Top-Right": (9, canvas_w - 40, 40),
-            "Center-Left": (4, 40, canvas_h // 2),
-            "Center": (5, canvas_w // 2, canvas_h // 2),
-            "Center-Right": (6, canvas_w - 40, canvas_h // 2),
-            "Bottom-Left": (1, 40, canvas_h - 45),
-            "Bottom-Center": (2, canvas_w // 2, canvas_h - 45),
-            "Bottom-Right": (3, canvas_w - 40, canvas_h - 45),
+            "Top-Left": (7, mx, my),
+            "Top-Center": (8, ass_w // 2, my),
+            "Top-Right": (9, ass_w - mx, my),
+            "Center-Left": (4, mx, ass_h // 2),
+            "Center": (5, ass_w // 2, ass_h // 2),
+            "Center-Right": (6, ass_w - mx, ass_h // 2),
+            "Bottom-Left": (1, mx, ass_h - my),
+            "Bottom-Center": (2, ass_w // 2, ass_h - my),
+            "Bottom-Right": (3, ass_w - mx, ass_h - my),
         }
-        an, px, py = pos_align_map.get(normalize_position_name(text_pos), (2, canvas_w // 2, canvas_h - 45))
+        an, px, py = pos_align_map.get(normalize_position_name(text_pos), (2, ass_w // 2, ass_h - my))
         anim = normalize_animation_name(animation)
         trans = normalize_transition_name(transition)
         fade_in_ms = 650 if anim in ("Fade", "Float In", "Zoom", "Grow & Turn") else 0
@@ -955,27 +963,40 @@ def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, du
         hrs, mins = divmod(mins, 60)
         end_ts = f"{hrs}:{mins:02d}:{secs:02d}.00"
         clean_text = str(text).strip().replace("\r\n", "\n").replace("\n", "\\N")
-        font_size = max(24, min(64, int(canvas_h * 0.05)))
-        style_line = f"Style: IntroSub,DejaVu Sans,{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,2,{an},30,30,30,1"
-        dialogue_line = f"Dialogue: 0,0:00:00.00,{end_ts},IntroSub,,0,0,0,,{{{''.join(tags)}}}{clean_text}"
+        font_size = max(14, min(72, int(ass_h * 0.055)))
+        outline_w = max(1, round(font_size / 18, 1))
+        margin_px = max(10, int(ass_h * 0.03))
+        style_line = f"Style: IntroSub,sans-serif,{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,{outline_w},1,{an},{margin_px},{margin_px},{margin_px},1"
+        dialogue_line = f"Dialogue: 10,0:00:00.00,{end_ts},IntroSub,,0,0,0,,{{{''.join(tags)}}}{clean_text}"
 
         low_content = content.lower()
-        if ("style: introsub," not in low_content) and ("[v4+ styles]" in low_content or "[v4 styles]" in low_content):
-            lines = content.splitlines()
-            out_lines = []
-            in_styles = False
-            inserted_style = False
-            for ln in lines:
-                out_lines.append(ln)
-                s = ln.strip().lower()
-                if s in ("[v4+ styles]", "[v4 styles]"):
-                    in_styles = True
-                elif in_styles and not inserted_style and s.startswith("format:"):
+        if "style: introsub," not in low_content:
+            if "[v4+ styles]" in low_content or "[v4 styles]" in low_content:
+                lines = content.splitlines()
+                out_lines = []
+                in_styles = False
+                inserted_style = False
+                for ln in lines:
+                    out_lines.append(ln)
+                    s = ln.strip().lower()
+                    if s in ("[v4+ styles]", "[v4 styles]"):
+                        in_styles = True
+                    elif in_styles and not inserted_style and s.startswith("format:"):
+                        out_lines.append(style_line)
+                        inserted_style = True
+                if not inserted_style:
                     out_lines.append(style_line)
-                    inserted_style = True
-            if not inserted_style:
-                out_lines.append(style_line)
-            content = "\n".join(out_lines)
+                content = "\n".join(out_lines)
+            else:
+                styles_block = (
+                    "\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                    f"{style_line}\n"
+                )
+                if "[events]" in low_content:
+                    content = re.sub(r"(?i)(?=\[events\])", styles_block + "\n", content, count=1)
+                else:
+                    content = content + styles_block
 
         lines = content.splitlines()
         out_lines = []
@@ -983,6 +1004,9 @@ def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, du
         seen_events_hdr = False
         seen_events_fmt = False
         inserted_dlg = False
+        start_col = 1
+        text_col = 9
+        total_cols = 10
         for ln in lines:
             s = ln.strip()
             sl = s.lower()
@@ -997,20 +1021,30 @@ def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, du
                 if seen_events_fmt:
                     continue
                 seen_events_fmt = True
+                fmt_cols = [c.strip().lower() for c in s[7:].split(",") if c.strip()]
+                if fmt_cols:
+                    total_cols = len(fmt_cols)
+                    if "start" in fmt_cols:
+                        start_col = fmt_cols.index("start")
+                    if "text" in fmt_cols:
+                        text_col = fmt_cols.index("text")
                 out_lines.append(ln)
                 if not inserted_dlg:
                     out_lines.append(dialogue_line)
                     inserted_dlg = True
                 continue
             if in_events and sl.startswith("dialogue:"):
-                # Parse ASS Dialogue: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-                parts = ln.split(",", 9)
-                if len(parts) >= 10:
-                    start_sec = _parse_ass_seconds(parts[1])
-                    if _is_intro_credit_cue(parts[9], start_sec):
+                parts = ln.split(",", total_cols - 1)
+                if len(parts) > max(start_col, text_col):
+                    start_sec = _parse_ass_seconds(parts[start_col])
+                    if _is_intro_credit_cue(parts[text_col], start_sec):
                         continue
             out_lines.append(ln)
 
+        if not seen_events_hdr:
+            out_lines.append("")
+            out_lines.append("[Events]")
+            out_lines.append("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
         if not inserted_dlg:
             out_lines.append(dialogue_line)
         with open(ass_path, "w", encoding="utf-8") as f:
@@ -1258,6 +1292,8 @@ async def _apply_intro_to_single_video(
 
         sub_codec = "ass" if use_ass else "mov_text"
         if modified_sub_files:
+            any_default_sub = any((st.get("disposition") or {}).get("default") for st in sub_streams)
+            first_mod_pos = min(modified_out_positions) if modified_out_positions else None
             for s_pos in range(sub_out_idx):
                 if s_pos in modified_out_positions:
                     cmd.extend([f"-c:s:{s_pos}", sub_codec])
@@ -1273,6 +1309,8 @@ async def _apply_intro_to_single_video(
                         for flag in ("default", "forced", "hearing_impaired", "visual_impaired", "original", "comment")
                         if disp.get(flag)
                     ]
+                    if not any_default_sub and s_pos == first_mod_pos and "default" not in disp_flags:
+                        disp_flags.insert(0, "default")
                     cmd.extend([f"-disposition:s:{s_pos}", "+".join(disp_flags) if disp_flags else "0"])
                 else:
                     cmd.extend([f"-c:s:{s_pos}", "copy"])
