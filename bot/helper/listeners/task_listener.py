@@ -791,9 +791,12 @@ class TaskListener(TaskConfig):
         # "configured" but never stuck on the final uploaded file. Doing the
         # intro/subtitle pass first and metadata last means metadata is always
         # the final, un-clobbered write onto the file that actually gets sent.
-        if self.user_dict.get("INTRO_SUB_ENABLED", False) or getattr(
-            Config, "INTRO_SUB_ENABLED", False
-        ):
+        _intro_enabled = bool(
+            self.user_dict.get("INTRO_SUB_ENABLED")
+            if "INTRO_SUB_ENABLED" in self.user_dict
+            else getattr(Config, "INTRO_SUB_ENABLED", False)
+        )
+        if _intro_enabled:
             try:
                 from ..ext_utils.intro_sub_utils import apply_intro_subtitle
 

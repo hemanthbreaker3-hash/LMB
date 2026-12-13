@@ -959,17 +959,18 @@ def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, du
         style_line = f"Style: IntroSub,DejaVu Sans,{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,2,{an},30,30,30,1"
         dialogue_line = f"Dialogue: 0,0:00:00.00,{end_ts},IntroSub,,0,0,0,,{{{''.join(tags)}}}{clean_text}"
 
-        if "[V4+ Styles]" in content and "Style: IntroSub," not in content:
+        low_content = content.lower()
+        if ("style: introsub," not in low_content) and ("[v4+ styles]" in low_content or "[v4 styles]" in low_content):
             lines = content.splitlines()
             out_lines = []
             in_styles = False
             inserted_style = False
             for ln in lines:
                 out_lines.append(ln)
-                s = ln.strip()
-                if s.lower() == "[v4+ styles]":
+                s = ln.strip().lower()
+                if s in ("[v4+ styles]", "[v4 styles]"):
                     in_styles = True
-                elif in_styles and not inserted_style and s.lower().startswith("format:"):
+                elif in_styles and not inserted_style and s.startswith("format:"):
                     out_lines.append(style_line)
                     inserted_style = True
             if not inserted_style:
@@ -1017,6 +1018,38 @@ def _prepend_cue_to_existing_ass(ass_path: str, canvas_w: int, canvas_h: int, du
         return True
     except Exception as e:
         LOGGER.warning(f"Failed prepending intro cue to ASS: {e}")
+        return False
+
+
+def _prepend_cue_to_existing_vtt(vtt_path: str, duration: int, text: str) -> bool:
+    try:
+        orig = open(vtt_path, "r", encoding="utf-8", errors="replace").read().lstrip("\ufeff").replace("\x00", "")
+        blocks = re.split(r"\r?\n\s*\r?\n", orig.strip())
+        kept_blocks = []
+        for blk in blocks:
+            blk_lines = [l for l in blk.splitlines() if l.strip()]
+            if not blk_lines:
+                continue
+            if blk_lines[0].strip().upper().startswith("WEBVTT"):
+                continue
+            ts_idx = 1 if (len(blk_lines) >= 2 and "-->" in blk_lines[1]) else (0 if "-->" in blk_lines[0] else -1)
+            if ts_idx >= 0:
+                start_ts = blk_lines[ts_idx].split("-->", 1)[0].strip()
+                body = "\n".join(blk_lines[ts_idx + 1:])
+                if _is_intro_credit_cue(body, _parse_srt_seconds(start_ts)):
+                    continue
+                kept_blocks.append((blk_lines[ts_idx], body))
+        mins, secs = divmod(int(duration), 60)
+        hrs, mins = divmod(mins, 60)
+        end_ts = f"{hrs:02d}:{mins:02d}:{secs:02d}.000"
+        clean_text = str(text).strip().replace("\r\n", "\n")
+        all_cues = [(f"00:00:00.000 --> {end_ts}", clean_text)] + kept_blocks
+        rendered = "WEBVTT\n\n" + "\n\n".join(f"{ts}\n{body}" for ts, body in all_cues) + "\n"
+        with open(vtt_path, "w", encoding="utf-8") as f:
+            f.write(rendered)
+        return True
+    except Exception as e:
+        LOGGER.warning(f"Failed prepending intro cue to VTT: {e}")
         return False
 
 
@@ -1204,14 +1237,14 @@ async def _apply_intro_to_single_video(
             cmd.extend(["-i", created_new_sub])
 
         sub_out_idx = 0
-        modified_out_positions = set()
+        modified_out_positions = {}
         for st in streams:
             idx = st.get("index")
             ctype = st.get("codec_type")
             if ctype == "subtitle":
                 if idx in sub_input_map:
                     cmd.extend(["-map", f"{sub_input_map[idx]}:s:0"])
-                    modified_out_positions.add(sub_out_idx)
+                    modified_out_positions[sub_out_idx] = st
                 else:
                     cmd.extend(["-map", f"0:{idx}"])
                 sub_out_idx += 1
@@ -1228,6 +1261,19 @@ async def _apply_intro_to_single_video(
             for s_pos in range(sub_out_idx):
                 if s_pos in modified_out_positions:
                     cmd.extend([f"-c:s:{s_pos}", sub_codec])
+                    orig_st = modified_out_positions[s_pos]
+                    tags = orig_st.get("tags") or {}
+                    for t_key in ("language", "title", "handler_name"):
+                        t_val = tags.get(t_key)
+                        if t_val is not None and str(t_val).strip():
+                            cmd.extend([f"-metadata:s:s:{s_pos}", f"{t_key}={t_val}"])
+                    disp = orig_st.get("disposition") or {}
+                    disp_flags = [
+                        flag
+                        for flag in ("default", "forced", "hearing_impaired", "visual_impaired", "original", "comment")
+                        if disp.get(flag)
+                    ]
+                    cmd.extend([f"-disposition:s:{s_pos}", "+".join(disp_flags) if disp_flags else "0"])
                 else:
                     cmd.extend([f"-c:s:{s_pos}", "copy"])
         else:
@@ -1241,6 +1287,8 @@ async def _apply_intro_to_single_video(
                     "title=Intro Subtitle",
                     f"-metadata:s:s:{sub_out_idx}",
                     "language=eng",
+                    f"-disposition:s:{sub_out_idx}",
+                    "default",
                 ]
             )
 
@@ -1272,8 +1320,10 @@ async def _apply_intro_to_single_video(
 
 
 async def apply_intro_subtitle(listener, dl_path: str, gid: str) -> str:
-    """Apply configured Intro Subtitle to every applicable video in dl_path right after metadata processing."""
-    if not dl_path or not await aiopath.exists(dl_path) or is_archive(dl_path) or is_archive_split(dl_path):
+    """Apply configured Intro Subtitle to every applicable video (and sidecar .ass/.srt) in dl_path."""
+    if not dl_path or not await aiopath.exists(dl_path):
+        return dl_path
+    if await aiopath.isfile(dl_path) and (is_archive(dl_path) or is_archive_split(dl_path)):
         return dl_path
 
     user_dict = getattr(listener, "user_dict", {}) or {}
@@ -1316,17 +1366,35 @@ async def apply_intro_subtitle(listener, dl_path: str, gid: str) -> str:
     animation = normalize_animation_name(user_dict.get("INTRO_SUB_ANIMATION", "None"))
     transition = normalize_transition_name(user_dict.get("INTRO_SUB_TRANSITION", "None"))
 
+    _video_exts = (".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v", ".ts", ".3gp")
+    _sub_exts = (".ass", ".ssa", ".srt", ".vtt")
     is_file = await aiopath.isfile(dl_path)
     video_files = []
+    sidecar_subs = []
     if is_file:
-        if (await get_document_type(dl_path))[0]:
+        ext_low = ospath.splitext(dl_path)[1].lower()
+        if ext_low in _sub_exts:
+            sidecar_subs.append(dl_path)
+        elif ext_low in _video_exts or (await get_document_type(dl_path))[0]:
             video_files.append(dl_path)
     else:
         for dirpath, _, files in await sync_to_async(walk, dl_path, topdown=False):
             for file_ in sorted(files):
                 f_path = ospath.join(dirpath, file_)
-                if (await get_document_type(f_path))[0]:
+                ext_low = ospath.splitext(f_path)[1].lower()
+                if ext_low in _sub_exts:
+                    sidecar_subs.append(f_path)
+                elif ext_low in _video_exts or (await get_document_type(f_path))[0]:
                     video_files.append(f_path)
+
+    for sub_fp in sidecar_subs:
+        ext_s = ospath.splitext(sub_fp)[1].lower()
+        if ext_s in (".ass", ".ssa"):
+            await sync_to_async(_prepend_cue_to_existing_ass, sub_fp, 1920, 1080, duration, text, text_pos, animation, transition)
+        elif ext_s == ".srt":
+            await sync_to_async(_prepend_cue_to_existing_srt, sub_fp, duration, text)
+        elif ext_s == ".vtt":
+            await sync_to_async(_prepend_cue_to_existing_vtt, sub_fp, duration, text)
 
     if not video_files:
         if temp_downloaded_img and await aiopath.exists(temp_downloaded_img):
