@@ -34,7 +34,9 @@ async def _tunnel_monitor_loop():
     while True:
         try:
             url = await _read_tunnel_url()
-            if url and Config.BASE_URL != url:
+            cur = (getattr(Config, "BASE_URL", "") or "").strip()
+            can_update = not cur or "trycloudflare.com" in cur
+            if url and can_update and cur != url:
                 Config.BASE_URL = url
                 await _persist_base_url(url)
                 LOGGER.info(f"tunnel_monitor: BASE_URL = {url}")
@@ -55,7 +57,8 @@ async def _persist_base_url(url: str):
 
 async def apply_tunnel_url_once():
     url = await _read_tunnel_url()
-    if url:
+    cur = (getattr(Config, "BASE_URL", "") or "").strip()
+    if url and (not cur or "trycloudflare.com" in cur):
         Config.BASE_URL = url
         await _persist_base_url(url)
         LOGGER.info(f"tunnel_monitor: initial BASE_URL = {url}")

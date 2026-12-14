@@ -143,7 +143,7 @@ else
 fi
 
 # Persistent host directories mounted into the container.
-mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/sabnzbd logs
+mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/sabnzbd configs/nzbhydra2 logs
 chmod 700 .sessions 2>/dev/null || true
 [[ -f config.py ]] || printf '# LMB config (environment variables in .env take precedence)\n' > config.py
 
@@ -312,6 +312,43 @@ if ! "${COMPOSE[@]}" run --rm --no-deps --entrypoint "" lmb test -x /usr/bin/ari
   warn "Cached image is missing /usr/bin/aria2c; forcing clean rebuild (--no-cache)..."
   "${COMPOSE[@]}" build --no-cache
 fi
+# Start NZBHydra2 sidecar and auto-configure HYDRA_IP / HYDRA_API_KEY if not already set.
+"${COMPOSE[@]}" up -d --no-deps nzbhydra2 2>/dev/null || true
+for _ in $(seq 1 20); do
+  [[ -s configs/nzbhydra2/nzbhydra.yml ]] && break
+  sleep 1
+done
+if [[ -s configs/nzbhydra2/nzbhydra.yml ]]; then
+  python3 - <<'PYHYDRA'
+import json, pathlib, re
+env_p = pathlib.Path('.env')
+cfg_p = pathlib.Path('configs/nzbhydra2/nzbhydra.yml')
+if env_p.exists() and cfg_p.exists():
+    yml = cfg_p.read_text(encoding='utf-8', errors='ignore')
+    m = re.search(r'^\s*apiKey:\s*["']?([A-Za-z0-9_-]+)["']?\s*$', yml, re.M)
+    api_key = m.group(1).strip() if m else ''
+    lines = env_p.read_text(encoding='utf-8', errors='ignore').splitlines()
+    kv = {}
+    for line in lines:
+        if '=' in line and not line.lstrip().startswith('#'):
+            k, v = line.split('=', 1)
+            kv[k.strip()] = v.strip().strip('"')
+    changed = False
+    if not kv.get('HYDRA_IP', '').strip():
+        lines = [l for l in lines if not l.startswith('HYDRA_IP=')]
+        lines.append(f'HYDRA_IP={json.dumps("http://nzbhydra2:5076")}')
+        changed = True
+    if api_key and not kv.get('HYDRA_API_KEY', '').strip():
+        lines = [l for l in lines if not l.startswith('HYDRA_API_KEY=')]
+        lines.append(f'HYDRA_API_KEY={json.dumps(api_key)}')
+        changed = True
+    if changed:
+        env_p.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        env_p.chmod(0o600)
+        print('[INFO] Auto-configured HYDRA_IP and HYDRA_API_KEY from NZBHydra2.')
+PYHYDRA
+fi
+
 # Always recreate Cloudflare tunnel and clear stale URL so every redeploy gets a brand-new trycloudflare URL.
 "${COMPOSE[@]}" exec -T tunnel rm -f /data/tunnel_url.txt 2>/dev/null || true
 "${COMPOSE[@]}" up -d --no-deps --force-recreate tunnel || true
@@ -326,9 +363,15 @@ done
 if [[ -n "$CF_TRY_URL" ]]; then
   info "Captured new Cloudflare Try URL: ${CF_TRY_URL}"
   if [[ -f .env ]]; then
-    grep -v '^BASE_URL=' .env > .env.tmp || true
-    printf 'BASE_URL=%s\n' "$CF_TRY_URL" >> .env.tmp
-    mv .env.tmp .env
+    CUR_BASE_URL="$(grep -E '^BASE_URL=' .env | tail -1 | cut -d= -f2- | tr -d '"\r\n' || true)"
+    if [[ -z "$CUR_BASE_URL" || "$CUR_BASE_URL" == *"trycloudflare.com"* ]]; then
+      grep -v '^BASE_URL=' .env > .env.tmp || true
+      printf 'BASE_URL="%s"\n' "$CF_TRY_URL" >> .env.tmp
+      mv .env.tmp .env
+      chmod 600 .env 2>/dev/null || true
+    else
+      info "Preserving custom BASE_URL: ${CUR_BASE_URL}"
+    fi
   fi
 else
   warn "Timed out waiting for new Cloudflare Try URL; continuing with tunnel monitor."

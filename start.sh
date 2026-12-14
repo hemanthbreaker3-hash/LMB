@@ -65,7 +65,7 @@ if [[ "${CLOUDFLARED_AUTO:-1}" == "1" ]] && command -v cloudflared >/dev/null 2>
   CF_LOG="/tmp/lmb_cloudflared_$$.log"
   : > "$CF_LOG"
   rm -f "$TUNNEL_URL_FILE" 2>/dev/null || true
-  cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:${BASE_URL_PORT}" >"$CF_LOG" 2>&1 &
+  cloudflared tunnel --no-autoupdate --protocol http2 --url "http://127.0.0.1:${BASE_URL_PORT}" >"$CF_LOG" 2>&1 &
   CF_PID=$!
 
   CF_URL=""
@@ -79,8 +79,12 @@ if [[ "${CLOUDFLARED_AUTO:-1}" == "1" ]] && command -v cloudflared >/dev/null 2>
 
   if [[ -n "$CF_URL" ]]; then
     printf '%s' "$CF_URL" > "$TUNNEL_URL_FILE"
-    export BASE_URL="$CF_URL"
-    printf 'Cloudflare Try URL (BASE_URL): %s\n' "$CF_URL"
+    if [[ -z "${BASE_URL:-}" || "${BASE_URL:-}" == *"trycloudflare.com"* ]]; then
+      export BASE_URL="$CF_URL"
+      printf 'Cloudflare Try URL (BASE_URL): %s\n' "$CF_URL"
+    else
+      printf 'Cloudflare Try URL ready (%s); keeping custom BASE_URL: %s\n' "$CF_URL" "$BASE_URL"
+    fi
   fi
 
   # Keep TUNNEL_URL_FILE updated if cloudflared reconnects with a new URL.
@@ -98,7 +102,7 @@ if [[ "${CLOUDFLARED_AUTO:-1}" == "1" ]] && command -v cloudflared >/dev/null 2>
   CF_WATCH_PID=$!
 elif [[ -s "$TUNNEL_URL_FILE" ]]; then
   CF_URL="$(tr -d '\r\n' < "$TUNNEL_URL_FILE" 2>/dev/null || true)"
-  if [[ -n "$CF_URL" ]]; then
+  if [[ -n "$CF_URL" && ( -z "${BASE_URL:-}" || "${BASE_URL:-}" == *"trycloudflare.com"* ) ]]; then
     export BASE_URL="$CF_URL"
     printf 'Loaded Tunnel URL (BASE_URL): %s\n' "$CF_URL"
   fi

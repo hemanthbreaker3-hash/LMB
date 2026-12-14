@@ -10,6 +10,19 @@ services:
     volumes:
       - tunnel_data:/data
 
+  nzbhydra2:
+    image: lscr.io/linuxserver/nzbhydra2:latest
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Asia/Kolkata}
+    ports:
+      - "${HYDRA_PORT:-5076}:5076"
+    volumes:
+      - ./configs/nzbhydra2:/config
+      - ./downloads:/downloads
+
   lmb:
     build:
       context: .
@@ -26,6 +39,8 @@ services:
       BASE_URL_PORT: ${BASE_URL_PORT:-8080}
       TUNNEL_URL_FILE: /data/tunnel_url.txt
       CLOUDFLARED_AUTO: "0"
+      HYDRA_IP: ${HYDRA_IP:-http://nzbhydra2:5076}
+      HYDRA_API_KEY: ${HYDRA_API_KEY:-}
       CBGRAM_RUST_CORE: ${CBGRAM_RUST_CORE:-1}
       CBGRAM_UVLOOP: ${CBGRAM_UVLOOP:-1}
       CBGRAM_MAX_CONCURRENT: ${CBGRAM_MAX_CONCURRENT:-1024}

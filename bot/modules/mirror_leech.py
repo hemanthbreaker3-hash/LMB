@@ -1830,10 +1830,14 @@ def hydra_nzb_id(message, cmd, force_extract=True):
         potential_id = text_parts[1]
         clean = potential_id.lstrip("-").replace("_", "")
         if clean.isalnum() and not (potential_id.startswith("-") and clean.isalpha()):
-            nzb_url = f"{Config.HYDRA_IP.rstrip('/')}/getnzb/api/{potential_id}?apikey={Config.HYDRA_API_KEY}"
-            extra = " ".join(text_parts[2:])
-            message.text = f"{cmd} {nzb_url} -e {extra}".strip()
-            return potential_id
+            hydra_ip = (getattr(Config, "HYDRA_IP", "") or "").strip().rstrip("/")
+            if hydra_ip:
+                if not hydra_ip.startswith(("http://", "https://")):
+                    hydra_ip = f"http://{hydra_ip}"
+                nzb_url = f"{hydra_ip}/getnzb/api/{potential_id}?apikey={Config.HYDRA_API_KEY}"
+                extra = " ".join(text_parts[2:])
+                message.text = f"{cmd} {nzb_url} -e {extra}".strip()
+                return potential_id
     elif force_extract and "-e" not in message.text:
         message.text += " -e"
     return None

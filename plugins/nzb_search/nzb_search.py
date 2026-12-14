@@ -53,7 +53,13 @@ async def hydra_search(_, message):
 
 
 async def search_nzbhydra(query, limit=50):
-    search_url = f"{Config.HYDRA_IP.rstrip('/')}/api"
+    hydra_ip = (getattr(Config, "HYDRA_IP", "") or "").strip().rstrip("/")
+    hydra_key = (getattr(Config, "HYDRA_API_KEY", "") or "").strip()
+    if not hydra_ip or not hydra_key:
+        return None, "HYDRA_IP and HYDRA_API_KEY must be configured in Bot Settings."
+    if not hydra_ip.startswith(("http://", "https://")):
+        hydra_ip = f"http://{hydra_ip}"
+    search_url = f"{hydra_ip}/api"
     params = {
         "apikey": Config.HYDRA_API_KEY,
         "t": "search",
