@@ -1184,7 +1184,7 @@ _TM_AUDIO_LOCKS = {}
 
 
 @app.api_route("/api/tmsync/audio", methods=["GET", "HEAD"])
-async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Request):
+async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Request, delay: int = 0):
     import asyncio, os
     _, data = _load_tm_sync(mid, token)
     files = data.get("files", [])
@@ -1197,18 +1197,29 @@ async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Req
     tinfo = atracks[track]
     src_path = tinfo.get("ext_path") if tinfo.get("external") else finfo["path"]
     map_spec = "0:a:0" if tinfo.get("external") else f"0:{tinfo['index']}"
+    delay_ms = max(-60000, min(60000, int(delay or 0)))
     os.makedirs(_TM_SYNC_DIR, exist_ok=True)
-    out_m4a = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_a{track}.m4a")
+    suffix = f"_d{delay_ms}" if delay_ms != 0 else ""
+    out_m4a = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_a{track}{suffix}.m4a")
     lock = _TM_AUDIO_LOCKS.setdefault(out_m4a, asyncio.Lock())
     async with lock:
         if not os.path.isfile(out_m4a) or os.path.getsize(out_m4a) < 100:
             tmp_m4a = out_m4a + ".tmp.m4a"
-            proc = await asyncio.create_subprocess_exec(
-                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-i", src_path, "-map", map_spec,
-                "-vn", "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "128k",
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+            if delay_ms < 0:
+                cmd.extend(["-ss", f"{abs(delay_ms) / 1000.0:.3f}"])
+            cmd.extend(["-i", src_path, "-map", map_spec, "-vn", "-sn"])
+            if delay_ms > 0:
+                cmd.extend(["-af", f"adelay={delay_ms}:all=1"])
+            elif delay_ms < 0:
+                cmd.extend(["-af", "asetpts=PTS-STARTPTS"])
+            cmd.extend([
+                "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart",
                 tmp_m4a,
+            ])
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
                 stderr=asyncio.subprocess.PIPE,
             )
             _, stderr_b = await proc.communicate()
@@ -1333,16 +1344,40 @@ async def tmsync_add_track(request: Request):
         if not url.startswith(("http://", "https://")):
             raise HTTPException(status_code=400, detail="Invalid download URL")
         sess = await _get_http_session()
-        async with sess.get(url, allow_redirects=True) as resp:
+        req_headers = {
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "Accept": "*/*",
+        }
+        async with sess.get(url, headers=req_headers, allow_redirects=True) as resp:
             if resp.status >= 400:
                 raise HTTPException(status_code=400, detail=f"Download failed (HTTP {resp.status})")
+            ctype_resp = str(resp.headers.get("content-type", "")).lower()
+            if "text/html" in ctype_resp:
+                raise HTTPException(status_code=400, detail="URL returned an HTML page instead of a direct audio/subtitle file")
+            cdisp = str(resp.headers.get("content-disposition", ""))
+            if "filename=" in cdisp:
+                import re as _re
+                m_fn = _re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cdisp, _re.I)
+                if m_fn:
+                    cd_ext = os.path.splitext(os.path.basename(m_fn.group(1).strip()))[1][:10]
+                    if cd_ext and not os.path.splitext(filename)[1]:
+                        ext_path = os.path.join(_TM_SYNC_DIR, f"added_{mid}_{file_idx}_{kind}_{token_hex(4)}{cd_ext}")
             total = 0
-            with open(ext_path, "wb") as fh:
-                async for chunk in resp.content.iter_chunked(65536):
-                    total += len(chunk)
-                    if total > 512 * 1024 * 1024:
-                        raise HTTPException(status_code=413, detail="Track file exceeds 512MB limit")
-                    fh.write(chunk)
+            try:
+                with open(ext_path, "wb") as fh:
+                    async for chunk in resp.content.iter_chunked(65536):
+                        total += len(chunk)
+                        if total > 512 * 1024 * 1024:
+                            raise HTTPException(status_code=413, detail="Track file exceeds 512MB limit")
+                        fh.write(chunk)
+            except Exception:
+                if os.path.isfile(ext_path):
+                    os.remove(ext_path)
+                raise
+            if total == 0:
+                if os.path.isfile(ext_path):
+                    os.remove(ext_path)
+                raise HTTPException(status_code=400, detail="Downloaded file is empty")
     else:
         if not raw_bytes:
             raise HTTPException(status_code=400, detail="Uploaded file is empty")
@@ -1391,6 +1426,34 @@ async def tmsync_add_track(request: Request):
         finfo["sub_tracks"].append(track_obj)
         if new_pos not in finfo["selected_sub"]:
             finfo["selected_sub"].append(new_pos)
+
+    # Pre-build browser preview cache so added track plays immediately
+    if kind == "audio":
+        preview_m4a = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file_idx}_a{new_pos}.m4a")
+        tmp_m4a = preview_m4a + ".tmp.m4a"
+        p_conv = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", ext_path, "-map", "0:a:0",
+            "-vn", "-sn", "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "128k",
+            "-movflags", "+faststart",
+            tmp_m4a,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        await p_conv.communicate()
+        if p_conv.returncode == 0 and os.path.isfile(tmp_m4a) and os.path.getsize(tmp_m4a) >= 100:
+            os.replace(tmp_m4a, preview_m4a)
+    else:
+        preview_vtt = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file_idx}_s{new_pos}.vtt")
+        tmp_vtt = preview_vtt + ".tmp.vtt"
+        p_conv = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", ext_path, "-map", "0:s:0",
+            "-f", "webvtt", tmp_vtt,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        await p_conv.communicate()
+        if p_conv.returncode == 0 and os.path.isfile(tmp_vtt):
+            os.replace(tmp_vtt, preview_vtt)
 
     data["updated_at"] = time.time()
     with open(path, "w", encoding="utf-8") as fh:
