@@ -325,7 +325,7 @@ env_p = pathlib.Path('.env')
 cfg_p = pathlib.Path('configs/nzbhydra2/nzbhydra.yml')
 if env_p.exists() and cfg_p.exists():
     yml = cfg_p.read_text(encoding='utf-8', errors='ignore')
-    m = re.search(r'^\s*apiKey:\s*["']?([A-Za-z0-9_-]+)["']?\s*$', yml, re.M)
+    m = re.search(r'^\s*apiKey:\s*[\"\x27]?([A-Za-z0-9_-]+)[\"\x27]?\s*$', yml, re.M)
     api_key = m.group(1).strip() if m else ''
     lines = env_p.read_text(encoding='utf-8', errors='ignore').splitlines()
     kv = {}
