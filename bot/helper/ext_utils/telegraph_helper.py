@@ -24,6 +24,8 @@ class TelegraphHelper:
             LOGGER.error(f"Failed to create Telegraph Account: {e}")
 
     async def create_page(self, title, content):
+        if not self._telegraph.get_access_token():
+            await self.create_account()
         try:
             return await self._telegraph.create_page(
                 title=title,

@@ -414,7 +414,7 @@ for _ in $(seq 1 58); do
      ! "${COMPOSE[@]}" exec -T lmb pgrep -f 'python.*-m bot' >/dev/null 2>&1; then
     break
   fi
-  if "${COMPOSE[@]}" logs --tail=150 lmb 2>/dev/null | grep -qE "WZ Client\(s\) & Services Started|Bot Started"; then
+  if "${COMPOSE[@]}" logs --tail=150 lmb 2>/dev/null | grep -qE "LMB Client\(s\) & Services Started|WZ Client\(s\) & Services Started|Bot Started"; then
     info "LMB container and bot are online (project=${COMPOSE_PROJECT_NAME}, port=${PORT_VALUE})."
     "${COMPOSE[@]}" ps
     info "Recent bot logs:"

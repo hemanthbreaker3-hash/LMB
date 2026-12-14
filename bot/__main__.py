@@ -276,15 +276,18 @@ try:
             LOGGER.warning(f"Graceful shutdown DB flush error: {_exc}")
         bot_loop.stop()
 
-    for _sig in (_signal.SIGTERM, _signal.SIGINT):
-        try:
-            bot_loop.add_signal_handler(
-                _sig, lambda s=_sig.name: bot_loop.create_task(_graceful_db_shutdown(s))
-            )
-        except NotImplementedError:
-            pass
+    import warnings as _warnings
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore", DeprecationWarning)
+        for _sig in (_signal.SIGTERM, _signal.SIGINT):
+            try:
+                bot_loop.add_signal_handler(
+                    _sig, lambda s=_sig.name: bot_loop.create_task(_graceful_db_shutdown(s))
+                )
+            except NotImplementedError:
+                pass
 except Exception:
     pass
 
-LOGGER.info("WZ Client(s) & Services Started !")
+LOGGER.info("LMB Client(s) & Services Started !")
 bot_loop.run_forever()
