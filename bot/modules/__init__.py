@@ -75,7 +75,7 @@ from .crunchyroll import crunchy_mirror, crunchy_leech, crunchy_callback
 from .ott_dl import ott_mirror, ott_leech, ott_callback
 from .setwvd import set_wvd_handler
 from .nzb_search import hydra_search
-# VT legacy command aliases now use the exact WZML-X yt-dlp handlers.
+# VT legacy command aliases now use the exact LMB yt-dlp handlers.
 socialdl = ytdl
 socialdl_leech = ytdl_leech
 from .social_cookies import cookiesettings, social_cookie_callback

@@ -227,6 +227,7 @@ class Config:
     AUTO_THUMBNAIL = True
     INTRO_SUB_ENABLED = False
     INTRO_SUB_DURATION = 5
+    INTRO_SUB_FULL_DURATION = False
     INTRO_SUB_TEXT = ""
     INTRO_SUB_IMAGE = ""
     INTRO_SUB_ANIMATION = "None"

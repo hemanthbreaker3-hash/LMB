@@ -413,21 +413,35 @@ class TelegramUploader:
         # formatting so both default filename captions and custom templates
         # receive the selected style. Restrict tags to the settings UI values.
         font_tags = {
-            "b": "b",
-            "i": "i",
-            "code": "code",
-            "tg-spoiler": "tg-spoiler",
-            "spoiler": "tg-spoiler",
-            "s": "s",
-            "u": "u",
+            "b": ("<b>", "</b>"),
+            "bold": ("<b>", "</b>"),
+            "i": ("<i>", "</i>"),
+            "italic": ("<i>", "</i>"),
+            "u": ("<u>", "</u>"),
+            "underline": ("<u>", "</u>"),
+            "bi": ("<b><i>", "</i></b>"),
+            "ib": ("<b><i>", "</i></b>"),
+            "bold_italic": ("<b><i>", "</i></b>"),
+            "bu": ("<b><u>", "</u></b>"),
+            "ub": ("<b><u>", "</u></b>"),
+            "bold_underline": ("<b><u>", "</u></b>"),
+            "iu": ("<i><u>", "</u></i>"),
+            "ui": ("<i><u>", "</u></i>"),
+            "italic_underline": ("<i><u>", "</u></i>"),
+            "biu": ("<b><i><u>", "</u></i></b>"),
+            "bui": ("<b><i><u>", "</u></i></b>"),
+            "bold_italic_underline": ("<b><i><u>", "</u></i></b>"),
+            "code": ("<code>", "</code>"),
+            "tg-spoiler": ("<tg-spoiler>", "</tg-spoiler>"),
+            "spoiler": ("<tg-spoiler>", "</tg-spoiler>"),
+            "s": ("<s>", "</s>"),
         }
         if cap_mono and _swaps:
             cap_mono = apply_name_swap(cap_mono, _swaps, preserve_ext=False)
-        selected_tag = font_tags.get(str(lfont or "none").strip().lower())
+        selected_pair = font_tags.get(str(lfont or "none").strip().lower())
         if cap_mono:
-            if selected_tag:
-                open_tag = f"<{selected_tag}>"
-                close_tag = f"</{selected_tag}>"
+            if selected_pair:
+                open_tag, close_tag = selected_pair
                 max_inner = 1024 - len(open_tag) - len(close_tag)
                 if len(cap_mono) > max_inner:
                     cap_mono = cap_mono[: max(0, max_inner - 3)] + "..."

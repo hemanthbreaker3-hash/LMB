@@ -290,7 +290,7 @@ MIRROR_HELP_DICT = {
     "DL-Auth": "<b>Direct Link Authorization:</b> -au -ap\n\n<code>/cmd link -au username -ap password</code>",
     "Headers": "<b>Custom HTTP Headers:</b> -h\n\n<code>/cmd link -h key1: value1 key2: value2</code>",
     "Extract/Zip": extract_zip,
-    "Select-Files": "<b>File Selection:</b> -s\n\n<code>/cmd link -s</code> or reply to torrent/NZB link",
+    "Select-Files": "<b>Universal File Selection:</b> -s\n\n<code>/cmd link -s</code> — Opens the Web File Selector (<code>/app/select</code>) or inline picker for all tasks (Torrents, Drive, Archives/Unzip, Direct, Mega, Rclone, NZB, JD) to pick, reorder, or remove files.",
     "Torrent-Seed": seed,
     "Multi-Link": multi_link,
     "Same-Directory": same_dir,
@@ -471,6 +471,8 @@ def get_help_string():
             help_lines.append(f"<b>{cmd_str}</b>: Mirror JioHotstar, Prime Video, MX Player OTT, or Voot Kids.")
         elif key == "OttLeech":
             help_lines.append(f"<b>{cmd_str}</b>: Leech JioHotstar, Prime Video, MX Player OTT, or Voot Kids to Telegram.")
+        elif key == "SetWvd":
+            help_lines.append(f"<b>{cmd_str}</b>: Upload a Widevine .wvd device file (jiohotstar/vootkids/crunchyroll/generic).")
         elif key == "Clone":
             help_lines.append(
                 f"<b>{cmd_str}</b> [drive_url]: Copy files/folders in Google Drive."

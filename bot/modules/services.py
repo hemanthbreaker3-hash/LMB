@@ -39,6 +39,11 @@ from ..helper.telegram_helper.button_build import random_button_style
 def InlineKeyboardButton(*args, **kwargs):
     """Build a button with a random Telegram-native colour unless explicitly styled."""
     kwargs.setdefault("style", random_button_style())
+    from ..helper.telegram_helper.button_build import style_button_text
+    if args:
+        args = (style_button_text(args[0]),) + args[1:]
+    elif 'text' in kwargs:
+        kwargs['text'] = style_button_text(kwargs['text'])
     return _InlineKeyboardButton(*args, **kwargs)
 
 async def _build_start_buttons():
@@ -232,10 +237,10 @@ async def start(_, message):
     if await CustomFilters.authorized(_, message):
         start_string = (
             f"<b>✨ Welcome, {escape(user_name)}!</b>\n"
-            f"<blockquote>⚡ <b>LMB — High-Speed Mirror & Leech Bot</b>\n"
+            f"<blockquote>⚡ <b>𝐋𝐌𝐁 — 𝐇𝐈𝐆𝐇-𝐒𝐏𝐄𝐄𝐃 𝐌𝐈𝐑𝐑𝐎𝐑 &amp; 𝐋𝐄𝐄𝐂𝐇 𝐁𝐎𝐓</b>\n"
             f"Mirror and leech direct links, torrents, NZB, and cloud files at maximum speed.\n"
             f"🎬 Media • 📁 Documents • ☁️ Cloud Storage</blockquote>\n"
-            f"<b>🚀 Quick Start</b>\n"
+            f"<b>🚀 𝐐𝐔𝐈𝐂𝐊 𝐒𝐓𝐀𝐑𝐓</b>\n"
             f"• Commands & guide: /{help_cmd}\n"
             f"• Select an authorized chat below to begin.\n\n"
             f"<i>Powered by LMB &amp; cbgram MTProto (cbcrypto Rust Engine).</i>"
@@ -244,10 +249,10 @@ async def start(_, message):
     elif Config.BOT_PM:
         start_string = (
             f"<b>✨ Welcome, {escape(user_name)}!</b>\n"
-            f"<blockquote>⚡ <b>LMB — High-Speed Mirror & Leech Bot</b>\n"
+            f"<blockquote>⚡ <b>𝐋𝐌𝐁 — 𝐇𝐈𝐆𝐇-𝐒𝐏𝐄𝐄𝐃 𝐌𝐈𝐑𝐑𝐎𝐑 &amp; 𝐋𝐄𝐄𝐂𝐇 𝐁𝐎𝐓</b>\n"
             f"📥 Completed files and download links will be delivered directly to this chat.\n"
             f"🚀 Ready for your next transfer?</blockquote>\n"
-            f"<b>🧭 Get Started</b>\n"
+            f"<b>🧭 𝐆𝐄𝐓 𝐒𝐓𝐀𝐑𝐓𝐄𝐃</b>\n"
             f"• Send /{help_cmd} to view available commands.\n"
             f"• Join an authorized chat below to start a task.\n\n"
             f"<i>Fast, clean, and reliable.</i>"

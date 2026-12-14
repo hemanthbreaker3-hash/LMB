@@ -5,6 +5,21 @@ import random
 URL_SCHEMES = ("http://", "https://", "tg://")
 
 
+def style_button_text(text):
+    """Style Telegram button labels as bold uppercase sans-serif while preserving emojis and symbols."""
+    s = str(text or "")
+    if not s:
+        return s
+    out = []
+    for ch in s.upper():
+        o = ord(ch)
+        if 65 <= o <= 90:
+            out.append(chr(0x1D5D4 + (o - 65)))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def random_button_style():
     """Return one Telegram-native button colour (blue, green, or red)."""
     return random.choice((ButtonStyle.PRIMARY, ButtonStyle.SUCCESS, ButtonStyle.DANGER))
@@ -46,14 +61,14 @@ class ButtonMaker:
             LOGGER.warning(f"dropping button {key!r} with unusable url {link!r}")
             return self
         self.buttons[position if position in self.buttons else "default"].append(
-            InlineKeyboardButton(text=key, url=safe, style=_btn_style(style))
+            InlineKeyboardButton(text=style_button_text(key), url=safe, style=_btn_style(style))
         )
         return self
 
     def web_app_button(self, key, link, position=None, style=None):
         self.buttons[position if position in self.buttons else "default"].append(
             InlineKeyboardButton(
-                text=key, web_app=WebAppInfo(url=link), style=_btn_style(style)
+                text=style_button_text(key), web_app=WebAppInfo(url=link), style=_btn_style(style)
             )
         )
         return self
@@ -70,7 +85,7 @@ class ButtonMaker:
                 )
                 btn_data = encoded[:64].decode("utf-8", errors="ignore")
         self.buttons[position if position in self.buttons else "default"].append(
-            InlineKeyboardButton(text=str(key), callback_data=btn_data, style=_btn_style(style))
+            InlineKeyboardButton(text=style_button_text(key), callback_data=btn_data, style=_btn_style(style))
         )
         return self
 

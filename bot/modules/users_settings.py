@@ -118,6 +118,12 @@ def _set_ud(user_id: int, key: str, value):
         user_data.setdefault(user_id, {})[key] = value
 
 
+def _pop_ud(user_id: int, key: str):
+    ud = _get_ud(user_id)
+    if isinstance(ud, dict):
+        ud.pop(key, None)
+
+
 
 # Common container/stream metadata tags exposed as individual settings.
 METADATA_FIELD_OPTIONS = [
@@ -229,6 +235,7 @@ mega_options = ["MEGA_EMAIL", "MEGA_PASSWORD"]
 seedr_options = ["SEEDR_EMAIL", "SEEDR_PASSWORD", "SEEDR_DELETE_FOLDER"]
 intro_sub_options = [
     "INTRO_SUB_DURATION",
+    "INTRO_SUB_FULL_DURATION",
     "INTRO_SUB_TEXT",
     "INTRO_SUB_IMAGE",
     "INTRO_SUB_ANIMATION",
@@ -856,7 +863,7 @@ async def get_user_settings(from_user, stype="main"):
         elif "LEECH_CAPTION" not in user_dict and Config.LEECH_CAPTION:
             lcap = Config.LEECH_CAPTION
         else:
-            lcap = "Not Exists"
+            lcap = "Not Set"
 
         buttons.data_button("Caption Font", f"{_cb_prefix()} {user_id} lfont")
         if "LEECH_FONT" in user_dict:
@@ -947,7 +954,7 @@ async def get_user_settings(from_user, stype="main"):
         )
         btns = buttons.build_menu(2)
 
-        text = f"""<b>📦 Leech Settings</b>
+        text = f"""<b>📦 𝐋𝐌𝐁 · 𝐋𝐄𝐄𝐂𝐇 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
 
 <blockquote>• <b>User:</b> {user_name}
 • <b>Upload Format:</b> <b>{ltype}</b>
@@ -958,6 +965,7 @@ async def get_user_settings(from_user, stype="main"):
 • <b>Filename Prefix:</b> <code>{escape(lprefix)}</code>
 • <b>Filename Suffix:</b> <code>{escape(lsuffix)}</code>
 • <b>Caption Text:</b> <code>{escape(lcap)}</code>
+• <b>Caption Font:</b> <code>{escape(str(lfont))}</code>
 • <b>Destination Chat:</b> <code>{leech_dest}</code>
 • <b>Grid Layout:</b> <b>{thumb_layout}</b>
 • <b>Split Mode:</b> <b>{split_mode.capitalize()}</b>
@@ -1295,6 +1303,11 @@ Configure custom video encoding, compression, and watermark overlays for uploads
             validate_intro_duration(user_dict.get("INTRO_SUB_DURATION", DEFAULT_INTRO_DURATION))
             or DEFAULT_INTRO_DURATION
         )
+        intro_full_dur = bool(
+            user_dict.get("INTRO_SUB_FULL_DURATION")
+            if "INTRO_SUB_FULL_DURATION" in user_dict
+            else getattr(Config, "INTRO_SUB_FULL_DURATION", False)
+        )
         raw_intro_text = user_dict.get("INTRO_SUB_TEXT") or ""
         font_style = user_dict.get("INTRO_SUB_FONT_STYLE", "normal")
         styled_preview = (
@@ -1315,7 +1328,7 @@ Configure custom video encoding, compression, and watermark overlays for uploads
             f"{_cb_prefix()} {user_id} tog INTRO_SUB_ENABLED {'f' if intro_enabled else 't'} intro_sub_menu",
             position="header",
         )
-        buttons.data_button("⏱️ Duration (1-60s)", f"{_cb_prefix()} {user_id} menu INTRO_SUB_DURATION")
+        buttons.data_button(f"⏱️ Duration ({'Full' if intro_full_dur else f'{intro_dur}s'})", f"{_cb_prefix()} {user_id} menu INTRO_SUB_DURATION")
         buttons.data_button("📝 Text", f"{_cb_prefix()} {user_id} menu INTRO_SUB_TEXT")
         buttons.data_button("🔤 Text Font Style", f"{_cb_prefix()} {user_id} intro_sub_font_select")
         buttons.data_button("✨ Animation", f"{_cb_prefix()} {user_id} intro_sub_anim_select")
@@ -1328,15 +1341,15 @@ Configure custom video encoding, compression, and watermark overlays for uploads
         )
         btns = buttons.build_menu(2)
 
-        text = f"""<b>💬 Intro Subtitle Settings</b>
+        text = f"""<b>💬 𝐋𝐌𝐁 · 𝐈𝐍𝐓𝐑𝐎 𝐒𝐔𝐁𝐓𝐈𝐓𝐋𝐄 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
 
 <blockquote>• <b>User:</b> {user_name}
 • <b>Status:</b> <b>{'Enabled' if intro_enabled else 'Disabled'}</b>
-• <b>1. Duration:</b> <code>{intro_dur} sec</code> (Allowed: 1–60s)
-• <b>2. Text:</b> <code>{escape(str(styled_preview))}</code>
+• <b>Duration:</b> <code>{'Full Video (Entire Duration)' if intro_full_dur else f'{intro_dur} sec (Allowed: 1–60s)'}</code>
+• <b>Text:</b> <code>{escape(str(styled_preview))}</code>
 • <b>Font Style:</b> <b>{escape(str(font_label))}</b>
-• <b>3. Animation:</b> <b>{escape(intro_anim)}</b>
-• <b>4. Transition:</b> <b>{escape(intro_trans)}</b>
+• <b>Animation:</b> <b>{escape(intro_anim)}</b>
+• <b>Transition:</b> <b>{escape(intro_trans)}</b>
 • <b>Text Position:</b> <b>{escape(text_pos)}</b>
 • <b>Mode:</b> <i>Zero-Encode Subtitle Prefix (replaces old credit lines in all text subtitle tracks)</i></blockquote>"""
 
@@ -1575,10 +1588,14 @@ The bot does not guess undocumented endpoints.</blockquote>
         fonts = [
             ("Bold", "b"),
             ("Italic", "i"),
+            ("Underline", "u"),
+            ("Bold + Italic", "bi"),
+            ("Bold + Underline", "bu"),
+            ("Italic + Underline", "iu"),
+            ("Bold + Italic + Underline", "biu"),
             ("Monospace", "code"),
             ("Spoiler", "tg-spoiler"),
             ("Strikethrough", "s"),
-            ("Underline", "u"),
             ("None (Normal)", "none"),
         ]
         cur_font = (
@@ -1604,7 +1621,7 @@ The bot does not guess undocumented endpoints.</blockquote>
             "❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER
         )
 
-        rccmsg = "Exists" if await aiopath.exists(rclone_conf) else "Not Exists"
+        rccmsg = "Configured" if await aiopath.exists(rclone_conf) else "Not Set"
         if user_dict.get("RCLONE_PATH", False):
             rccpath = user_dict["RCLONE_PATH"]
         elif Config.RCLONE_PATH:
@@ -1620,7 +1637,7 @@ The bot does not guess undocumented endpoints.</blockquote>
         else:
             rcflags = "None"
 
-        text = f"""<b>☁️ Rclone Settings</b>
+        text = f"""<b>☁️ 𝐋𝐌𝐁 · 𝐑𝐂𝐋𝐎𝐍𝐄 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
 
 <blockquote>• <b>User:</b> {user_name}
 • <b>Config Status:</b> <b>{rccmsg}</b>
@@ -1655,7 +1672,7 @@ The bot does not guess undocumented endpoints.</blockquote>
             "❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER
         )
 
-        tokenmsg = "Exists" if await aiopath.exists(token_pickle) else "Not Exists"
+        tokenmsg = "Exists" if await aiopath.exists(token_pickle) else "Not Set"
         if user_dict.get("GDRIVE_ID", False):
             gdrive_id = user_dict["GDRIVE_ID"]
         elif GDID := Config.GDRIVE_ID:
@@ -1701,7 +1718,7 @@ The bot does not guess undocumented endpoints.</blockquote>
         # Quick metadata action available directly from Mirror settings.
         buttons.data_button("📝 Set Same Metadata Value for All Fields", f"{_cb_prefix()} {user_id} metafill SET_ALL_METADATA mirror", position="header")
         buttons.data_button("RClone Tools", f"{_cb_prefix()} {user_id} rclone")
-        rccmsg = "Exists" if await aiopath.exists(rclone_conf) else "Not Exists"
+        rccmsg = "Configured" if await aiopath.exists(rclone_conf) else "Not Set"
         if user_dict.get("RCLONE_PATH", False):
             rccpath = user_dict["RCLONE_PATH"]
         elif RP := Config.RCLONE_PATH:
@@ -1710,7 +1727,7 @@ The bot does not guess undocumented endpoints.</blockquote>
             rccpath = "None"
 
         buttons.data_button("GDrive Tools", f"{_cb_prefix()} {user_id} gdrive")
-        tokenmsg = "Exists" if await aiopath.exists(token_pickle) else "Not Exists"
+        tokenmsg = "Exists" if await aiopath.exists(token_pickle) else "Not Set"
         if user_dict.get("GDRIVE_ID", False):
             gdrive_id = user_dict["GDRIVE_ID"]
         elif GI := Config.GDRIVE_ID:
@@ -2057,7 +2074,7 @@ The bot does not guess undocumented endpoints.</blockquote>
 
         yt_cookie_path = f"cookies/{user_id}/cookies.txt"
         user_cookie_msg = (
-            "Exists" if await aiopath.exists(yt_cookie_path) else "Not Exists"
+            "Exists" if await aiopath.exists(yt_cookie_path) else "Not Set"
         )
         buttons.data_button(
             "YT Cookie File", f"{_cb_prefix()} {user_id} menu USER_COOKIE_FILE"
@@ -2767,6 +2784,17 @@ async def get_menu(option, message, user_id, start=0):
             for x in range(0, len(METADATA_FIELD_OPTIONS), 6):
                 buttons.data_button(f"Fields {x + 1}-{min(x + 6, len(METADATA_FIELD_OPTIONS))}", f"{_cb_prefix()} {user_id} metapage {option} {x}", position="footer")
 
+    if option == "INTRO_SUB_DURATION":
+        _full_d = bool(
+            user_dict.get("INTRO_SUB_FULL_DURATION")
+            if "INTRO_SUB_FULL_DURATION" in user_dict
+            else getattr(Config, "INTRO_SUB_FULL_DURATION", False)
+        )
+        buttons.data_button(
+            f"🎬 Full Video: {'✓ ON' if _full_d else 'OFF'}",
+            f"{_cb_prefix()} {user_id} tog INTRO_SUB_FULL_DURATION {'f' if _full_d else 't'} menu:INTRO_SUB_DURATION",
+            position="header",
+        )
     if option == "FFMPEG_CMDS":
         buttons.data_button("Add/Edit Preset", f"{_cb_prefix()} {user_id} set FFMPEG_CMDS", "header")
         buttons.data_button("Add Multiple Presets", f"{_cb_prefix()} {user_id} addone FFMPEG_CMDS", "header")
@@ -2875,8 +2903,16 @@ async def get_menu(option, message, user_id, start=0):
             else f"<b>Not Set</b> (Auto: {get_readable_file_size(_umax)} — {_tier})"
         )
     elif option == "INTRO_SUB_DURATION":
+        _full_d = bool(
+            user_dict.get("INTRO_SUB_FULL_DURATION")
+            if "INTRO_SUB_FULL_DURATION" in user_dict
+            else getattr(Config, "INTRO_SUB_FULL_DURATION", False)
+        )
         cur_d = validate_intro_duration(val_setting) or DEFAULT_INTRO_DURATION
-        val = f"<code>{cur_d} seconds</code> (Range: 1–60s)"
+        if _full_d:
+            val = f"<b>Full Video</b> (Applies to entire video; custom fallback: <code>{cur_d}s</code>)"
+        else:
+            val = f"<code>{cur_d} seconds</code> (Range: 1–60s)"
     elif option == "INTRO_SUB_TEXT":
         if val_setting:
             f_style = user_dict.get("INTRO_SUB_FONT_STYLE", "normal")
@@ -3689,7 +3725,10 @@ The session string is a private login credential and is never shown back.</block
                 back_to = "uphoster"
             else:
                 back_to = "leech"
-        await update_user_settings(query, stype=back_to)
+        if str(back_to).startswith("menu:"):
+            await get_menu(str(back_to).split(":", 1)[1], message, user_id)
+        else:
+            await update_user_settings(query, stype=back_to)
         await database.update_user_data(user_id)
     elif data[2] == "file":
         await query.answer()

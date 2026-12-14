@@ -82,7 +82,11 @@ UNICODE_FONT_STYLES = {
     "normal": "Normal (As Typed)",
     "bold": "𝐁𝐨𝐥𝐝",
     "italic": "𝐼𝑡𝑎𝑙𝑖𝑐",
+    "underline": "U̲n̲d̲e̲r̲l̲i̲n̲e̲",
     "bold_italic": "𝑩𝒐𝒍𝒅 𝑰𝒕𝒂𝒍𝒊𝒄",
+    "bold_underline": "𝐁̲𝐨̲𝐥̲𝐝̲ ̲𝐔̲𝐧̲𝐝̲𝐞̲𝐫̲𝐥̲𝐢̲𝐧̲𝐞̲",
+    "italic_underline": "𝐼̲𝑡̲𝑎̲𝑙̲𝑖̲𝑐̲ ̲𝑈̲𝑛̲𝑑̲𝑒̲𝑟̲𝑙̲𝑖̲𝑛̲𝑒̲",
+    "bold_italic_underline": "𝑩̲𝒐̲𝒍̲𝒅̲ ̲𝑰̲𝒕̲𝒂̲𝒍̲𝒊̲𝒄̲ ̲𝑼̲𝒏̲𝒅̲𝒆̲𝒓̲𝒍̲𝒊̲𝒏̲𝒆̲",
     "sans_bold": "𝗦𝗮𝗻𝘀 𝗕𝗼𝗹𝗱",
     "monospace": "𝙼𝚘𝚗𝚘𝚜𝚙𝚊𝚌𝚎",
     "script": "𝒮𝒸𝓇𝒾𝓅𝓉",
@@ -96,6 +100,12 @@ def apply_unicode_font_style(text: str, style: str) -> str:
     """Transform ASCII alphanumeric characters into the selected Unicode font style while preserving all symbols/Unicode."""
     if not text or not style or style == "normal":
         return text
+
+    has_underline = style in ("underline", "bold_underline", "italic_underline", "bold_italic_underline")
+    base_style = style.replace("_underline", "") if has_underline and style != "underline" else ("normal" if style == "underline" else style)
+    if has_underline:
+        base_out = apply_unicode_font_style(text, base_style)
+        return "".join(f"{ch}\u0332" if ch not in ("\n", "\r") else ch for ch in base_out)
 
     small_caps_map = str.maketrans(
         "abcdefghijklmnopqrstuvwxyz",
@@ -1128,6 +1138,7 @@ async def _apply_intro_to_single_video(
     img_pos: str,
     animation: str,
     transition: str,
+    full_duration: bool = False,
 ) -> bool:
     streams = await get_streams(file_path)
     if not streams:
@@ -1151,7 +1162,10 @@ async def _apply_intro_to_single_video(
 
     media_info = await get_media_info(file_path)
     clip_dur = int(media_info[0]) if media_info and media_info[0] else 0
-    effective_dur = max(1, min(int(duration), clip_dur)) if clip_dur > 0 else max(1, int(duration))
+    if full_duration:
+        effective_dur = max(1, clip_dur) if clip_dur > 0 else 86400
+    else:
+        effective_dur = max(1, min(int(duration), clip_dur)) if clip_dur > 0 else max(1, int(duration))
 
     base_dir = ospath.dirname(file_path) or "."
     use_ass = ext_l == ".mkv"
@@ -1375,6 +1389,11 @@ async def apply_intro_subtitle(listener, dl_path: str, gid: str) -> str:
 
     raw_dur = user_dict.get("INTRO_SUB_DURATION", DEFAULT_INTRO_DURATION)
     duration = validate_intro_duration(raw_dur) or DEFAULT_INTRO_DURATION
+    full_duration = bool(
+        user_dict.get("INTRO_SUB_FULL_DURATION")
+        if "INTRO_SUB_FULL_DURATION" in user_dict
+        else getattr(Config, "INTRO_SUB_FULL_DURATION", False)
+    )
 
     raw_text = user_dict.get("INTRO_SUB_TEXT") or ""
     font_style = user_dict.get("INTRO_SUB_FONT_STYLE", "normal")
@@ -1425,14 +1444,24 @@ async def apply_intro_subtitle(listener, dl_path: str, gid: str) -> str:
                 elif ext_low in _video_exts or (await get_document_type(f_path))[0]:
                     video_files.append(f_path)
 
+    sidecar_dur = duration
+    if full_duration:
+        sidecar_dur = 86400
+        if video_files:
+            try:
+                _vmi = await get_media_info(video_files[0])
+                if _vmi and _vmi[0]:
+                    sidecar_dur = max(1, int(_vmi[0]))
+            except Exception:
+                pass
     for sub_fp in sidecar_subs:
         ext_s = ospath.splitext(sub_fp)[1].lower()
         if ext_s in (".ass", ".ssa"):
-            await sync_to_async(_prepend_cue_to_existing_ass, sub_fp, 1920, 1080, duration, text, text_pos, animation, transition)
+            await sync_to_async(_prepend_cue_to_existing_ass, sub_fp, 1920, 1080, sidecar_dur, text, text_pos, animation, transition)
         elif ext_s == ".srt":
-            await sync_to_async(_prepend_cue_to_existing_srt, sub_fp, duration, text)
+            await sync_to_async(_prepend_cue_to_existing_srt, sub_fp, sidecar_dur, text)
         elif ext_s == ".vtt":
-            await sync_to_async(_prepend_cue_to_existing_vtt, sub_fp, duration, text)
+            await sync_to_async(_prepend_cue_to_existing_vtt, sub_fp, sidecar_dur, text)
 
     if not video_files:
         if temp_downloaded_img and await aiopath.exists(temp_downloaded_img):
@@ -1465,6 +1494,7 @@ async def apply_intro_subtitle(listener, dl_path: str, gid: str) -> str:
                     img_pos=img_pos,
                     animation=animation,
                     transition=transition,
+                    full_duration=full_duration,
                 )
     finally:
         if temp_downloaded_img and await aiopath.exists(temp_downloaded_img):

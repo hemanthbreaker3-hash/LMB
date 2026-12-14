@@ -30,6 +30,11 @@ from ..helper.telegram_helper.button_build import random_button_style
 def InlineKeyboardButton(*args, **kwargs):
     """Build a button with a random Telegram-native colour unless explicitly styled."""
     kwargs.setdefault("style", random_button_style())
+    from ..helper.telegram_helper.button_build import style_button_text
+    if args:
+        args = (style_button_text(args[0]),) + args[1:]
+    elif 'text' in kwargs:
+        kwargs['text'] = style_button_text(kwargs['text'])
     return _InlineKeyboardButton(*args, **kwargs)
 
 def _method(user_id, platform):
