@@ -310,17 +310,22 @@ async def get_auto_thumbnail(filename, as_doc=False, lang="en"):
             cover = ospath.join(des_dir, "auto_cover.jpg")
 
             def _save():
+                from os import replace as os_replace
+                tmp_cover = f"{cover}.tmp"
+                tmp_output = f"{output}.tmp"
                 with Image.open(BytesIO(raw)) as img:
                     img = img.convert("RGB")
                     if max(img.size) > 4096:
                         img.thumbnail((4096, 4096), Image.LANCZOS)
-                    img.save(cover, "JPEG", quality=95, optimize=True)
+                    img.save(tmp_cover, "JPEG", quality=95, optimize=True)
+                    os_replace(tmp_cover, cover)
                     thumb = img.copy()
                     thumb.thumbnail((320, 320), Image.LANCZOS)
                     for quality in (95, 90, 85, 75):
-                        thumb.save(output, "JPEG", quality=quality, optimize=True)
-                        if ospath.getsize(output) < 200 * 1024:
+                        thumb.save(tmp_output, "JPEG", quality=quality, optimize=True)
+                        if ospath.getsize(tmp_output) < 200 * 1024:
                             break
+                    os_replace(tmp_output, output)
 
             await sync_to_async(_save)
             if len(_thumb_file_cache) > 200:

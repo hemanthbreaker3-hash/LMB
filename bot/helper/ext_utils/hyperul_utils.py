@@ -48,7 +48,7 @@ class HypertgUpload(HypertgTransfer):
         self._last_edit = 0.0
 
     @staticmethod
-    def _cap_send_name(name: str, max_len: int = 64) -> str:
+    def _cap_send_name(name: str, max_len: int = 240) -> str:
         if len(name) <= max_len:
             return name
         stem, ext = ospath.splitext(name)
@@ -184,7 +184,7 @@ class HypertgUpload(HypertgTransfer):
                     auto_cov = get_auto_cover(t_res)
                     if auto_cov and await aiopath.isfile(auto_cov):
                         cov = auto_cov
-                if t_res and await aiopath.isfile(t_res):
+                if t_res and await aiopath.isfile(t_res) and ospath.basename(t_res) != "auto_thumb.jpg":
                     formatted = await sync_to_async(
                         format_tg_thumbnail, t_res, None, True
                     )
@@ -230,8 +230,18 @@ class HypertgUpload(HypertgTransfer):
             if thumb is None:
                 thumb = await get_video_thumbnail(file_path, duration)
             if thumb is not None and thumb != "none":
-                with Image.open(thumb) as img:
-                    width, height = img.size
+                try:
+                    with Image.open(thumb) as img:
+                        width, height = img.size
+                except Exception as img_err:
+                    LOGGER.warning(f"Invalid thumbnail '{thumb}', falling back to video frame: {img_err}")
+                    thumb = await get_video_thumbnail(file_path, duration)
+                    if thumb is not None and thumb != "none":
+                        try:
+                            with Image.open(thumb) as img:
+                                width, height = img.size
+                        except Exception:
+                            thumb = None
         elif is_audio:
             key = "audios"
             _mi_audio = await get_media_info(file_path)
@@ -729,7 +739,7 @@ class HypertgUpload(HypertgTransfer):
         elif key == "photos":
             kwargs["photo"] = file_path
         else:
-            send_name = self._cap_send_name(ospath.basename(file_path), 64)
+            send_name = self._cap_send_name(ospath.basename(file_path), 240)
             kwargs["document"] = file_path
             kwargs["file_name"] = send_name
             if (

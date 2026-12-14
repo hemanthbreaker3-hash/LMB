@@ -2702,12 +2702,39 @@ class TaskConfig:
                 if tok:
                     self._add_dest_seat(self.leech_dests, tok)
 
+    def _effective_split_size(self):
+        return int(
+            self.split_size
+            or getattr(self, "max_split_size", 0)
+            or TgClient.MAX_SPLIT_SIZE
+            or TgClient.BOT_MAX_BYTES
+        )
+
     def _is_no_half_merge(self):
         mode = str(self.user_dict.get("AUTO_MERGE_SPLIT_MODE", "default")).lower()
-        return mode == "no_half" and self.is_leech and not self.compress and self.split_size > 0
+        return mode == "no_half" and self.is_leech and not self.compress and self._effective_split_size() > 0
 
-    async def _plan_no_half_batches(self, v_files):
-        effective_limit = max(1, int(self.split_size * 0.98))
+    async def _next_no_half_part_path(self, work_dir, base_stem, idx, pad, ext, v_files, used_paths, self_path=None):
+        candidate_names = [
+            f"{base_stem} - Part {idx:0{pad}d}{ext}",
+            f"{base_stem}_merged - Part {idx:0{pad}d}{ext}",
+        ]
+        for cname in candidate_names:
+            cpath = ospath.join(work_dir, cname)
+            if cpath == self_path and cpath not in used_paths:
+                return cpath
+            if cpath not in v_files and cpath not in used_paths and not await aiopath.exists(cpath):
+                return cpath
+        counter = 1
+        while True:
+            cpath = ospath.join(work_dir, f"{base_stem}_merged - Part {idx:0{pad}d}_{counter}{ext}")
+            if cpath not in v_files and cpath not in used_paths and not await aiopath.exists(cpath):
+                return cpath
+            counter += 1
+
+    async def _plan_no_half_batches(self, v_files, extra_bytes=0):
+        limit = self._effective_split_size()
+        effective_limit = max(1, int(limit * 0.95) - int(extra_bytes or 0))
         batches = []
         cur_batch = []
         cur_size = 0
@@ -2979,19 +3006,17 @@ class TaskConfig:
                 )
                 pad = 2 if len(batches) >= 10 else 1
                 created_parts = []
+                used_parts = set()
                 for idx, batch in enumerate(batches, start=1):
                     if self.is_cancelled:
                         return dl_path
-                    part_name = f"{out_base} - Part {idx:0{pad}d}.mkv"
-                    part_out = ospath.join(work_dir, part_name)
-                    if part_out in v_files:
-                        part_name = f"{out_base}_merged - Part {idx:0{pad}d}.mkv"
-                        part_out = ospath.join(work_dir, part_name)
                     if len(batch) == 1:
                         single_v = batch[0]
                         single_ext = ospath.splitext(single_v)[1] or ".mkv"
-                        part_name = f"{out_base} - Part {idx:0{pad}d}{single_ext}"
-                        part_out = ospath.join(work_dir, part_name)
+                        part_out = await self._next_no_half_part_path(
+                            work_dir, out_base, idx, pad, single_ext, v_files, used_parts, self_path=single_v
+                        )
+                        used_parts.add(part_out)
                         if single_v != part_out:
                             if not save_files:
                                 await move(single_v, part_out)
@@ -3000,6 +3025,10 @@ class TaskConfig:
                         created_parts.append(part_out)
                         self.merged_video_map[ospath.abspath(part_out)] = [ospath.basename(single_v)]
                     else:
+                        part_out = await self._next_no_half_part_path(
+                            work_dir, out_base, idx, pad, ".mkv", v_files, used_parts
+                        )
+                        used_parts.add(part_out)
                         res = await self._concat_videos_with_fallback(ffmpeg, batch, part_out, gid)
                         if res and await aiopath.exists(part_out) and await get_path_size(part_out) > 0:
                             created_parts.append(part_out)
@@ -3009,6 +3038,10 @@ class TaskConfig:
                                     if vf != part_out:
                                         with suppress(Exception):
                                             await remove(vf)
+                        else:
+                            for vf in batch:
+                                if await aiopath.exists(vf):
+                                    created_parts.append(vf)
                 if created_parts:
                     if not save_files and work_dir != dl_path:
                         for root, dirs, _ in await sync_to_async(walk, work_dir, topdown=False):
@@ -3408,29 +3441,31 @@ class TaskConfig:
 
         save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
         if len(v_files) > 1 and self._is_no_half_merge():
-            batches = await self._plan_no_half_batches(v_files)
+            extra_sz = 0
+            for ef in a_files + s_files:
+                with suppress(Exception):
+                    extra_sz += await get_path_size(ef)
+            batches = await self._plan_no_half_batches(v_files, extra_bytes=extra_sz)
             if len(batches) > 1:
                 LOGGER.info(
                     "File No Half auto-merge: packing %d videos into %d whole-file parts (limit=%d).",
-                    len(v_files), len(batches), self.split_size,
+                    len(v_files), len(batches), self._effective_split_size(),
                 )
                 stem, ext = ospath.splitext(out_filename)
                 pad = 2 if len(batches) >= 10 else 1
                 self.progress = True
                 created_parts = []
+                used_parts = set()
                 for idx, batch in enumerate(batches, start=1):
                     if self.is_cancelled:
                         return dl_path
-                    part_name = f"{stem} - Part {idx:0{pad}d}{ext}"
-                    part_out = ospath.join(work_dir, part_name)
-                    if part_out in v_files:
-                        part_name = f"{stem}_merged - Part {idx:0{pad}d}{ext}"
-                        part_out = ospath.join(work_dir, part_name)
                     if len(batch) == 1 and not a_files and not s_files:
                         single_v = batch[0]
                         single_ext = ospath.splitext(single_v)[1] or ext
-                        part_name = f"{stem} - Part {idx:0{pad}d}{single_ext}"
-                        part_out = ospath.join(work_dir, part_name)
+                        part_out = await self._next_no_half_part_path(
+                            work_dir, stem, idx, pad, single_ext, v_files, used_parts, self_path=single_v
+                        )
+                        used_parts.add(part_out)
                         if single_v != part_out:
                             if not save_files:
                                 await move(single_v, part_out)
@@ -3439,8 +3474,14 @@ class TaskConfig:
                         created_parts.append(part_out)
                         self.merged_video_map[ospath.abspath(part_out)] = [ospath.basename(single_v)]
                     else:
+                        part_out = await self._next_no_half_part_path(
+                            work_dir, stem, idx, pad, ext, v_files, used_parts
+                        )
+                        used_parts.add(part_out)
                         res = await ffmpeg.merge_tracks(batch, a_files, s_files, part_out, gid, a_langs=a_langs, s_langs=s_langs)
-                        if res and await aiopath.exists(part_out):
+                        if (not res or not await aiopath.exists(part_out)) and not a_files and not s_files and not self.is_cancelled:
+                            res = await self._concat_videos_with_fallback(ffmpeg, batch, part_out, gid)
+                        if res and await aiopath.exists(part_out) and await get_path_size(part_out) > 0:
                             created_parts.append(part_out)
                             self.merged_video_map[ospath.abspath(part_out)] = [ospath.basename(vf) for vf in batch]
                             if not save_files:
@@ -3448,6 +3489,10 @@ class TaskConfig:
                                     if vf != part_out:
                                         with suppress(Exception):
                                             await remove(vf)
+                        else:
+                            for vf in batch:
+                                if await aiopath.exists(vf):
+                                    created_parts.append(vf)
                 if created_parts:
                     if not save_files:
                         for sf in a_files + s_files:
@@ -3542,12 +3587,16 @@ class TaskConfig:
                 if not self.as_doc and (await get_document_type(f_path))[0]:
                     self.progress = True
                     res = await ffmpeg.split(f_path, file_, parts, split_size, self.split_ext_suffix)
+                    if not res and not self.is_cancelled:
+                        LOGGER.warning(f"FFmpeg split failed for {file_}; falling back to binary split.")
+                        self.progress = False
+                        res = await split_file(f_path, split_size, self)
                 else:
                     self.progress = False
                     res = await split_file(f_path, split_size, self)
                 if self.is_cancelled:
                     return False
-                if res or f_size >= self.max_split_size:
+                if res and await aiopath.exists(f_path):
                     try:
                         await remove(f_path)
                     except Exception:

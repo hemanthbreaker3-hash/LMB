@@ -64,6 +64,10 @@ def format_tg_thumbnail(src_path, dst_path=None, hd=False):
     if not dst_path:
         dst_path = f"{src_path}_tg.jpg"
 
+    from uuid import uuid4
+    from os import replace as os_replace, remove as os_remove
+
+    tmp_path = f"{dst_path}.{uuid4().hex}.tmp"
     try:
         with Image.open(src_path) as img:
             img = img.convert("RGB")
@@ -72,18 +76,24 @@ def format_tg_thumbnail(src_path, dst_path=None, hd=False):
 
             quality = 100 if hd else 90
             subsampling = 0 if hd else -1
-            img.save(dst_path, "JPEG", quality=quality, subsampling=subsampling, optimize=True, progressive=True)
+            img.save(tmp_path, "JPEG", quality=quality, subsampling=subsampling, optimize=True, progressive=True)
 
             # Telegram's thumb-size ceiling is mandatory. In HD mode, lower
             # quality in small steps instead of applying filters or over-compressing.
             step = 2 if hd else 10
-            while ospath.getsize(dst_path) > 195 * 1024 and quality > (20 if hd else 10):
+            while ospath.getsize(tmp_path) > 195 * 1024 and quality > (20 if hd else 10):
                 quality = max(20 if hd else 10, quality - step)
-                img.save(dst_path, "JPEG", quality=quality, subsampling=subsampling, optimize=True, progressive=True)
+                img.save(tmp_path, "JPEG", quality=quality, subsampling=subsampling, optimize=True, progressive=True)
 
+        os_replace(tmp_path, dst_path)
         return dst_path
     except Exception as e:
         LOGGER.warning(f"Failed to format Telegram thumbnail: {e}")
+        if ospath.exists(tmp_path):
+            try:
+                os_remove(tmp_path)
+            except Exception:
+                pass
         return src_path
 
 
@@ -1048,10 +1058,14 @@ class FFMpeg:
         self.clear()
         multi_streams = True
         self._total_time = duration = (await get_media_info(f_path))[0]
+        if not duration or duration <= 0:
+            LOGGER.warning(f"Cannot FFmpeg-split with unknown/zero duration; falling back. Path: {f_path}")
+            return False
         base_name, extension = ospath.splitext(file_)
-        split_size -= 3000000
+        split_size = max(1024 * 1024, split_size - 3000000)
         start_time = 0
         i = 1
+        created_parts = 0
         split_mode = getattr(self._listener, "split_mode", "part")
         digits = max(2, len(str(parts)))
         while i <= parts or start_time < duration - 4:
@@ -1125,30 +1139,37 @@ class FFMpeg:
             out_size = await aiopath.getsize(out_path)
             if out_size > self._listener.max_split_size:
                 split_size -= (out_size - self._listener.max_split_size) + 5000000
+                await remove(out_path)
+                if split_size <= 512 * 1024:
+                    LOGGER.warning(f"Split size too small after adjustment for {f_path}; falling back.")
+                    return False
                 LOGGER.warning(
                     f"Part size is {out_size}. Trying again with lower split size!. Path: {f_path}"
                 )
-                await remove(out_path)
                 continue
             lpd = (await get_media_info(out_path))[0]
             if lpd == 0:
                 LOGGER.error(
                     f"Something went wrong while splitting, mostly file is corrupted. Path: {f_path}"
                 )
-                break
+                with suppress(Exception):
+                    await remove(out_path)
+                return created_parts > 0
             elif duration == lpd:
                 LOGGER.warning(
                     f"This file has been split with default stream and audio, so you will only see one part with less size from original one because it doesn't have all streams and audios. This happens mostly with MKV videos. Path: {f_path}"
                 )
+                created_parts += 1
                 break
             elif lpd <= 3:
                 await remove(out_path)
-                break
+                return created_parts > 0
+            created_parts += 1
             self._last_processed_time += lpd
             self._last_processed_bytes += out_size
             start_time += lpd - 3
             i += 1
-        return True
+        return created_parts > 0
 
     async def encode_video(self, video_file, quality="", crf="", preset="", codec="", resolution="", fps="", height=None, output_path=None, target_size=0):
         cores, threads = ffmpeg_layout()

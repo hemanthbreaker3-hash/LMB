@@ -98,6 +98,7 @@ class TelegramUploader:
         # of a merged file still get a full caption instead of empty languages.
         self._media_info_cache = {}
         self._media_lock = Lock()
+        self._rename_lock = Lock()
         self._current_file_index = 0
         self._current_file_name = ""
         self._upload_waiting = False
@@ -434,7 +435,20 @@ class TelegramUploader:
             elif len(cap_mono) > 1024:
                 cap_mono = cap_mono[:1021] + "..."
 
-        if len(file_) > 60:
+        if lsuffix:
+            if is_archive(file_):
+                _sn = get_base_name(file_)
+                _se = file_.split(_sn, 1)[1]
+                file_ = f"{_sn}{lsuffix}{_se}"
+            elif _sm := re_match(r".+(?=\..+\.0*\d+$)|.+(?=\.part\d+\..+$)", file_):
+                _sn = _sm.group(0)
+                _se = file_.split(_sn, 1)[1]
+                file_ = f"{_sn}{lsuffix}{_se}"
+            else:
+                _sn, _se = ospath.splitext(file_)
+                file_ = f"{_sn}{lsuffix}{_se}"
+
+        if len(file_.encode("utf-8")) > 240 or len(file_) > 240:
             if is_archive(file_):
                 name = get_base_name(file_)
                 ext = file_.split(name, 1)[1]
@@ -447,28 +461,26 @@ class TelegramUploader:
             else:
                 name = file_
                 ext = ""
-            if lsuffix:
-                ext = f"{lsuffix}{ext}"
-            name = name[: 64 - len(ext)]
-            file_ = f"{name}{ext}"
-        elif lsuffix:
-            name, ext = ospath.splitext(file_)
-            file_ = f"{name}{lsuffix}{ext}"
+            max_name_bytes = max(1, 240 - len(ext.encode("utf-8")))
+            while len(name.encode("utf-8")) > max_name_bytes and len(name) > 1:
+                name = name[:-1]
+            file_ = f"{name[: max(1, 240 - len(ext))]}{ext}"
 
         old_path = ospath.join(dirpath, pre_file_)
         new_path = ospath.join(dirpath, file_)
-        if not await aiopath.exists(old_path):
-            raise FileNotFoundError(f'No such file or directory: {old_path!r}')
-        if old_path != new_path:
-            if await aiopath.exists(new_path):
-                stem, ext = ospath.splitext(file_)
-                counter = 1
-                while await aiopath.exists(new_path):
-                    suffix_tag = f"_{counter}"
-                    new_name = f"{stem[: max(1, 64 - len(ext) - len(suffix_tag))]}{suffix_tag}{ext}"
-                    new_path = ospath.join(dirpath, new_name)
-                    counter += 1
-            await rename(old_path, new_path)
+        async with self._rename_lock:
+            if not await aiopath.exists(old_path):
+                raise FileNotFoundError(f'No such file or directory: {old_path!r}')
+            if old_path != new_path:
+                if await aiopath.exists(new_path):
+                    stem, ext = ospath.splitext(file_)
+                    counter = 1
+                    while await aiopath.exists(new_path):
+                        suffix_tag = f"_{counter}"
+                        new_name = f"{stem[: max(1, 200 - len(ext) - len(suffix_tag))]}{suffix_tag}{ext}"
+                        new_path = ospath.join(dirpath, new_name)
+                        counter += 1
+                await rename(old_path, new_path)
 
         return new_path, cap_mono
 
