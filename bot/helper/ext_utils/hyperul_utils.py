@@ -89,7 +89,7 @@ class HypertgUpload(HypertgTransfer):
         # Immediate speed tracking from the first tick — no slow-start ramp
         delta_t = now - self._meter["t"]
         delta_b = current - self._meter["b"]
-        if delta_b > 0 and (delta_t >= 0.05 or not self._meter["speed"]):
+        if delta_b > 0 and (delta_t >= 0.2 or not self._meter["speed"]):
             dt = max(delta_t, 0.01)
             instant = delta_b / dt
             self._meter["speed"] = (

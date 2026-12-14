@@ -952,9 +952,10 @@ class TelegramUploader:
             anchor_msg = self._sent_msg
             total_candidates = len(ordered_files)
             can_parallel_stage = (
-                bool(Config.LEECH_LOG_CHAT)
+                bool(Config.LEECH_LOG_CHAT or self._listener.up_dest or getattr(self._listener, "leech_dests", None))
                 and total_candidates > 1
                 and not self._media_group
+                and not seq_enabled
             )
             if can_parallel_stage:
                 valid_jobs = []
@@ -994,7 +995,8 @@ class TelegramUploader:
                     + (1 if TgClient.user else 0)
                     + 1
                 )
-                ul_sem = Semaphore(min(10, max(3, pool_sz)))
+                _cfg_threads = int(getattr(Config, 'HYPER_THREADS', 0) or 0)
+                ul_sem = Semaphore(_cfg_threads if _cfg_threads > 0 else min(16, max(4, pool_sz * 2)))
 
                 async def _run_parallel_job(pos, dirpath, file_, f_path, part_user_session, s_idx):
                     async with ul_sem:

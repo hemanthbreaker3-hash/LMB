@@ -322,6 +322,8 @@ class TgClient:
                 1, int(os.environ.get("CBGRAM_MAX_CONCURRENT", "1024"))
             ),
             "workers": max(16, int(os.environ.get("CBGRAM_WORKERS", "256"))),
+            "upload_workers": max(16, int(os.environ.get("CBGRAM_UPLOAD_WORKERS", "64"))),
+            "download_workers": max(16, int(os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "64"))),
             "sleep_threshold": kwargs.get("sleep_threshold", 30),
             "skip_updates": False,
             "auto_no_updates": True,
