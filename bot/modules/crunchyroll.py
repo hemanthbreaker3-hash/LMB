@@ -30,6 +30,8 @@ from ..helper.mirror_leech_utils.download_utils.crunchyroll_download import (
     cr_seasons_of,
     lang_name,
     mpd_h,
+    resolve_crunchyroll_cookie_file,
+    resolve_crunchyroll_credentials,
 )
 from ..helper.telegram_helper.button_build import ButtonMaker
 from ..helper.telegram_helper.filters import CustomFilters
@@ -248,8 +250,16 @@ class Crunchyroll(TaskListener):
 
         if not raw_query:
             missing, wvd = check_crunchyroll_env()
+            ck_file = resolve_crunchyroll_cookie_file(self.user_id)
+            ck_creds = resolve_crunchyroll_credentials(self.user_id)
+            ck_status = (
+                "Configured ✅ (Cookie Settings)"
+                if ck_file
+                else ("Login Configured ✅ (Cookie Settings)" if ck_creds else "Not Set ⚠️ (Use /cookiesettings)")
+            )
             env_lines = [
-                f"• <b>Widevine CDM:</b> {'<code>' + escape(wvd) + '</code>' if wvd else 'Missing (<code>LastPerson07/LastPerson07.wvd</code>)'}",
+                f"• <b>Cookie Settings:</b> {ck_status}",
+                f"• <b>Widevine CDM:</b> {'<code>' + escape(wvd) + '</code>' if wvd else 'Not set (yt-dlp fallback active)'}",
                 f"• <b>Missing tools:</b> {', '.join(missing) if missing else 'None (Ready)'}",
             ]
             usage_msg = COMMAND_USAGE.get("cr", [None])[0] or (
@@ -298,6 +308,11 @@ class Crunchyroll(TaskListener):
         try:
             session, token = await sync_to_async(cr_login, self.user_id)
         except Exception as e:
+            if is_url(raw_query) and is_crunchyroll_link(raw_query):
+                LOGGER.info(f"Crunchyroll cr_login skipped/failed ({e}); using yt-dlp with Cookie Settings")
+                helper = CrunchyrollHelper(self)
+                await helper.add_download_url(path, raw_query, opts)
+                return
             await send_message(self.message, f"{self.tag} {escape(str(e))}")
             return
 

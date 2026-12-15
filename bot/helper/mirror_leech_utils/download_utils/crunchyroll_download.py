@@ -13,7 +13,7 @@ from secrets import token_urlsafe
 from .... import LOGGER, task_dict, task_dict_lock, user_data
 from ....core.config_manager import Config
 from ...ext_utils.bot_utils import async_to_sync, sync_to_async
-from ...ext_utils.cookie_utils import social_cookie_path
+from ...ext_utils.cookie_utils import ensure_cookie_file, social_cookie_path
 from ...ext_utils.task_manager import check_running_tasks, stop_duplicate_check
 from ...mirror_leech_utils.status_utils.crunchyroll_status import CrunchyrollStatus
 from ...mirror_leech_utils.status_utils.queue_status import QueueStatus
@@ -203,19 +203,42 @@ def read_cookies(path):
     return jar
 
 
-def _resolve_cookie_and_token_paths(user_id):
+def resolve_crunchyroll_cookie_file(user_id=None):
     root = os.getcwd()
-    user_cookie = social_cookie_path(user_id, "crunchyroll") if user_id else ""
     udict = user_data.get(user_id, {}) if user_id else {}
-    legacy_cookie = udict.get("USER_COOKIE_FILE", "")
     cookie_candidates = [
-        user_cookie,
-        legacy_cookie,
+        social_cookie_path(user_id, "crunchyroll") if user_id else "",
+        social_cookie_path(user_id, "generic") if user_id else "",
+        udict.get("USER_COOKIE_FILE", ""),
         os.path.join(root, "LastPerson07", "cookies.txt"),
         os.path.join(root, "cr_cookies.txt"),
         os.path.join(root, "cookies.txt"),
     ]
-    cookie_path = next((p for p in cookie_candidates if p and os.path.isfile(p)), None)
+    for cand in cookie_candidates:
+        if cand and os.path.isfile(cand):
+            report = ensure_cookie_file(cand)
+            resolved = report.get("path", cand) if report else cand
+            if resolved and os.path.isfile(resolved):
+                return resolved
+    return None
+
+
+def resolve_crunchyroll_credentials(user_id=None):
+    if not user_id:
+        return None
+    udict = user_data.get(user_id, {})
+    creds = udict.get("SOCIAL_LOGIN", {})
+    if isinstance(creds, dict):
+        cr_creds = creds.get("crunchyroll")
+        if isinstance(cr_creds, dict) and cr_creds.get("username") and cr_creds.get("password"):
+            return cr_creds
+    return None
+
+
+def _resolve_cookie_and_token_paths(user_id):
+    root = os.getcwd()
+    udict = user_data.get(user_id, {}) if user_id else {}
+    cookie_path = resolve_crunchyroll_cookie_file(user_id)
     if user_id:
         os.makedirs(os.path.join(root, "cookies", str(user_id)), exist_ok=True)
         token_cache = os.path.join(root, "cookies", str(user_id), ".cr_token.json")
@@ -231,20 +254,23 @@ def _resolve_cookie_and_token_paths(user_id):
 
 def check_crunchyroll_env():
     missing = []
-    if cf_requests is None:
-        missing.append("curl_cffi (pip)")
-    if Cdm is None or Device is None or PSSH is None:
-        missing.append("pywidevine (pip)")
     if not find_tool("yt-dlp"):
         missing.append("yt-dlp")
     if not find_tool("ffmpeg"):
         missing.append("ffmpeg")
-    if not ensure_mp4decrypt():
-        missing.append("mp4decrypt (Bento4)")
     wvd = find_wvd_file()
-    if not wvd:
-        missing.append("Widevine CDM (.wvd) at LastPerson07/LastPerson07.wvd")
     return missing, wvd
+
+
+def has_widevine_pipeline():
+    return (
+        cf_requests is not None
+        and Cdm is not None
+        and Device is not None
+        and PSSH is not None
+        and bool(ensure_mp4decrypt())
+        and bool(find_wvd_file())
+    )
 
 
 def cr_login(user_id=None, force=False):
@@ -625,6 +651,9 @@ class CrunchyrollHelper:
             "-o",
             dest,
         ]
+        cookie_file = resolve_crunchyroll_cookie_file(getattr(self._listener, "user_id", None))
+        if cookie_file:
+            cmd += ["--cookies", cookie_file]
         for k, v in headers.items():
             cmd += ["--add-header", f"{k}:{v}"]
         cmd.append(url)
@@ -849,6 +878,13 @@ class CrunchyrollHelper:
         self._live_token = stream["token"]
         self._live_ep = active
 
+        if not wvd_path or not mp4decrypt_bin or Cdm is None or Device is None or PSSH is None:
+            cr_release_stream(session, token, active, stream["token"])
+            self._live_token = None
+            self._live_ep = None
+            ep_url = f"{CR}/watch/{active}"
+            return self._download_via_ytdlp(ytdlp_bin, ffmpeg_bin, ep_url, out_dir, opts, stem=stem)
+
         try:
             videos, audios, pssh = cr_read_mpd(session, stream["mpd"], mpd_h(token))
             if not pssh:
@@ -933,6 +969,171 @@ class CrunchyrollHelper:
         )
         self._wipe()
         return final
+
+    def _download_via_ytdlp(self, ytdlp_bin, ffmpeg_bin, url, out_dir, opts, stem=None):
+        if self._listener.is_cancelled:
+            raise RuntimeError("Cancelled by user")
+        os.makedirs(out_dir, exist_ok=True)
+        self.stage = "yt-dlp · Downloading"
+
+        cookie_file = resolve_crunchyroll_cookie_file(getattr(self._listener, "user_id", None))
+        creds = resolve_crunchyroll_credentials(getattr(self._listener, "user_id", None))
+
+        q_str = str(opts.get("quality") or getattr(Config, "CRUNCHYROLL_QUALITY", "best") or "best").lower().strip()
+        m_q = re.match(r"(\d+)p?$", q_str)
+        fmt = f"bestvideo[height<={m_q.group(1)}]+bestaudio/best[height<={m_q.group(1)}]/best" if m_q else "bestvideo+bestaudio/best"
+
+        subs_opt = str(opts.get("subs") or getattr(Config, "CRUNCHYROLL_SUBS", "en-US") or "en-US").strip()
+        include_subs = subs_opt.lower() not in ("none", "no", "off", "false")
+        sub_lang = "all" if subs_opt.lower() in ("all", "a") else subs_opt
+
+        out_tmpl = (
+            os.path.join(out_dir, f"{stem}.%(ext)s")
+            if stem
+            else os.path.join(out_dir, "%(series,title)s.S%(season_number|0)02dE%(episode_number|0)02d.%(title)s.%(ext)s")
+        )
+
+        cmd = [
+            ytdlp_bin,
+            "--ffmpeg-location", ffmpeg_bin,
+            "--merge-output-format", "mkv",
+            "-f", fmt,
+            "--no-check-certificates",
+            "--restrict-filenames",
+            "--newline",
+            "--progress",
+            "--extractor-args", "crunchyroll:lang=en",
+            "-o", out_tmpl,
+        ]
+        if cookie_file:
+            cmd += ["--cookies", cookie_file]
+        elif creds:
+            cmd += ["--username", creds["username"], "--password", creds["password"]]
+
+        if include_subs:
+            cmd += ["--write-sub", "--embed-subs", "--sub-lang", sub_lang]
+        else:
+            cmd.append("--skip-download-subs")
+
+        ep_range = str(opts.get("episodes") or "").strip()
+        if ep_range and ep_range.lower() not in ("all", "a"):
+            cmd += ["--playlist-items", ep_range]
+
+        cmd.append(url)
+
+        self._last_check_time = time.time()
+        self._last_check_bytes = 0
+        self.downloaded_bytes = 0
+        self.total_bytes = 0
+        self.progress = 0.0
+        self.download_speed = 0
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            errors="replace",
+        )
+        self._active_proc = proc
+        err_tail = []
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                if self._listener.is_cancelled:
+                    with suppress(Exception):
+                        proc.terminate()
+                    break
+                sline = line.strip()
+                if sline:
+                    err_tail = (err_tail + [sline])[-8:]
+                hit = PROGRESS_RE.search(line)
+                if hit:
+                    pct = float(hit.group(1))
+                    size_val = float(hit.group(2))
+                    unit = hit.group(3).upper()
+                    total_b = int(size_val * UNIT_MULT.get(unit, 1))
+                    dl_b = int(total_b * (pct / 100.0))
+                    now = time.time()
+                    elapsed = now - self._last_check_time
+                    if elapsed >= 0.5:
+                        self.download_speed = max(0, (dl_b - self._last_check_bytes) / elapsed)
+                        self._last_check_time = now
+                        self._last_check_bytes = dl_b
+                    self.total_bytes = total_b
+                    self.downloaded_bytes = dl_b
+                    self.progress = pct
+            proc.wait()
+        finally:
+            self._active_proc = None
+
+        if self._listener.is_cancelled:
+            raise RuntimeError("Cancelled by user")
+        if proc.returncode:
+            detail = " | ".join(err_tail[-3:])
+            raise RuntimeError(f"yt-dlp Crunchyroll download failed: {detail}")
+
+        if stem:
+            for ext in ("mkv", "mp4", "webm"):
+                cand = os.path.join(out_dir, f"{stem}.{ext}")
+                if os.path.isfile(cand):
+                    return cand
+        files = [
+            os.path.join(out_dir, fn)
+            for fn in sorted(os.listdir(out_dir))
+            if os.path.isfile(os.path.join(out_dir, fn)) and not fn.endswith(".part")
+        ]
+        return files[-1] if files else None
+
+    def _run_url_sync(self, path, url, opts):
+        try:
+            ytdlp_bin = find_tool("yt-dlp")
+            ffmpeg_bin = find_tool("ffmpeg")
+            if not ytdlp_bin or not ffmpeg_bin:
+                raise RuntimeError("yt-dlp and ffmpeg are required for Crunchyroll downloads.")
+            self._download_via_ytdlp(ytdlp_bin, ffmpeg_bin, url, path, opts)
+            files = [
+                os.path.join(dp, fn)
+                for dp, _, fns in os.walk(path)
+                for fn in fns
+                if not fn.endswith(".part")
+            ]
+            if self._listener.is_cancelled:
+                return
+            if not files:
+                self._on_download_error("No Crunchyroll media downloaded. Check your cookies in /cookiesettings.")
+                return
+            self._listener.size = sum(os.path.getsize(f) for f in files)
+            if len(files) == 1 and not self._listener.name:
+                self._listener.name = os.path.basename(files[0])
+            elif not self._listener.name:
+                self._listener.name = "Crunchyroll"
+            async_to_sync(self._listener.on_download_complete)
+        except Exception as e:
+            self._wipe()
+            if not self._listener.is_cancelled:
+                self._on_download_error(e)
+
+    async def add_download_url(self, path, url, opts=None):
+        opts = opts or {}
+        if not self._listener.name:
+            self._listener.name = "Crunchyroll"
+        add_to_queue, event = await check_running_tasks(self._listener)
+        if add_to_queue:
+            async with task_dict_lock:
+                task_dict[self._listener.mid] = QueueStatus(self._listener, self._gid, "dl")
+            await self._listener.on_download_start()
+            if self._listener.multi <= 1:
+                await send_status_message(self._listener.message)
+            await event.wait()
+            if self._listener.is_cancelled:
+                return
+        async with task_dict_lock:
+            task_dict[self._listener.mid] = CrunchyrollStatus(self._listener, self, self._gid)
+        await self._listener.on_download_start()
+        if self._listener.multi <= 1:
+            await send_status_message(self._listener.message)
+        await sync_to_async(self._run_url_sync, path, url, opts)
 
     def _run_sync(self, path, episodes, opts, images=None):
         try:
