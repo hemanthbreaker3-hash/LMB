@@ -13,7 +13,7 @@ from secrets import token_urlsafe
 from .... import LOGGER, task_dict, task_dict_lock, user_data
 from ....core.config_manager import Config
 from ...ext_utils.bot_utils import async_to_sync, sync_to_async
-from ...ext_utils.cookie_utils import ensure_cookie_file, social_cookie_path
+from ...ext_utils.cookie_utils import ensure_cookie_file, restore_social_cookie_from_data, social_cookie_path
 from ...ext_utils.task_manager import check_running_tasks, stop_duplicate_check
 from ...mirror_leech_utils.status_utils.crunchyroll_status import CrunchyrollStatus
 from ...mirror_leech_utils.status_utils.queue_status import QueueStatus
@@ -206,6 +206,9 @@ def read_cookies(path):
 def resolve_crunchyroll_cookie_file(user_id=None):
     root = os.getcwd()
     udict = user_data.get(user_id, {}) if user_id else {}
+    if user_id:
+        restore_social_cookie_from_data(user_id, "crunchyroll", udict)
+        restore_social_cookie_from_data(user_id, "generic", udict)
     cookie_candidates = [
         social_cookie_path(user_id, "crunchyroll") if user_id else "",
         social_cookie_path(user_id, "generic") if user_id else "",

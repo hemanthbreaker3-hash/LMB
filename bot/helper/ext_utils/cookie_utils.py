@@ -348,10 +348,35 @@ def add_youtube_cookie_error_hint(error, url, cookie_file=None):
     return message + advice
 
 
+def restore_social_cookie_from_data(user_id, platform, user_dict=None):
+    """Restore a user's cookie file from MongoDB SOCIAL_COOKIE_DATA if missing on disk."""
+    import os
+    path = social_cookie_path(user_id, platform)
+    if ospath.isfile(path):
+        return path
+    user_dict = user_dict or {}
+    cdata = user_dict.get("SOCIAL_COOKIE_DATA", {})
+    if isinstance(cdata, dict):
+        raw = cdata.get(platform, "")
+        if raw and str(raw).strip():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(str(raw))
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+            return path
+    return None
+
+
 def get_social_cookie_file(user_id, url, user_dict=None):
     """Prefer a platform-specific cookie, then generic, then the legacy user cookie."""
     user_dict = user_dict or {}
     platform = get_social_platform(url)
+    if platform != "youtube":
+        restore_social_cookie_from_data(user_id, platform, user_dict)
+    restore_social_cookie_from_data(user_id, "generic", user_dict)
     candidates = []
     if platform != "youtube":
         candidates.append(social_cookie_path(user_id, platform))

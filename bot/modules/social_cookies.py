@@ -132,23 +132,31 @@ async def _wait_for_cookie(client, query, user_id, platform):
             await send_message(msg, "❌ Please send a Netscape cookies.txt or browser cookies.json file.")
             return
 
+        import os, shutil
         path = social_cookie_path(user_id, platform)
+        abs_path = os.path.abspath(path)
+        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
         try:
-            await msg.download(file_name=path)
-            report = normalize_cookie_file(path)
+            dl_res = await msg.download(file_name=abs_path)
+            if dl_res and os.path.isfile(dl_res) and os.path.abspath(dl_res) != abs_path:
+                shutil.move(dl_res, abs_path)
+            if not os.path.isfile(abs_path):
+                raise FileNotFoundError(f"Downloaded cookie file missing at {path}")
+            os.chmod(abs_path, 0o600)
+            report = normalize_cookie_file(abs_path)
             if report.get("error") or not report.get("total"):
                 with suppress(Exception):
-                    import os
-                    os.remove(path)
+                    os.remove(abs_path)
                 await send_message(
                     msg,
                     "❌ Cookies were not saved.\n"
                     f"{describe_cookie_report(report)}"
                 )
             else:
+                effective_path = report.get("path", abs_path)
                 cookie_txt = ""
                 with suppress(Exception):
-                    with open(path, "r", encoding="utf-8", errors="ignore") as _cf:
+                    with open(effective_path, "r", encoding="utf-8", errors="ignore") as _cf:
                         cookie_txt = _cf.read()
                 update_user_ldata(user_id, "SOCIAL_COOKIE_FILES", {
                     **user_data.get(user_id, {}).get("SOCIAL_COOKIE_FILES", {}),
@@ -370,13 +378,17 @@ async def social_cookie_callback(client, query):
         await _render(query.message, user_id)
         return
     if len(data) >= 3 and data[2] == "remove":
+        import os
         path = social_cookie_path(user_id, platform)
-        with suppress(Exception):
-            import os
-            os.remove(path)
+        for p_rm in (path, f"{path}.yt-dlp.txt"):
+            with suppress(Exception):
+                os.remove(p_rm)
         d = user_data.get(user_id, {}).get("SOCIAL_COOKIE_FILES", {})
         if isinstance(d, dict):
             d.pop(platform, None)
+        dd = user_data.get(user_id, {}).get("SOCIAL_COOKIE_DATA", {})
+        if isinstance(dd, dict):
+            dd.pop(platform, None)
         await database.update_user_data(user_id)
         await _render(query.message, user_id)
         return
