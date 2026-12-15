@@ -2032,7 +2032,7 @@ class TaskConfig:
             if not new_name or new_name == name:
                 return None
             # Avoid illegal path characters on all platforms.
-            new_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", new_name).strip(" .")
+            new_name = re.sub(r"\s+", " ", re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", new_name)).strip(" .")
             if not new_name:
                 return None
             return new_name

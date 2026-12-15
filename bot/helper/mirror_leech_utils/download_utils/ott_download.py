@@ -185,7 +185,7 @@ class OTTHelper:
                         if title and not self._listener.name:
                             self._listener.name = title
                         opts_fb = self._build_ydl_opts(out_dir, quality, cookie_file)
-                        safe_title = re.sub(r'[\\/:*?"<>|]', "_", title)
+                        safe_title = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|]', " ", title)).strip(" .")
                         opts_fb["outtmpl"] = os.path.join(out_dir, f"{safe_title}.%(ext)s")
                         with YoutubeDL(opts_fb) as ydl:
                             ydl.download([stream_url])

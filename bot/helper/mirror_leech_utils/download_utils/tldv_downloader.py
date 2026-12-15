@@ -174,11 +174,9 @@ class TldvDownloader:
             if created_at:
                 date_match = re.match(r"^(\d{4}-\d{2}-\d{2})", created_at)
                 if date_match:
-                    date_str = date_match.group(1) + "_"
+                    date_str = date_match.group(1) + " "
 
-            safe_name = re.sub(r'[\\/*?:"<>|]', "", meeting_name).replace(
-                " ", "_"
-            )
+            safe_name = re.sub(r"\s+", " ", re.sub(r'[\\/*?:"<>|]', " ", meeting_name)).strip(" .")
             self.name = f"{date_str}{safe_name}.mp4"
             self.listener.name = self.name
 

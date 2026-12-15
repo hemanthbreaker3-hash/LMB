@@ -223,6 +223,14 @@ def resolve_crunchyroll_cookie_file(user_id=None):
             resolved = report.get("path", cand) if report else cand
             if resolved and os.path.isfile(resolved):
                 return resolved
+    etp_rt = str(udict.get("CRUNCHYROLL_ETP_RT") or getattr(Config, "CRUNCHYROLL_ETP_RT", "") or "").strip()
+    if etp_rt and user_id:
+        etp_path = social_cookie_path(user_id, "crunchyroll")
+        os.makedirs(os.path.dirname(etp_path), exist_ok=True)
+        with open(etp_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("# Netscape HTTP Cookie File\n")
+            fh.write(f".crunchyroll.com\tTRUE\t/\tTRUE\t0\tetp_rt\t{etp_rt}\n")
+        return etp_path
     return None
 
 
@@ -986,7 +994,7 @@ class CrunchyrollHelper:
         m_q = re.match(r"(\d+)p?$", q_str)
         fmt = f"bestvideo[height<={m_q.group(1)}]+bestaudio/best[height<={m_q.group(1)}]/best" if m_q else "bestvideo+bestaudio/best"
 
-        subs_opt = str(opts.get("subs") or getattr(Config, "CRUNCHYROLL_SUBS", "en-US") or "en-US").strip()
+        subs_opt = str(opts.get("subs") or getattr(Config, "CRUNCHYROLL_SUBS", "en,en-US,en-GB") or "en,en-US,en-GB").strip()
         include_subs = subs_opt.lower() not in ("none", "no", "off", "false")
         sub_lang = "all" if subs_opt.lower() in ("all", "a") else subs_opt
 
@@ -1002,7 +1010,6 @@ class CrunchyrollHelper:
             "--merge-output-format", "mkv",
             "-f", fmt,
             "--no-check-certificates",
-            "--restrict-filenames",
             "--newline",
             "--progress",
             "--extractor-args", "crunchyroll:lang=en",

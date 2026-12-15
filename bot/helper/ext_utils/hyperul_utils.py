@@ -460,7 +460,14 @@ class HypertgUpload(HypertgTransfer):
                     for k in ("duration", "width", "height", "performer", "title", "video_cover"):
                         doc_kwargs.pop(k, None)
                     if media_path:
+                        doc_name = self._cap_send_name(ospath.basename(media_path), 240)
                         doc_kwargs["document"] = media_path
+                        doc_kwargs.setdefault("file_name", doc_name)
+                        if (
+                            DocumentAttributeFilename is not None
+                            and "attributes" in signature(client.send_document).parameters
+                        ):
+                            doc_kwargs.setdefault("attributes", [DocumentAttributeFilename(file_name=doc_name)])
                         return await self._send_with_retry(client.send_document, **doc_kwargs)
                 raise
         except Exception as err:
@@ -479,7 +486,14 @@ class HypertgUpload(HypertgTransfer):
                 for k in ("duration", "width", "height", "performer", "title", "video_cover", "thumb"):
                     doc_kwargs.pop(k, None)
                 if media_path:
+                    doc_name = self._cap_send_name(ospath.basename(media_path), 240)
                     doc_kwargs["document"] = media_path
+                    doc_kwargs.setdefault("file_name", doc_name)
+                    if (
+                        DocumentAttributeFilename is not None
+                        and "attributes" in signature(client.send_document).parameters
+                    ):
+                        doc_kwargs.setdefault("attributes", [DocumentAttributeFilename(file_name=doc_name)])
                     return await self._send_with_retry(client.send_document, **doc_kwargs)
             raise
 
@@ -732,14 +746,18 @@ class HypertgUpload(HypertgTransfer):
             if thumb and await aiopath.isfile(thumb):
                 kwargs["thumb"] = thumb
 
+        send_name = self._cap_send_name(ospath.basename(file_path), 240)
         if key == "videos":
             kwargs["video"] = file_path
+            if "file_name" in signature(client.send_video).parameters:
+                kwargs["file_name"] = send_name
         elif key == "audios":
             kwargs["audio"] = file_path
+            if "file_name" in signature(client.send_audio).parameters:
+                kwargs["file_name"] = send_name
         elif key == "photos":
             kwargs["photo"] = file_path
         else:
-            send_name = self._cap_send_name(ospath.basename(file_path), 240)
             kwargs["document"] = file_path
             kwargs["file_name"] = send_name
             if (

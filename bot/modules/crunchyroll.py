@@ -170,19 +170,27 @@ class Crunchyroll(TaskListener):
         if args["-etp"]:
             etp_val = str(args["-etp"]).strip()
             update_user_ldata(self.user_id, "CRUNCHYROLL_ETP_RT", etp_val)
+            from ..helper.ext_utils.cookie_utils import social_cookie_path
+            c_path = social_cookie_path(self.user_id, "crunchyroll")
+            os.makedirs(os.path.dirname(c_path), exist_ok=True)
+            c_txt = "# Netscape HTTP Cookie File\n" + f".crunchyroll.com\tTRUE\t/\tTRUE\t0\tetp_rt\t{etp_val}\n"
+            with open(c_path, "w", encoding="utf-8", newline="\n") as _cf:
+                _cf.write(c_txt)
+            update_user_ldata(self.user_id, "SOCIAL_COOKIE_FILES", {
+                **user_data.get(self.user_id, {}).get("SOCIAL_COOKIE_FILES", {}),
+                "crunchyroll": c_path,
+            })
+            update_user_ldata(self.user_id, "SOCIAL_COOKIE_DATA", {
+                **user_data.get(self.user_id, {}).get("SOCIAL_COOKIE_DATA", {}),
+                "crunchyroll": c_txt,
+            })
             if database.db is not None:
                 await database.update_user_data(self.user_id)
-            try:
-                await sync_to_async(cr_login, self.user_id, True)
-                await send_message(
-                    self.message,
-                    f"{self.tag} Crunchyroll <code>etp_rt</code> saved and verified!",
-                )
-            except Exception as e:
-                await send_message(
-                    self.message,
-                    f"{self.tag} Saved <code>etp_rt</code>, but login check failed: <code>{escape(str(e))}</code>",
-                )
+            await send_message(
+                self.message,
+                f"{self.tag} ✅ Crunchyroll <code>etp_rt</code> saved to Cookie Settings (<code>/cookiesettings</code>)!\n"
+                "You can now download with <code>/cr</code> or <code>/crl</code>.",
+            )
             return
 
         if Config.DISABLE_CRUNCHYROLL:
@@ -305,17 +313,6 @@ class Crunchyroll(TaskListener):
         }
         path = f"{DOWNLOAD_DIR}{self.mid}{self.folder_name}"
 
-        try:
-            session, token = await sync_to_async(cr_login, self.user_id)
-        except Exception as e:
-            if is_url(raw_query) and is_crunchyroll_link(raw_query):
-                LOGGER.info(f"Crunchyroll cr_login skipped/failed ({e}); using yt-dlp with Cookie Settings")
-                helper = CrunchyrollHelper(self)
-                await helper.add_download_url(path, raw_query, opts)
-                return
-            await send_message(self.message, f"{self.tag} {escape(str(e))}")
-            return
-
         if is_url(raw_query):
             if not is_crunchyroll_link(raw_query):
                 await send_message(
@@ -323,9 +320,21 @@ class Crunchyroll(TaskListener):
                     f"{self.tag} Only Crunchyroll <code>/series/</code> or <code>/watch/</code> links are supported here.",
                 )
                 return
-            await self._handle_url(session, token, raw_query, path, opts)
-        else:
-            await self._handle_search(session, token, raw_query, path, opts)
+            helper = CrunchyrollHelper(self)
+            await helper.add_download_url(path, raw_query, opts)
+            return
+
+        try:
+            session, token = await sync_to_async(cr_login, self.user_id)
+        except Exception:
+            await send_message(
+                self.message,
+                f"{self.tag} Please paste a direct Crunchyroll URL (e.g. <code>/crl https://www.crunchyroll.com/series/...</code>) "
+                "or upload your full browser <code>cookies.txt</code> in <code>/cookiesettings</code>.",
+            )
+            return
+
+        await self._handle_search(session, token, raw_query, path, opts)
 
     async def _handle_url(self, session, token, url, path, opts):
         try:
