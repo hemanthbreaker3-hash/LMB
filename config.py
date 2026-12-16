@@ -165,7 +165,7 @@ USENET_SERVERS = [{
     "optional": 0, "retention": 0, "send_group": 0, "priority": 0,
 }]
 # Update
-UPSTREAM_REPO = "https://github.com/SilentDemonSD/WZML-X"
+UPSTREAM_REPO = ""
 UPSTREAM_BRANCH = "wzv3"
 # Leech
 #  MiB = 2_097_152_000 bytes  (~2.00 GB)

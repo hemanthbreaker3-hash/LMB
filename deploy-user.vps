@@ -133,7 +133,7 @@ print("Core + IMDb/MediaInfo Python dependency preflight: OK")
 PY_DEPENDENCY_PREFLIGHT
 venv/bin/python -m py_compile config.py
 
-mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/sabnzbd logs
+mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/sabnzbd configs/nzbhydra2 logs
 chmod 700 .sessions 2>/dev/null || true
 
 # Install missing user-local static tools into ~/.local/bin (no sudo required).
@@ -148,7 +148,7 @@ if command -v curl >/dev/null 2>&1; then
     armv7l|armhf) CF_ARCH="arm" ;;
   esac
 
-  if ! command -v cloudflared >/dev/null 2>&1 && [[ -n "$CF_ARCH" ]]; then
+  if [[ -n "$CF_ARCH" ]] && { ! command -v cloudflared >/dev/null 2>&1 || [[ "${AUTO_UPDATE_TOOLS:-1}" == "1" ]]; }; then
     info "Installing user-local cloudflared into $HOME/.local/bin..."
     curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" -o "$HOME/.local/bin/cloudflared" && \
       chmod +x "$HOME/.local/bin/cloudflared" || rm -f "$HOME/.local/bin/cloudflared"

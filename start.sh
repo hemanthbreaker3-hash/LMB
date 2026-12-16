@@ -133,5 +133,9 @@ if [[ -z "$PYTHON" || ! -x "$PYTHON" ]]; then
 fi
 
 export PYTHONUNBUFFERED=1
+if [[ "${AUTO_UPDATE:-0}" =~ ^(1|true|True|TRUE|yes|YES)$ ]] && [[ -f "$APP_DIR/update.py" ]]; then
+  printf 'Running auto-update (update.py)...\n'
+  "$PYTHON" "$APP_DIR/update.py" || printf 'WARN: update.py failed; continuing startup.\n' >&2
+fi
 printf 'Starting LMB with Python: %s\n' "$PYTHON"
 "$PYTHON" -u -m bot "$@"

@@ -12,7 +12,7 @@ die(){ printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; exit 1; }
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 [[ -f docker-compose.yml && -f Dockerfile && -f requirements.txt ]] || die "Run from the LMB project root; docker-compose.yml, Dockerfile, and requirements.txt must exist."
-command -v python3 >/dev/null 2>&1 || die "Python 3 is required to validate and write the environment file."
+# python3 will be verified (and auto-installed in sudo mode if missing) below.
 
 sed -i 's/\r$//' start.sh deploy.vps deploy.sh deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
 chmod +x start.sh deploy.vps deploy.sh deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
@@ -97,15 +97,28 @@ else
     fi
   done
 
-  if ! command -v curl >/dev/null 2>&1; then
+  install_pkg() {
     if command -v apt-get >/dev/null 2>&1; then
       run_root apt-get update -qq
-      run_root apt-get install -y -qq curl ca-certificates
+      run_root apt-get install -y -qq "$@"
     elif command -v dnf >/dev/null 2>&1; then
-      run_root dnf install -y curl ca-certificates
+      run_root dnf install -y "$@"
+    elif command -v yum >/dev/null 2>&1; then
+      run_root yum install -y "$@"
+    elif command -v pacman >/dev/null 2>&1; then
+      run_root pacman -Sy --noconfirm "$@"
+    elif command -v apk >/dev/null 2>&1; then
+      run_root apk add --no-cache "$@"
     else
-      die "curl is missing. Install curl and ca-certificates, then rerun."
+      return 1
     fi
+  }
+
+  if ! command -v curl >/dev/null 2>&1; then
+    install_pkg curl ca-certificates || die "curl is missing. Install curl and ca-certificates, then rerun."
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    install_pkg python3 || die "Python 3 is required and could not be installed automatically."
   fi
 
   if ! command -v docker >/dev/null 2>&1; then
@@ -114,7 +127,17 @@ else
     run_root sh "/tmp/${PROJECT_SLUG}-get-docker.sh" || die "Docker installation failed. If you do not have sudo access, run: export ACCESS=nonroot && ./deploy.vps"
     rm -f "/tmp/${PROJECT_SLUG}-get-docker.sh"
   fi
-  run_root systemctl enable --now docker || die "Docker service could not be started. Check: sudo systemctl status docker --no-pager (or use export ACCESS=nonroot)"
+  if ! docker info >/dev/null 2>&1 && ! run_root docker info >/dev/null 2>&1; then
+    if command -v systemctl >/dev/null 2>&1; then
+      run_root systemctl enable --now docker 2>/dev/null || true
+    fi
+    if ! run_root docker info >/dev/null 2>&1 && command -v service >/dev/null 2>&1; then
+      run_root service docker start 2>/dev/null || true
+    fi
+    if ! run_root docker info >/dev/null 2>&1 && command -v rc-service >/dev/null 2>&1; then
+      run_root rc-service docker start 2>/dev/null || true
+    fi
+  fi
 
   DOCKER=(docker)
   if ! docker info >/dev/null 2>&1; then
@@ -142,24 +165,30 @@ else
   fi
 fi
 
+command -v python3 >/dev/null 2>&1 || die "Python 3 is required to validate and write the environment file."
+
 # Persistent host directories mounted into the container.
 mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/sabnzbd configs/nzbhydra2 logs
 chmod 700 .sessions 2>/dev/null || true
+chmod 777 configs/nzbhydra2 2>/dev/null || true
 [[ -f config.py ]] || printf '# LMB config (environment variables in .env take precedence)\n' > config.py
 
 # Detect current project's own running web port (if any) so re-deploys keep their port,
 # while a second deployment on the same VPS automatically picks a free port if 8080 is taken.
 OWN_WEB_PORT="$("${DOCKER[@]}" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=lmb" --format '{{.Ports}}' 2>/dev/null | sed -nE 's/.*:([0-9]+)->.*/\1/p' | head -n 1 || true)"
+OWN_HYDRA_PORT="$("${DOCKER[@]}" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=nzbhydra2" --format '{{.Ports}}' 2>/dev/null | sed -nE 's/.*:([0-9]+)->.*/\1/p' | head -n 1 || true)"
 EXPLICIT_PORT_SET="0"
+EXPLICIT_HYDRA_PORT_SET="0"
 if [[ -z "${PORT:-}" && -n "${port:-}" ]]; then export PORT="$port"; fi
 if [[ -n "${BASE_URL_PORT:-}" || -n "${PORT:-}" ]]; then EXPLICIT_PORT_SET="1"; fi
+if [[ -n "${HYDRA_PORT:-}" ]]; then EXPLICIT_HYDRA_PORT_SET="1"; fi
 
 # Normalize lowercase cmd_suffix if exported.
 if [[ -z "${CMD_SUFFIX:-}" && -n "${cmd_suffix:-}" ]]; then
   export CMD_SUFFIX="$cmd_suffix"
 fi
 
-OWN_WEB_PORT="$OWN_WEB_PORT" EXPLICIT_PORT_SET="$EXPLICIT_PORT_SET" python3 - <<'PY'
+OWN_WEB_PORT="$OWN_WEB_PORT" EXPLICIT_PORT_SET="$EXPLICIT_PORT_SET" OWN_HYDRA_PORT="$OWN_HYDRA_PORT" EXPLICIT_HYDRA_PORT_SET="$EXPLICIT_HYDRA_PORT_SET" python3 - <<'PY'
 import json, os, pathlib, re, runpy, socket
 
 p = pathlib.Path('.env')
@@ -270,6 +299,20 @@ if not explicit_port and str(desired_port) != own_port and port_in_use(desired_p
     desired_port = candidate
 values['BASE_URL_PORT'] = str(desired_port)
 
+own_hydra = os.environ.get('OWN_HYDRA_PORT', '').strip()
+explicit_hydra = os.environ.get('EXPLICIT_HYDRA_PORT_SET', '0') == '1'
+try:
+    desired_hydra = int(str(values.get('HYDRA_PORT') or '5076').strip())
+except ValueError:
+    desired_hydra = 5076
+if not explicit_hydra and str(desired_hydra) != own_hydra and port_in_use(desired_hydra):
+    hc = desired_hydra + 1
+    while hc < 5200 and port_in_use(hc) and str(hc) != own_hydra:
+        hc += 1
+    print(f"[INFO] Port {desired_hydra} is already in use; assigning HYDRA_PORT={hc} for NZBHydra2.")
+    desired_hydra = hc
+values['HYDRA_PORT'] = str(desired_hydra)
+
 lines = ['# Generated by deploy.vps (LMB); contains secrets. Do not commit or share.']
 for key in sorted(values):
     val = str(values[key])
@@ -306,14 +349,20 @@ PY
 
 info "Validating Docker Compose configuration (project=${COMPOSE_PROJECT_NAME})..."
 "${COMPOSE[@]}" config --quiet || die "Compose configuration is invalid. Check .env and docker-compose.yml."
-info "Building and starting LMB container..."
-"${COMPOSE[@]}" build
+info "Preparing 100% fresh build and recreating containers (CACHE_BUST)..."
+"${COMPOSE[@]}" down --remove-orphans 2>/dev/null || true
+CACHE_BUST_VAL="$(date +%s)"
+if [[ "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
+  "${COMPOSE[@]}" build --no-cache --build-arg "CACHE_BUST=${CACHE_BUST_VAL}"
+else
+  "${COMPOSE[@]}" build --build-arg "CACHE_BUST=${CACHE_BUST_VAL}"
+fi
 if ! "${COMPOSE[@]}" run --rm --no-deps --entrypoint "" lmb test -x /usr/bin/aria2c >/dev/null 2>&1; then
   warn "Cached image is missing /usr/bin/aria2c; forcing clean rebuild (--no-cache)..."
-  "${COMPOSE[@]}" build --no-cache
+  "${COMPOSE[@]}" build --no-cache --build-arg "CACHE_BUST=${CACHE_BUST_VAL}"
 fi
 # Start NZBHydra2 sidecar and auto-configure HYDRA_IP / HYDRA_API_KEY if not already set.
-"${COMPOSE[@]}" up -d --no-deps nzbhydra2 2>/dev/null || true
+"${COMPOSE[@]}" up -d --no-deps --force-recreate nzbhydra2 2>/dev/null || true
 for _ in $(seq 1 20); do
   [[ -s configs/nzbhydra2/nzbhydra.yml ]] && break
   sleep 1
@@ -410,7 +459,7 @@ fi
 info "Waiting up to 120s for LMB bot inside container (${COMPOSE_PROJECT_NAME}) to finish startup..."
 sleep 4
 for _ in $(seq 1 58); do
-  if ! "${COMPOSE[@]}" ps --status running 2>/dev/null | grep -q "lmb" || \
+  if ! "${DOCKER[@]}" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=lmb" --filter "status=running" --format "{{.ID}}" 2>/dev/null | grep -q . || \
      ! "${COMPOSE[@]}" exec -T lmb pgrep -f 'python.*-m bot' >/dev/null 2>&1; then
     break
   fi
@@ -425,7 +474,7 @@ for _ in $(seq 1 58); do
   sleep 2
 done
 
-if "${COMPOSE[@]}" ps --status running 2>/dev/null | grep -q "lmb" && \
+if "${DOCKER[@]}" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=lmb" --filter "status=running" --format "{{.ID}}" 2>/dev/null | grep -q . && \
    "${COMPOSE[@]}" exec -T lmb pgrep -f 'python.*-m bot' >/dev/null 2>&1; then
   warn "LMB container is running, but startup banner not seen yet. Recent logs:"
   "${COMPOSE[@]}" logs --tail=40 lmb || true

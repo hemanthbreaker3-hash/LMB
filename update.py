@@ -1,12 +1,16 @@
 from asyncio import run
 from hashlib import sha256
 from importlib import import_module
+import json
 from logging import ERROR, INFO, FileHandler, StreamHandler, basicConfig, getLogger
 from os import environ, path, remove
 from os.path import isdir
-from shutil import rmtree
+from pathlib import Path
+import re
+from shutil import rmtree, which
 from subprocess import call as scall
 from subprocess import run as srun
+from sys import executable as py_exe
 from sys import exit
 
 getLogger("pymongo").setLevel(ERROR)
@@ -35,7 +39,7 @@ def _get_version():
 
 def _setup_logging():
     if path.exists("log.txt"):
-        with open("log.txt", "w"):
+        with open("log.txt", "w", encoding="utf-8"):
             pass
     if path.exists("rlog.txt"):
         remove("rlog.txt")
@@ -47,6 +51,34 @@ def _setup_logging():
     )
 
 
+def _read_dotenv(env_path=Path(".env")):
+    if not env_path.exists():
+        return {}
+    result = {}
+    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            if value[0] == '"':
+                try:
+                    value = json.loads(value)
+                except Exception:
+                    value = value[1:-1]
+            else:
+                value = value[1:-1]
+        result[key] = str(value)
+    return result
+
+
 def _load_config():
     try:
         settings = import_module("config")
@@ -56,9 +88,22 @@ def _load_config():
             if not key.startswith("__")
         }
     except ModuleNotFoundError:
-        _LOGGER.info("Config.py file is not Added! Checking ENVs..")
+        _LOGGER.info("Config.py file is not Added! Checking .env and ENVs..")
         config_file = {}
-    env_updates = {key: environ[key].strip() for key in _VAR_LIST if key in environ}
+    except Exception as e:
+        _LOGGER.warning(f"Failed to import config.py ({e}); falling back to .env and ENVs")
+        config_file = {}
+
+    dotenv_vals = _read_dotenv()
+    for key, val in dotenv_vals.items():
+        if val.strip() != "" or key == "CMD_SUFFIX":
+            config_file[key] = val.strip()
+
+    env_updates = {
+        key: environ[key].strip()
+        for key in _VAR_LIST
+        if key in environ and environ[key].strip() != ""
+    }
     if env_updates:
         _LOGGER.info("Config data is updated with ENVs!")
         config_file.update(env_updates)
@@ -70,15 +115,25 @@ def _db_partition_id(bot_id):
     return f"p_{raw[:24]}"
 
 
+def _pip_install(args, env=None):
+    merged_env = dict(environ)
+    merged_env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
+    if env:
+        merged_env.update(env)
+    if which("uv"):
+        res = srun(f'uv pip --python "{py_exe}" {args}', shell=True, env=merged_env)
+        if res.returncode == 0:
+            return 0
+        _LOGGER.warning("uv pip command failed; falling back to python -m pip")
+    return srun(f'"{py_exe}" -m pip {args}', shell=True, env=merged_env).returncode
+
+
 async def _fetch_db_config(database_url, db_part, collection="config"):
-    pip_cmd = "pip"
-    if srun(["which", "uv"], capture_output=True).returncode == 0:
-        pip_cmd = "uv pip"
     try:
         from pymongo import AsyncMongoClient
         from pymongo.server_api import ServerApi
     except ImportError:
-        scall(f"{pip_cmd} install pymongo", shell=True)
+        _pip_install("install -U pymongo")
         from pymongo import AsyncMongoClient
         from pymongo.server_api import ServerApi
     conn = AsyncMongoClient(database_url, server_api=ServerApi("1"))
@@ -94,7 +149,7 @@ async def _fetch_db_config(database_url, db_part, collection="config"):
 
 
 def _fetch_config_from_db(config_file, db_part):
-    database_url = config_file.get("DATABASE_URL", "").strip()
+    database_url = str(config_file.get("DATABASE_URL", "") or "").strip()
     if not database_url:
         return
 
@@ -104,7 +159,7 @@ def _fetch_config_from_db(config_file, db_part):
         return
 
     old_config = run(_fetch_db_config(database_url, db_part, collection="deployConfig"))
-    env_keys = {k: config_file[k] for k in _VAR_LIST if k in environ}
+    env_keys = {k: config_file[k] for k in _VAR_LIST if k in environ and environ[k].strip()}
 
     if old_config is not None and old_config != config_file:
         merged = dict(db_config)
@@ -135,6 +190,21 @@ def _run_update(upstream_repo, upstream_branch, version):
     if not upstream_repo:
         _LOGGER.info("No UPSTREAM_REPO set, skipping git update")
         return
+    if not which("git"):
+        _LOGGER.warning("git is not installed; skipping git update")
+        return
+
+    srun(["git", "config", "--global", "--add", "safe.directory", "*"], capture_output=True)
+    lock_file = Path(".git/index.lock")
+    if lock_file.exists():
+        try:
+            lock_file.unlink()
+        except Exception:
+            pass
+
+    cfg_backup = Path("config.py").read_bytes() if Path("config.py").exists() else None
+    env_backup = Path(".env").read_bytes() if Path(".env").exists() else None
+
     if path.exists(".git"):
         git_cmds = [
             ["git", "remote", "set-url", "origin", upstream_repo],
@@ -158,30 +228,36 @@ def _run_update(upstream_repo, upstream_branch, version):
             ["git", "fetch", "origin", "-q"],
             ["git", "reset", "--hard", f"origin/{upstream_branch}", "-q"],
         ]
+
+    result = None
     for cmd in git_cmds:
         result = srun(cmd)
         if result.returncode != 0:
             break
-    display_repo = "/".join(upstream_repo.split("/")[-2:])
+
+    if cfg_backup is not None and not Path("config.py").exists():
+        Path("config.py").write_bytes(cfg_backup)
+    if env_backup is not None and not Path(".env").exists():
+        Path(".env").write_bytes(env_backup)
+
+    display_repo = "/".join(upstream_repo.rstrip("/").split("/")[-2:])
     if result and result.returncode == 0:
         _LOGGER.info("Successfully updated with Latest Updates!")
     else:
-        _LOGGER.error("Something went Wrong! Recheck your details or Ask Support!")
+        _LOGGER.error("Something went Wrong! Recheck your UPSTREAM_REPO/UPSTREAM_BRANCH details.")
     _LOGGER.info(
         f"UPSTREAM_REPO: {display_repo} | UPSTREAM_BRANCH: {upstream_branch} | VERSION: {version}"
     )
 
 
 def _ensure_youtube_js_runtime():
-    """Install a supported JS runtime on direct VPS deployments.
-    Dockerfile installs do not affect an existing /root/WZML2 checkout.
-    """
-    if srun(["which", "deno"], capture_output=True).returncode == 0:
+    """Install a supported JS runtime on direct VPS deployments."""
+    if which("deno"):
         _LOGGER.info("YouTube JS runtime: Deno already available")
         return True
 
     _LOGGER.warning("YouTube JS runtime: Deno not found; installing to /usr/local/bin")
-    if srun(["which", "curl"], capture_output=True).returncode != 0:
+    if not which("curl"):
         _LOGGER.error("curl is required to install Deno automatically")
         return False
 
@@ -189,7 +265,7 @@ def _ensure_youtube_js_runtime():
         "curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh",
         shell=True,
     )
-    if result != 0 or srun(["which", "deno"], capture_output=True).returncode != 0:
+    if result != 0 or not which("deno"):
         _LOGGER.error("Automatic Deno installation failed")
         return False
 
@@ -198,22 +274,15 @@ def _ensure_youtube_js_runtime():
 
 
 def _update_packages():
-    from sys import executable as py_exe
-    pip_cmd = f'"{py_exe}" -m pip'
-    if srun(["which", "uv"], capture_output=True).returncode == 0:
-        pip_cmd = f'uv pip --python "{py_exe}"'
-    scall(f"{pip_cmd} install -U -r requirements.txt", shell=True)
-    scall(f'{pip_cmd} uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro || true', shell=True)
-    scall(f'{pip_cmd} install -U "cbgram[fast]" cbcrypto', shell=True)
-    # Only keep MegaSDK if present; never shadow MegaApi with mega.py
+    if path.exists("requirements.txt"):
+        _pip_install("install -U -r requirements.txt")
+    _pip_install("uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro")
+    _pip_install('install -U "cbgram[fast]" cbcrypto')
     has_megasdk = srun([py_exe, "-c", "from mega import MegaApi"], capture_output=True).returncode == 0
     if not has_megasdk:
         _LOGGER.info("MegaSDK not detected in venv; keeping existing Mega configuration")
     _ensure_youtube_js_runtime()
-    # One-time (per boot) yt-dlp nightly: YouTube breaks stable builds often
-    # ("page needs to be reloaded" / "Requested format is not available").
-    # Installed together with its extras so yt-dlp-ejs stays version-matched.
-    scall(f'{pip_cmd} install -U --pre "yt-dlp[default,curl-cffi]" "yt-dlp-ejs"', shell=True)
+    _pip_install('install -U --pre "yt-dlp[default,curl-cffi]" "yt-dlp-ejs"')
     _LOGGER.info("Successfully Updated all the Packages!")
 
 
@@ -221,22 +290,23 @@ def _cleanup():
     for d in ["gen_scripts", ".github"]:
         if isdir(d):
             rmtree(d, ignore_errors=True)
-    for f in ["README.md", "LICENSE", "Dockerfile", "docker-compose.yml"]:
-        if path.exists(f):
-            remove(f)
+    if path.exists("/.dockerenv"):
+        for f in ["README.md", "LICENSE", "Dockerfile", "docker-compose.yml"]:
+            if path.exists(f):
+                remove(f)
 
 
 def main():
     _setup_logging()
     config_file = _load_config()
     version = _get_version()
-    bot_token = config_file.get("BOT_TOKEN", "")
+    bot_token = str(config_file.get("BOT_TOKEN", "") or "").strip()
     if not bot_token:
         _LOGGER.error("BOT_TOKEN variable is missing! Exiting now")
         exit(1)
     _fetch_config_from_db(config_file, _db_partition_id(bot_token.split(":", 1)[0]))
-    upstream_repo = config_file.get("UPSTREAM_REPO", "").strip()
-    upstream_branch = config_file.get("UPSTREAM_BRANCH", "").strip() or "wzv3"
+    upstream_repo = str(config_file.get("UPSTREAM_REPO", "") or "").strip()
+    upstream_branch = str(config_file.get("UPSTREAM_BRANCH", "") or "").strip() or "wzv3"
     _run_update(upstream_repo, upstream_branch, version)
     _cleanup()
     _update_packages()
