@@ -34,9 +34,13 @@ fi
 chmod 600 "$APP_DIR/config.py"
 mkdir -p "$APP_DIR/accounts" "$APP_DIR/downloads"
 
-# Build a distinct image tag for this instance.
-echo "Building $IMAGE ..."
-docker build --pull -t "$IMAGE" "$APP_DIR"
+# Skip rebuild if image already exists (set FORCE_BUILD=1 to force rebuild).
+if [[ "${FORCE_BUILD:-0}" == "1" ]] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "Building $IMAGE ..."
+  docker build -t "$IMAGE" "$APP_DIR"
+else
+  echo "Image $IMAGE already exists — skipping build (use FORCE_BUILD=1 to rebuild)."
+fi
 
 # Replace only this named container. Other bots/containers are untouched.
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true

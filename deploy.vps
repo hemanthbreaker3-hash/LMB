@@ -349,20 +349,45 @@ PY
 
 info "Validating Docker Compose configuration (project=${COMPOSE_PROJECT_NAME})..."
 "${COMPOSE[@]}" config --quiet || die "Compose configuration is invalid. Check .env and docker-compose.yml."
-info "Preparing 100% fresh build and recreating containers (CACHE_BUST)..."
-"${COMPOSE[@]}" down --remove-orphans 2>/dev/null || true
-CACHE_BUST_VAL="$(date +%s)"
-if [[ "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
-  "${COMPOSE[@]}" build --no-cache --build-arg "CACHE_BUST=${CACHE_BUST_VAL}"
+# Skip rebuild if images already exist (fast redeploy).
+# Force a rebuild only when explicitly requested: FORCE_BUILD=1 ./deploy.vps (or REBUILD_NO_CACHE=1).
+NEED_BUILD="0"
+if [[ "${FORCE_BUILD:-0}" == "1" || "${REBUILD:-0}" == "1" || "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
+  NEED_BUILD="1"
 else
-  "${COMPOSE[@]}" build --build-arg "CACHE_BUST=${CACHE_BUST_VAL}"
+  LMB_IMG_ID="$("${COMPOSE[@]}" images -q lmb 2>/dev/null | head -n 1 || true)"
+  TUNNEL_IMG_ID="$("${COMPOSE[@]}" images -q tunnel 2>/dev/null | head -n 1 || true)"
+  if [[ -z "$LMB_IMG_ID" ]]; then
+    LMB_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}-lmb" 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -z "$LMB_IMG_ID" ]]; then
+    LMB_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}_lmb" 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -z "$TUNNEL_IMG_ID" ]]; then
+    TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}-tunnel" 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -z "$TUNNEL_IMG_ID" ]]; then
+    TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}_tunnel" 2>/dev/null | head -n 1 || true)"
+  fi
+  if [[ -z "$LMB_IMG_ID" || -z "$TUNNEL_IMG_ID" ]]; then
+    NEED_BUILD="1"
+  fi
 fi
-if ! "${COMPOSE[@]}" run --rm --no-deps --entrypoint "" lmb test -x /usr/bin/aria2c >/dev/null 2>&1; then
-  warn "Cached image is missing /usr/bin/aria2c; forcing clean rebuild (--no-cache)..."
-  "${COMPOSE[@]}" build --no-cache --build-arg "CACHE_BUST=${CACHE_BUST_VAL}"
+
+UP_BUILD_FLAG=(--no-build)
+if [[ "$NEED_BUILD" == "1" ]]; then
+  if [[ "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
+    info "Building Docker images (--no-cache requested)..."
+    "${COMPOSE[@]}" build --no-cache
+  else
+    info "Building Docker images (first deploy or FORCE_BUILD=1)..."
+    "${COMPOSE[@]}" build
+  fi
+else
+  info "Docker images already exist — skipping build (no rebuild). Use FORCE_BUILD=1 ./deploy.vps only if Dockerfile/requirements changed."
 fi
 # Start NZBHydra2 sidecar and auto-configure HYDRA_IP / HYDRA_API_KEY if not already set.
-"${COMPOSE[@]}" up -d --no-deps --force-recreate nzbhydra2 2>/dev/null || true
+"${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate nzbhydra2 2>/dev/null || true
 for _ in $(seq 1 20); do
   [[ -s configs/nzbhydra2/nzbhydra.yml ]] && break
   sleep 1
@@ -400,7 +425,7 @@ fi
 
 # Always recreate Cloudflare tunnel and clear stale URL so every redeploy gets a brand-new trycloudflare URL.
 "${COMPOSE[@]}" exec -T tunnel rm -f /data/tunnel_url.txt 2>/dev/null || true
-"${COMPOSE[@]}" up -d --no-deps --force-recreate tunnel || true
+"${COMPOSE[@]}" up -d "${UP_BUILD_FLAG[@]}" --no-deps --force-recreate tunnel || true
 CF_TRY_URL=""
 for _ in $(seq 1 30); do
   CF_TRY_URL="$("${COMPOSE[@]}" exec -T tunnel cat /data/tunnel_url.txt 2>/dev/null | tr -d '\r\n' || true)"
@@ -425,7 +450,7 @@ if [[ -n "$CF_TRY_URL" ]]; then
 else
   warn "Timed out waiting for new Cloudflare Try URL; continuing with tunnel monitor."
 fi
-"${COMPOSE[@]}" up -d --force-recreate --remove-orphans lmb
+"${COMPOSE[@]}" up -d "${UP_BUILD_FLAG[@]}" --force-recreate --remove-orphans lmb
 
 PORT_VALUE="$(python3 - <<'PY'
 import json, pathlib
