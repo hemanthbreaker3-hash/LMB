@@ -89,6 +89,14 @@
     .tap-flash.left { left: 16px; }
     .tap-flash.right { right: 16px; }
     .tap-flash.show { opacity: 1; }
+    .buffer-overlay {
+      position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+      padding: 5px 12px; border-radius: 999px;
+      background: rgba(5, 8, 20, 0.86); border: 1px solid rgba(34,211,238,.45);
+      color: #cffafe; font-size: 0.78rem; font-weight: 600;
+      z-index: 7; display: none; pointer-events: none;
+    }
+    .buffer-overlay.show { display: inline-flex; align-items: center; gap: 6px; }
     movi-player { width: 100%; height: 100%; display: block; --movi-accent: #3d87ff; --movi-bg: #020307; }
     .player-controls {
       display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
@@ -272,20 +280,34 @@
     <!-- Player -->
     <div class="card player-box">
       <div class="stage" id="playerStage">
-        <movi-player id="videoEl" controls playsinline preload="auto" crossorigin="anonymous" fallback="native" subtitlepicker></movi-player>
+        <movi-player id="videoEl" controls playsinline preload="metadata" fallback="native" subtitlepicker></movi-player>
+        <div id="bufferOverlay" class="buffer-overlay">⏳ Buffering…</div>
         <div id="tapFlashLeft" class="tap-flash left">⏪ -10s</div>
         <div id="tapFlashRight" class="tap-flash right">+10s ⏩</div>
       </div>
-      <audio id="syncAudioEl" preload="auto" crossorigin="anonymous" style="display:none;"></audio>
-      <div class="player-controls">
-        <button onclick="togglePlay()">⏯ Play</button>
+      <audio id="syncAudioEl" preload="none" style="display:none;"></audio>
+      <div style="padding:8px 11px 0;background:var(--card2);border-top:1px solid var(--border);">
+        <input id="seekSlider" type="range" min="0" max="100" step="0.1" value="0" style="width:100%;margin:0;accent-color:var(--accent2);" oninput="onSeekSliderInput(this.value)" onchange="onSeekSliderChange(this.value)" />
+      </div>
+      <div class="player-controls" style="border-top:none;padding-top:6px;">
+        <button id="btnPlayPause" class="btn-primary" onclick="togglePlay()">▶ Play</button>
         <button class="btn-sm" onclick="seekBy(-10)">-10s</button>
         <button class="btn-sm" onclick="seekBy(-5)">-5s</button>
         <button class="btn-sm" onclick="seekBy(-1)">-1s</button>
         <button class="btn-sm" onclick="seekBy(1)">+1s</button>
         <button class="btn-sm" onclick="seekBy(5)">+5s</button>
         <button class="btn-sm" onclick="seekBy(10)">+10s</button>
-        <span id="timeLabel" class="time-pill">00:00.0</span>
+        <button id="btnMute" class="btn-sm" onclick="toggleMute()">🔊</button>
+        <select id="speedSelect" onchange="setPlaybackSpeed(this.value)" style="flex:0 0 auto;min-width:68px;padding:4px 6px;font-size:0.78rem;">
+          <option value="0.5">0.5x</option>
+          <option value="0.75">0.75x</option>
+          <option value="1" selected>1x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2x</option>
+        </select>
+        <button class="btn-sm" onclick="toggleFullscreen()" title="Fullscreen">⛶</button>
+        <span id="timeLabel" class="time-pill">00:00.0 / 00:00.0</span>
         <span id="audioStatusPill" class="audio-pill">Loading…</span>
       </div>
     </div>
@@ -397,6 +419,15 @@
         <div class="field">
           <label>Language Name (Required — e.g. Telugu, Tamil, Hindi, English) *</label>
           <input id="addLangInput" type="text" placeholder="Enter language name…" />
+          <div class="row" style="margin-top:5px;gap:4px;">
+            <button type="button" class="btn-sm" onclick="pickAddLang('Telugu')">Telugu</button>
+            <button type="button" class="btn-sm" onclick="pickAddLang('Tamil')">Tamil</button>
+            <button type="button" class="btn-sm" onclick="pickAddLang('Hindi')">Hindi</button>
+            <button type="button" class="btn-sm" onclick="pickAddLang('English')">English</button>
+            <button type="button" class="btn-sm" onclick="pickAddLang('Japanese')">Japanese</button>
+            <button type="button" class="btn-sm" onclick="pickAddLang('Kannada')">Kannada</button>
+            <button type="button" class="btn-sm" onclick="pickAddLang('Malayalam')">Malayalam</button>
+          </div>
         </div>
         <div class="field">
           <label>Track Title (Optional)</label>
@@ -641,7 +672,7 @@
       const targetAudioTime = cutStartSec + (vTime - delaySec);
       const maxDur = cutEndSec > cutStartSec ? cutEndSec : (isFinite(syncAudioEl.duration) ? syncAudioEl.duration : Infinity);
       const outOfRange = targetAudioTime < cutStartSec - 0.02 || (cutEndSec > cutStartSec && targetAudioTime > maxDur + 0.02);
-      syncAudioEl.muted = outOfRange;
+      syncAudioEl.muted = outOfRange || userMuted;
       syncAudioEl.volume = Math.max(0, Math.min(1, (t.volume_pct == null ? 100 : t.volume_pct) / 100));
       syncAudioEl.playbackRate = getPlaybackRate();
       if (!outOfRange && syncAudioEl.readyState >= 1) {
@@ -692,9 +723,57 @@
       setAudioPill(`${isLiveAudioActive() ? "⚡ Live " : "🔊 "}#${curAudPos + 1} ${t ? t.short_lang : ""}${dStr}${cStr}`, isLiveAudioActive() ? "live" : "default");
     }
 
+    let isScrubbingSlider = false;
+    let userMuted = false;
+
+    function updatePlayBtn() {
+      const btn = document.getElementById("btnPlayPause");
+      if (btn) btn.textContent = isVideoPaused() ? "▶ Play" : "⏸ Pause";
+    }
     function togglePlay() {
-      if (isVideoPaused()) { try { videoEl.play(); } catch (_) {} if (isLiveAudioActive()) syncAudioEl.play().catch(() => {}); }
-      else { try { videoEl.pause(); } catch (_) {} syncAudioEl.pause(); }
+      const m = getInnerMedia();
+      if (isVideoPaused()) {
+        try { const p = (m && typeof m.play === "function") ? m.play() : videoEl.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+        if (isLiveAudioActive()) syncAudioEl.play().catch(() => {});
+      } else {
+        try { if (m && typeof m.pause === "function") m.pause(); else videoEl.pause(); } catch (_) {}
+        syncAudioEl.pause();
+      }
+      setTimeout(updatePlayBtn, 60);
+    }
+    function toggleMute() {
+      userMuted = !userMuted;
+      const btn = document.getElementById("btnMute");
+      if (btn) btn.textContent = userMuted ? "🔇" : "🔊";
+      syncAudioEl.muted = userMuted;
+      if (!isLiveAudioActive()) setVideoMuted(userMuted);
+    }
+    function setPlaybackSpeed(val) {
+      const rate = Math.max(0.25, Math.min(4, parseFloat(val) || 1));
+      const m = getInnerMedia();
+      try { videoEl.playbackRate = rate; } catch (_) {}
+      if (m && m !== videoEl) { try { m.playbackRate = rate; } catch (_) {} }
+      syncAudioEl.playbackRate = rate;
+    }
+    function toggleFullscreen() {
+      const st = document.getElementById("playerStage");
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else if (st && st.requestFullscreen) st.requestFullscreen().catch(() => {});
+    }
+    function onSeekSliderInput(val) {
+      isScrubbingSlider = true;
+      const t = parseFloat(val) || 0;
+      document.getElementById("timeLabel").textContent = `${fmtTime(t)} / ${fmtTime(getVideoDuration())}`;
+    }
+    function onSeekSliderChange(val) {
+      const t = parseFloat(val) || 0;
+      setVideoTime(t);
+      alignLiveAudio(true);
+      isScrubbingSlider = false;
+    }
+    function pickAddLang(lang) {
+      document.getElementById("addLangInput").value = lang;
+      validateAddTrack();
     }
     function seekBy(delta) { setVideoTime(getVideoTime() + delta); alignLiveAudio(true); }
 
@@ -773,31 +852,44 @@
           const onMove = (mv) => {
             const curX = mv.clientX || (mv.touches && mv.touches[0].clientX) || 0;
             const dMs = Math.round(((curX - startX) / pps) * 1000);
+            let curD = origDelay, curCS = origCS, curCE = origCE;
             if (mode === "move" && kind !== "vid") {
               const target = kind === "aud" ? f.audio_tracks[pos] : f.sub_tracks[pos];
-              target.delay_ms = Math.max(-60000, Math.min(60000, origDelay + dMs));
-              if (kind === "aud" && pos === curAudPos) alignLiveAudio(true);
+              curD = Math.max(-60000, Math.min(60000, origDelay + dMs));
+              target.delay_ms = curD;
+              const lblEl = document.getElementById(`${kind}Ms_${pos}`);
+              const rngEl = document.getElementById(`${kind}Range_${pos}`);
+              const numEl = document.getElementById(`${kind}Num_${pos}`);
+              if (lblEl) lblEl.textContent = `${curD >= 0 ? "+" : ""}${curD} ms`;
+              if (rngEl) rngEl.value = Math.max(-15000, Math.min(15000, curD));
+              if (numEl) numEl.value = curD;
+              if (kind === "aud" && pos === curAudPos) { updateStatusPill(); alignLiveAudio(true); }
               if (kind === "sub" && pos === curSubPos) applySubtitleDelayToPlayer();
             } else if (mode === "trimL") {
-              const nextCS = Math.max(0, origCS + dMs);
-              if (kind === "vid") f.video_cut_start_ms = nextCS;
-              else if (kind === "aud") f.audio_tracks[pos].cut_start_ms = nextCS;
-              else f.sub_tracks[pos].cut_start_ms = nextCS;
+              curCS = Math.max(0, origCS + dMs);
+              if (kind === "vid") f.video_cut_start_ms = curCS;
+              else if (kind === "aud") f.audio_tracks[pos].cut_start_ms = curCS;
+              else f.sub_tracks[pos].cut_start_ms = curCS;
               if (kind === "aud" && pos === curAudPos) alignLiveAudio(true);
               if (kind === "sub" && pos === curSubPos) applySubtitleDelayToPlayer();
             } else if (mode === "trimR") {
               const baseCE = origCE > 0 ? origCE : Math.round(dur * 1000);
-              const nextCE = Math.max(origCS + 200, Math.min(Math.round(dur * 1000), baseCE + dMs));
-              if (kind === "vid") f.video_cut_end_ms = nextCE;
-              else if (kind === "aud") f.audio_tracks[pos].cut_end_ms = nextCE;
-              else f.sub_tracks[pos].cut_end_ms = nextCE;
+              curCE = Math.max(origCS + 200, Math.min(Math.round(dur * 1000), baseCE + dMs));
+              if (kind === "vid") f.video_cut_end_ms = curCE;
+              else if (kind === "aud") f.audio_tracks[pos].cut_end_ms = curCE;
+              else f.sub_tracks[pos].cut_end_ms = curCE;
               if (kind === "aud" && pos === curAudPos) alignLiveAudio(true);
             }
-            renderAll();
+            const nextLeft = Math.max(0, (curD / 1000) * pps);
+            const nextLen = (curCE > curCS) ? ((curCE - curCS) / 1000) : Math.max(1, dur - (curCS / 1000));
+            clip.style.left = `${nextLeft}px`;
+            clip.style.width = `${Math.max(20, nextLen * pps)}px`;
+            txt.textContent = `${label} ${curD ? (curD > 0 ? `+${curD}ms` : `${curD}ms`) : ""}`;
           };
           const onUp = () => {
             window.removeEventListener("pointermove", onMove);
             window.removeEventListener("pointerup", onUp);
+            renderAll();
           };
           window.addEventListener("pointermove", onMove);
           window.addEventListener("pointerup", onUp);
@@ -945,7 +1037,8 @@
             <span style="color:var(--muted);">to</span>
             <input id="audCutE_${pos}" class="cut-input" type="text" placeholder="End" value="${escHtml(fmtMsInput(ce))}" onchange="setTrackCutFromInputs('aud', ${pos})" />
             <button class="btn-sm btn-cut" onclick="stampTrackCut('aud', ${pos}, 'end')">Out = Now</button>
-            <button class="btn-sm" onclick="resetTrackCut('aud', ${pos})">↺</button>
+            <button class="btn-sm btn-primary" onclick="previewTrimmedTrack('aud', ${pos})" title="Jump to Trim In and play trimmed audio">▶ Preview Trim</button>
+            <button class="btn-sm" onclick="resetTrackCut('aud', ${pos})" title="Reset trim">↺ Reset</button>
             <span class="cut-summary">${hasCut ? fmtTime(cs / 1000) + " → " + (ce > 0 ? fmtTime(ce / 1000) : "End") : "Full track"}</span>
           </div>
           <div class="fx-grid">
@@ -1067,6 +1160,20 @@
       renderAll();
       showStatus(`${kind === "aud" ? "Audio" : "Subtitle"} #${pos + 1} trim ${which === "start" ? "In" : "Out"} set to ${fmtTime(nowMs / 1000)}`, true);
     }
+    function previewTrimmedTrack(kind, pos) {
+      const f = curFile(); if (!f) return;
+      const t = (kind === "aud" ? f.audio_tracks : f.sub_tracks)[pos]; if (!t) return;
+      if (kind === "aud") { curAudPos = pos; activeTarget = { kind: "aud", pos }; }
+      else { curSubPos = pos; activeTarget = { kind: "sub", pos }; }
+      const startSec = Math.max(0, (t.cut_start_ms || 0) / 1000 + Math.max(0, (t.delay_ms || 0) / 1000));
+      renderAll();
+      if (kind === "aud" && isLiveAudioActive()) loadLiveAudioTrack(false);
+      setVideoTime(startSec);
+      try { videoEl.play(); } catch (_) {}
+      if (kind === "aud" && isLiveAudioActive()) syncAudioEl.play().catch(() => {});
+      showStatus(`Previewing trimmed ${kind === "aud" ? "Audio" : "Subtitle"} #${pos + 1} from ${fmtTime(startSec)}`, true);
+    }
+
     function resetTrackCut(kind, pos) {
       pushUndo(); const f = curFile(); if (!f) return;
       const t = (kind === "aud" ? f.audio_tracks : f.sub_tracks)[pos]; if (!t) return;
@@ -1177,13 +1284,29 @@
         } catch (_) {}
       }
     });
-    videoEl.addEventListener("play", () => { if (isLiveAudioActive()) { setVideoMuted(true); alignLiveAudio(true); syncAudioEl.play().catch(() => {}); } });
-    videoEl.addEventListener("pause", () => syncAudioEl.pause());
+    videoEl.addEventListener("play", () => { updatePlayBtn(); if (isLiveAudioActive()) { setVideoMuted(true); alignLiveAudio(true); if (!userMuted) syncAudioEl.play().catch(() => {}); } });
+    const bufOverlay = document.getElementById("bufferOverlay");
+    function setBuffering(on) { if (bufOverlay) bufOverlay.classList.toggle("show", Boolean(on)); }
+    videoEl.addEventListener("waiting", () => setBuffering(true));
+    videoEl.addEventListener("stalled", () => setBuffering(true));
+    videoEl.addEventListener("canplay", () => setBuffering(false));
+    videoEl.addEventListener("playing", () => setBuffering(false));
+    videoEl.addEventListener("error", () => {
+      setBuffering(false);
+      showStatus("Video stream could not play in this browser. Try clicking 'Local Device Video' or Reload Stream.", false);
+    });
+    videoEl.addEventListener("pause", () => { setBuffering(false); updatePlayBtn(); syncAudioEl.pause(); });
     videoEl.addEventListener("seeked", () => { alignLiveAudio(true); updatePlayhead(); });
     videoEl.addEventListener("ratechange", () => { syncAudioEl.playbackRate = getPlaybackRate(); });
     videoEl.addEventListener("timeupdate", () => {
       const vt = getVideoTime();
-      document.getElementById("timeLabel").textContent = fmtTime(vt);
+      const dur = getVideoDuration();
+      if (!isScrubbingSlider) {
+        const sl = document.getElementById("seekSlider");
+        if (sl) { sl.max = String(Math.max(1, dur)); sl.value = String(Math.min(dur, vt)); }
+        document.getElementById("timeLabel").textContent = `${fmtTime(vt)} / ${fmtTime(dur)}`;
+      }
+      updatePlayBtn();
       updatePlayhead();
       const f = curFile();
       if (f && f.video_cut_start_ms > 0 && vt < (f.video_cut_start_ms / 1000) - 0.15) setVideoTime(f.video_cut_start_ms / 1000);

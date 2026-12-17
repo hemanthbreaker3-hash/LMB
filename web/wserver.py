@@ -1104,20 +1104,32 @@ def _range_stream_response(file_path: str, request: Request, media_type: str):
     status_code = 200
     headers = {
         "Accept-Ranges": "bytes",
-        "Cache-Control": "no-store",
+        "Cache-Control": "private, max-age=3600",
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
+        "X-Accel-Buffering": "no",
     }
     if file_size > 0 and range_header and range_header.startswith("bytes="):
-        parts = range_header.replace("bytes=", "", 1).split("-", 1)
-        if parts[0]:
-            start = max(0, int(parts[0]))
-        if len(parts) > 1 and parts[1]:
-            end = min(file_size - 1, int(parts[1]))
-        if start > end or start >= file_size:
-            raise HTTPException(status_code=416, detail="Range Not Satisfiable")
-        status_code = 206
-        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+        raw_r = range_header.replace("bytes=", "", 1).split(",", 1)[0].strip()
+        parts = raw_r.split("-", 1)
+        try:
+            if parts[0] == "" and len(parts) > 1 and parts[1]:
+                # Suffix byte range: bytes=-500
+                suffix_len = max(1, int(parts[1]))
+                start = max(0, file_size - suffix_len)
+                end = file_size - 1
+            else:
+                if parts[0]:
+                    start = max(0, int(parts[0]))
+                if len(parts) > 1 and parts[1]:
+                    end = min(file_size - 1, int(parts[1]))
+        except ValueError:
+            start, end = 0, max(0, file_size - 1)
+        else:
+            if start > end or start >= file_size:
+                raise HTTPException(status_code=416, detail="Range Not Satisfiable")
+            status_code = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
     length = (end - start + 1) if file_size > 0 else 0
     headers["Content-Length"] = str(length)
 
@@ -1125,7 +1137,7 @@ def _range_stream_response(file_path: str, request: Request, media_type: str):
         return Response(status_code=status_code, media_type=media_type, headers=headers)
 
     async def _iter():
-        chunk_size = 256 * 1024
+        chunk_size = 1024 * 1024
         with open(file_path, "rb") as fh:
             fh.seek(start)
             remaining = length
@@ -1171,38 +1183,18 @@ _TM_VIDEO_LOCKS = {}
 
 @app.api_route("/api/tmsync/video", methods=["GET", "HEAD"])
 async def tmsync_video(mid: str, token: str, file: int, request: Request):
-    import asyncio, mimetypes, os
+    import mimetypes, os
     _, data = _load_tm_sync(mid, token)
     files = data.get("files", [])
     if not 0 <= file < len(files):
         raise HTTPException(status_code=404, detail="File index out of range")
     fp = files[file]["path"]
     ext = os.path.splitext(fp)[1].lower() or ".mp4"
-    # Serve a video-only copy (-an -sn -c:v copy) so embedded audio/subtitles
-    # never duplicate the <source kind="audio"> and <track> elements in the player menu.
-    os.makedirs(_TM_SYNC_DIR, exist_ok=True)
-    out_vid = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_video{ext}")
-    lock = _TM_VIDEO_LOCKS.setdefault(out_vid, asyncio.Lock())
-    async with lock:
-        if not os.path.isfile(out_vid) or os.path.getsize(out_vid) < 1024:
-            tmp_vid = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_video.tmp{ext}")
-            cmd = [
-                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-i", fp, "-map", "0:v:0", "-c:v", "copy", "-an", "-sn",
-            ]
-            if ext in (".mp4", ".m4v", ".mov"):
-                cmd.extend(["-movflags", "+faststart"])
-            cmd.append(tmp_vid)
-            proc = await asyncio.create_subprocess_exec(*cmd, stderr=asyncio.subprocess.PIPE)
-            await proc.communicate()
-            if proc.returncode == 0 and os.path.isfile(tmp_vid) and os.path.getsize(tmp_vid) >= 1024:
-                os.replace(tmp_vid, out_vid)
-            elif os.path.isfile(tmp_vid):
-                try:
-                    os.remove(tmp_vid)
-                except OSError:
-                    pass
-    serve_path = out_vid if os.path.isfile(out_vid) and os.path.getsize(out_vid) >= 1024 else fp
+    # Stream the source file immediately with HTTP 206 byte-ranges (zero blocking FFmpeg copy
+    # so Movi Player starts instantly without buffering stalls). If a pre-built video-only cache
+    # already exists on disk, prefer it; otherwise stream fp directly.
+    cached_vid = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_video{ext}")
+    serve_path = cached_vid if os.path.isfile(cached_vid) and os.path.getsize(cached_vid) >= 1024 else fp
     if ext == ".mkv":
         mtype = "video/x-matroska"
     elif ext == ".webm":
@@ -1216,7 +1208,7 @@ _TM_AUDIO_LOCKS = {}
 
 
 @app.api_route("/api/tmsync/audio", methods=["GET", "HEAD"])
-async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Request, delay: int = 0):
+async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Request, delay: int = 0, cut_start: int = 0, cut_end: int = 0):
     import asyncio, os
     _, data = _load_tm_sync(mid, token)
     files = data.get("files", [])
@@ -1230,23 +1222,35 @@ async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Req
     src_path = tinfo.get("ext_path") if tinfo.get("external") else finfo["path"]
     map_spec = "0:a:0" if tinfo.get("external") else f"0:{tinfo['index']}"
     delay_ms = max(-60000, min(60000, int(delay or 0)))
+    cs_ms = max(0, int(cut_start or 0))
+    ce_ms = max(0, int(cut_end or 0))
+    if ce_ms > 0 and ce_ms <= cs_ms:
+        ce_ms = 0
     os.makedirs(_TM_SYNC_DIR, exist_ok=True)
-    suffix = f"_d{delay_ms}" if delay_ms != 0 else ""
+    parts = []
+    if delay_ms != 0:
+        parts.append(f"d{delay_ms}")
+    if cs_ms > 0 or ce_ms > 0:
+        parts.append(f"c{cs_ms}_{ce_ms}")
+    suffix = ("_" + "_".join(parts)) if parts else ""
     out_m4a = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_a{track}{suffix}.m4a")
     lock = _TM_AUDIO_LOCKS.setdefault(out_m4a, asyncio.Lock())
     async with lock:
         if not os.path.isfile(out_m4a) or os.path.getsize(out_m4a) < 100:
             tmp_m4a = out_m4a + ".tmp.m4a"
             cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
-            if delay_ms < 0:
-                cmd.extend(["-ss", f"{abs(delay_ms) / 1000.0:.3f}"])
+            eff_ss = cs_ms + (abs(delay_ms) if delay_ms < 0 else 0)
+            if eff_ss > 0:
+                cmd.extend(["-ss", f"{eff_ss / 1000.0:.3f}"])
+            if ce_ms > cs_ms:
+                cmd.extend(["-t", f"{(ce_ms - cs_ms) / 1000.0:.3f}"])
             cmd.extend(["-i", src_path, "-map", map_spec, "-vn", "-sn"])
             if delay_ms > 0:
                 cmd.extend(["-af", f"adelay={delay_ms}:all=1"])
-            elif delay_ms < 0:
+            elif delay_ms < 0 or cs_ms > 0:
                 cmd.extend(["-af", "asetpts=PTS-STARTPTS"])
             cmd.extend([
-                "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "128k",
+                "-ac", "2", "-ar", "44100", "-c:a", "aac", "-b:a", "96k",
                 "-movflags", "+faststart",
                 tmp_m4a,
             ])
@@ -1456,11 +1460,17 @@ async def tmsync_add_track(request: Request):
     if kind == "audio":
         new_pos = len(finfo["audio_tracks"])
         finfo["audio_tracks"].append(track_obj)
+        finfo.setdefault("audio_order", list(range(new_pos)))
+        if new_pos not in finfo["audio_order"]:
+            finfo["audio_order"].append(new_pos)
         if new_pos not in finfo["selected_audio"]:
             finfo["selected_audio"].append(new_pos)
     else:
         new_pos = len(finfo["sub_tracks"])
         finfo["sub_tracks"].append(track_obj)
+        finfo.setdefault("sub_order", list(range(new_pos)))
+        if new_pos not in finfo["sub_order"]:
+            finfo["sub_order"].append(new_pos)
         if new_pos not in finfo["selected_sub"]:
             finfo["selected_sub"].append(new_pos)
 
@@ -1506,6 +1516,10 @@ async def tmsync_add_track(request: Request):
             "sub_tracks": finfo["sub_tracks"],
             "selected_audio": finfo["selected_audio"],
             "selected_sub": finfo["selected_sub"],
+            "audio_order": finfo.get("audio_order", list(range(len(finfo["audio_tracks"])))),
+            "sub_order": finfo.get("sub_order", list(range(len(finfo["sub_tracks"])))),
+            "video_cut_start_ms": max(0, int(finfo.get("video_cut_start_ms", 0) or 0)),
+            "video_cut_end_ms": max(0, int(finfo.get("video_cut_end_ms", 0) or 0)),
         },
     })
 
