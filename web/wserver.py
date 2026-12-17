@@ -1160,6 +1160,8 @@ async def tmsync_data(mid: str, token: str):
             "selected_sub": f.get("selected_sub", []),
             "video_cut_start_ms": max(0, int(f.get("video_cut_start_ms", 0) or 0)),
             "video_cut_end_ms": max(0, int(f.get("video_cut_end_ms", 0) or 0)),
+            "audio_order": f.get("audio_order", list(range(len(f.get("audio_tracks", []))))),
+            "sub_order": f.get("sub_order", list(range(len(f.get("sub_tracks", []))))),
         })
     return JSONResponse({"mid": data["mid"], "files": safe_files}, headers={"Cache-Control": "no-store"})
 
@@ -1446,6 +1448,9 @@ async def tmsync_add_track(request: Request):
         "delay_ms": 0,
         "cut_start_ms": 0,
         "cut_end_ms": 0,
+        "volume_pct": 100,
+        "fade_in_ms": 0,
+        "fade_out_ms": 0,
         "metadata_changed": True,
     }
     if kind == "audio":
@@ -1550,6 +1555,17 @@ async def tmsync_save(request: Request):
                 f["selected_audio"] = [int(x) for x in upd["selected_audio"]]
             if "selected_sub" in upd:
                 f["selected_sub"] = [int(x) for x in upd["selected_sub"]]
+            for pos, vol in enumerate(upd.get("audio_volumes", [])):
+                if pos < len(f["audio_tracks"]):
+                    f["audio_tracks"][pos]["volume_pct"] = max(0, min(300, int(vol if vol is not None else 100)))
+            for pos, fade in enumerate(upd.get("audio_fades", [])):
+                if pos < len(f["audio_tracks"]) and isinstance(fade, dict):
+                    f["audio_tracks"][pos]["fade_in_ms"] = max(0, int(fade.get("in_ms", 0) or 0))
+                    f["audio_tracks"][pos]["fade_out_ms"] = max(0, int(fade.get("out_ms", 0) or 0))
+            if isinstance(upd.get("audio_order"), list):
+                f["audio_order"] = [int(x) for x in upd["audio_order"]]
+            if isinstance(upd.get("sub_order"), list):
+                f["sub_order"] = [int(x) for x in upd["sub_order"]]
     data["saved"] = True
     data["apply_now"] = bool(body.get("apply_now", False))
     data["updated_at"] = time.time()

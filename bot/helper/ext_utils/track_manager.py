@@ -146,6 +146,9 @@ def _write_tm_sync_file(session):
                             "delay_ms": int(t.get("delay_ms", 0) or 0),
                             "cut_start_ms": max(0, int(t.get("cut_start_ms", 0) or 0)),
                             "cut_end_ms": max(0, int(t.get("cut_end_ms", 0) or 0)),
+                            "volume_pct": max(0, min(300, int(t.get("volume_pct", 100) if t.get("volume_pct") is not None else 100))),
+                            "fade_in_ms": max(0, int(t.get("fade_in_ms", 0) or 0)),
+                            "fade_out_ms": max(0, int(t.get("fade_out_ms", 0) or 0)),
                             "external": bool(t.get("external", False)),
                             "ext_path": t.get("ext_path", ""),
                         }
@@ -198,10 +201,16 @@ def _sync_from_web_file(session):
                 ce = max(0, int(wt.get("cut_end_ms", 0) or 0))
                 if ce > 0 and ce <= cs:
                     ce = 0
+                vol = max(0, min(300, int(wt.get("volume_pct", 100) if wt.get("volume_pct") is not None else 100)))
+                fi = max(0, int(wt.get("fade_in_ms", 0) or 0))
+                fo = max(0, int(wt.get("fade_out_ms", 0) or 0))
                 if pos < len(f["audio_tracks"]):
                     f["audio_tracks"][pos]["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
                     f["audio_tracks"][pos]["cut_start_ms"] = cs
                     f["audio_tracks"][pos]["cut_end_ms"] = ce
+                    f["audio_tracks"][pos]["volume_pct"] = vol
+                    f["audio_tracks"][pos]["fade_in_ms"] = fi
+                    f["audio_tracks"][pos]["fade_out_ms"] = fo
                 elif wt.get("external") and wt.get("ext_path"):
                     f["audio_tracks"].append({
                         "index": 0,
@@ -215,6 +224,9 @@ def _sync_from_web_file(session):
                         "delay_ms": int(wt.get("delay_ms", 0) or 0),
                         "cut_start_ms": cs,
                         "cut_end_ms": ce,
+                        "volume_pct": vol,
+                        "fade_in_ms": fi,
+                        "fade_out_ms": fo,
                         "metadata_changed": True,
                         "disposition_changed": False,
                     })
@@ -256,6 +268,20 @@ def _sync_from_web_file(session):
                 vce = 0
             f["video_cut_start_ms"] = vcs
             f["video_cut_end_ms"] = vce
+            if isinstance(wf.get("audio_order"), list):
+                valid_ao = [int(x) for x in wf["audio_order"] if 0 <= int(x) < len(f["audio_tracks"])]
+                for p in range(len(f["audio_tracks"])):
+                    if p not in valid_ao:
+                        valid_ao.append(p)
+                if len(valid_ao) == len(f["audio_tracks"]):
+                    f["audio_order"] = valid_ao
+            if isinstance(wf.get("sub_order"), list):
+                valid_so = [int(x) for x in wf["sub_order"] if 0 <= int(x) < len(f["sub_tracks"])]
+                for p in range(len(f["sub_tracks"])):
+                    if p not in valid_so:
+                        valid_so.append(p)
+                if len(valid_so) == len(f["sub_tracks"]):
+                    f["sub_order"] = valid_so
         return bool(data.get("apply_now"))
     except Exception as e:
         LOGGER.warning(f"Track Manager: failed to read web sync state: {e}")
@@ -923,10 +949,11 @@ async def proceed_track_manager(listener, dl_path, gid):
 
     watcher = create_task(_watch_web_sync())
     try:
-        res = await wait_for(fut, timeout=600)
-    except AsyncTimeoutError:
-        LOGGER.info(f"Track Manager timed out for {mid}. Proceeding with default track selection.")
-        res = True
+        # Stay active indefinitely with no timeout until the user clicks Save or Cancel.
+        res = await fut
+    except Exception as e:
+        LOGGER.warning(f"Track Manager wait ended unexpectedly for {mid}: {e}")
+        res = False
     finally:
         watcher.cancel()
         _sync_from_web_file(session)
@@ -973,6 +1000,9 @@ async def proceed_track_manager(listener, dl_path, gid):
                         or int(aud_tracks[pos].get("delay_ms", 0) or 0) != 0
                         or int(aud_tracks[pos].get("cut_start_ms", 0) or 0) > 0
                         or int(aud_tracks[pos].get("cut_end_ms", 0) or 0) > 0
+                        or int(aud_tracks[pos].get("volume_pct", 100) if aud_tracks[pos].get("volume_pct") is not None else 100) != 100
+                        or int(aud_tracks[pos].get("fade_in_ms", 0) or 0) > 0
+                        or int(aud_tracks[pos].get("fade_out_ms", 0) or 0) > 0
                         or bool(aud_tracks[pos].get("external"))
                     )
                     for pos in range(len(aud_tracks))
@@ -1125,7 +1155,33 @@ async def proceed_track_manager(listener, dl_path, gid):
                         cmd.extend(["-disposition:s:" + str(subtitle_out_pos), "+".join(flags) if flags else "0"])
                         subtitle_out_pos += 1
 
-            cmd.extend(["-c", "copy", out_path])
+            # Per-stream codec/filter: copy video, subs, and untouched audio; re-encode only filtered audio tracks.
+            cmd.extend(["-c:v", "copy", "-c:s", "copy"])
+            audio_out_pos = 0
+            for pos in aud_order:
+                if pos in sel_aud:
+                    track = aud_tracks[pos]
+                    vol_pct = max(0, min(300, int(track.get("volume_pct", 100) if track.get("volume_pct") is not None else 100)))
+                    fi_ms = max(0, int(track.get("fade_in_ms", 0) or 0))
+                    fo_ms = max(0, int(track.get("fade_out_ms", 0) or 0))
+                    filters = []
+                    if vol_pct != 100:
+                        filters.append(f"volume={vol_pct / 100.0:.3f}")
+                    if fi_ms > 0:
+                        filters.append(f"afade=t=in:st=0:d={fi_ms / 1000.0:.3f}")
+                    if fo_ms > 0:
+                        cs_ms = max(0, int(track.get("cut_start_ms", 0) or 0))
+                        ce_ms = max(0, int(track.get("cut_end_ms", 0) or 0))
+                        if ce_ms > cs_ms:
+                            fo_st = max(0.0, (ce_ms - cs_ms - fo_ms) / 1000.0)
+                            filters.append(f"afade=t=out:st={fo_st:.3f}:d={fo_ms / 1000.0:.3f}")
+                    if filters:
+                        cmd.extend([f"-filter:a:{audio_out_pos}", ",".join(filters)])
+                        cmd.extend([f"-c:a:{audio_out_pos}", "aac", f"-b:a:{audio_out_pos}", "192k"])
+                    else:
+                        cmd.extend([f"-c:a:{audio_out_pos}", "copy"])
+                    audio_out_pos += 1
+            cmd.append(out_path)
             proc = await create_subprocess_exec(*cmd, stderr=PIPE)
             listener.subproc = proc
             try:
