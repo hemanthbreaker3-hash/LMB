@@ -144,6 +144,8 @@ def _write_tm_sync_file(session):
                             "title": t.get("title", ""),
                             "default": bool(t.get("default", False)),
                             "delay_ms": int(t.get("delay_ms", 0) or 0),
+                            "cut_start_ms": max(0, int(t.get("cut_start_ms", 0) or 0)),
+                            "cut_end_ms": max(0, int(t.get("cut_end_ms", 0) or 0)),
                             "external": bool(t.get("external", False)),
                             "ext_path": t.get("ext_path", ""),
                         }
@@ -158,6 +160,8 @@ def _write_tm_sync_file(session):
                             "default": bool(t.get("default", False)),
                             "forced": bool(t.get("forced", False)),
                             "delay_ms": int(t.get("delay_ms", 0) or 0),
+                            "cut_start_ms": max(0, int(t.get("cut_start_ms", 0) or 0)),
+                            "cut_end_ms": max(0, int(t.get("cut_end_ms", 0) or 0)),
                             "external": bool(t.get("external", False)),
                             "ext_path": t.get("ext_path", ""),
                         }
@@ -165,6 +169,8 @@ def _write_tm_sync_file(session):
                     ],
                     "selected_audio": sorted(f["selected_audio"]),
                     "selected_sub": sorted(f["selected_sub"]),
+                    "video_cut_start_ms": max(0, int(f.get("video_cut_start_ms", 0) or 0)),
+                    "video_cut_end_ms": max(0, int(f.get("video_cut_end_ms", 0) or 0)),
                 }
                 for idx, f in enumerate(session["files"])
             ],
@@ -188,8 +194,14 @@ def _sync_from_web_file(session):
                 continue
             f = session["files"][idx]
             for pos, wt in enumerate(wf.get("audio_tracks", [])):
+                cs = max(0, int(wt.get("cut_start_ms", 0) or 0))
+                ce = max(0, int(wt.get("cut_end_ms", 0) or 0))
+                if ce > 0 and ce <= cs:
+                    ce = 0
                 if pos < len(f["audio_tracks"]):
                     f["audio_tracks"][pos]["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
+                    f["audio_tracks"][pos]["cut_start_ms"] = cs
+                    f["audio_tracks"][pos]["cut_end_ms"] = ce
                 elif wt.get("external") and wt.get("ext_path"):
                     f["audio_tracks"].append({
                         "index": 0,
@@ -201,13 +213,21 @@ def _sync_from_web_file(session):
                         "title": wt.get("title", ""),
                         "default": bool(wt.get("default", False)),
                         "delay_ms": int(wt.get("delay_ms", 0) or 0),
+                        "cut_start_ms": cs,
+                        "cut_end_ms": ce,
                         "metadata_changed": True,
                         "disposition_changed": False,
                     })
                     f["audio_order"].append(len(f["audio_tracks"]) - 1)
             for pos, wt in enumerate(wf.get("sub_tracks", [])):
+                cs = max(0, int(wt.get("cut_start_ms", 0) or 0))
+                ce = max(0, int(wt.get("cut_end_ms", 0) or 0))
+                if ce > 0 and ce <= cs:
+                    ce = 0
                 if pos < len(f["sub_tracks"]):
                     f["sub_tracks"][pos]["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
+                    f["sub_tracks"][pos]["cut_start_ms"] = cs
+                    f["sub_tracks"][pos]["cut_end_ms"] = ce
                 elif wt.get("external") and wt.get("ext_path"):
                     f["sub_tracks"].append({
                         "index": 0,
@@ -220,6 +240,8 @@ def _sync_from_web_file(session):
                         "default": bool(wt.get("default", False)),
                         "forced": bool(wt.get("forced", False)),
                         "delay_ms": int(wt.get("delay_ms", 0) or 0),
+                        "cut_start_ms": cs,
+                        "cut_end_ms": ce,
                         "metadata_changed": True,
                         "disposition_changed": False,
                     })
@@ -228,6 +250,12 @@ def _sync_from_web_file(session):
                 f["selected_audio"] = {int(x) for x in wf["selected_audio"] if 0 <= int(x) < len(f["audio_tracks"])}
             if "selected_sub" in wf:
                 f["selected_sub"] = {int(x) for x in wf["selected_sub"] if 0 <= int(x) < len(f["sub_tracks"])}
+            vcs = max(0, int(wf.get("video_cut_start_ms", 0) or 0))
+            vce = max(0, int(wf.get("video_cut_end_ms", 0) or 0))
+            if vce > 0 and vce <= vcs:
+                vce = 0
+            f["video_cut_start_ms"] = vcs
+            f["video_cut_end_ms"] = vce
         return bool(data.get("apply_now"))
     except Exception as e:
         LOGGER.warning(f"Track Manager: failed to read web sync state: {e}")
@@ -928,6 +956,12 @@ async def proceed_track_manager(listener, dl_path, gid):
             sel_sub = f["selected_sub"]
 
             # Check if modification is needed
+            vid_cs = max(0, int(f.get("video_cut_start_ms", 0) or 0))
+            vid_ce = max(0, int(f.get("video_cut_end_ms", 0) or 0))
+            if vid_ce > 0 and vid_ce <= vid_cs:
+                vid_ce = 0
+            vid_modified = vid_cs > 0 or vid_ce > 0
+
             aud_modified = (
                 len(sel_aud) != len(aud_tracks)
                 or aud_order != list(range(len(aud_tracks)))
@@ -937,6 +971,8 @@ async def proceed_track_manager(listener, dl_path, gid):
                         aud_tracks[pos].get("metadata_changed")
                         or aud_tracks[pos].get("disposition_changed")
                         or int(aud_tracks[pos].get("delay_ms", 0) or 0) != 0
+                        or int(aud_tracks[pos].get("cut_start_ms", 0) or 0) > 0
+                        or int(aud_tracks[pos].get("cut_end_ms", 0) or 0) > 0
                         or bool(aud_tracks[pos].get("external"))
                     )
                     for pos in range(len(aud_tracks))
@@ -951,13 +987,15 @@ async def proceed_track_manager(listener, dl_path, gid):
                         sub_tracks[pos].get("metadata_changed")
                         or sub_tracks[pos].get("disposition_changed")
                         or int(sub_tracks[pos].get("delay_ms", 0) or 0) != 0
+                        or int(sub_tracks[pos].get("cut_start_ms", 0) or 0) > 0
+                        or int(sub_tracks[pos].get("cut_end_ms", 0) or 0) > 0
                         or bool(sub_tracks[pos].get("external"))
                     )
                     for pos in range(len(sub_tracks))
                 )
             )
 
-            if not aud_modified and not sub_modified:
+            if not vid_modified and not aud_modified and not sub_modified:
                 continue
 
             out_path = f"{fp}.tm_out.mkv"
@@ -979,14 +1017,29 @@ async def proceed_track_manager(listener, dl_path, gid):
                 if pos in sel_aud:
                     track = aud_tracks[pos]
                     dms = int(track.get("delay_ms", 0) or 0)
+                    cs = max(0, int(track.get("cut_start_ms", 0) or 0))
+                    ce = max(0, int(track.get("cut_end_ms", 0) or 0))
+                    if ce > 0 and ce <= cs:
+                        ce = 0
+                    has_cut = cs > 0 or ce > 0
                     if track.get("external") and track.get("ext_path"):
                         if dms != 0:
                             extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}"])
+                        if cs > 0:
+                            extra_inputs.extend(["-ss", f"{cs / 1000.0:.3f}"])
+                        if ce > 0:
+                            extra_inputs.extend(["-t", f"{(ce - cs) / 1000.0:.3f}"])
                         extra_inputs.extend(["-i", track["ext_path"]])
                         aud_input_map[pos] = (next_in_idx, "a:0")
                         next_in_idx += 1
-                    elif dms != 0:
-                        extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}", "-i", fp])
+                    elif dms != 0 or has_cut:
+                        if dms != 0:
+                            extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}"])
+                        if cs > 0:
+                            extra_inputs.extend(["-ss", f"{cs / 1000.0:.3f}"])
+                        if ce > 0:
+                            extra_inputs.extend(["-t", f"{(ce - cs) / 1000.0:.3f}"])
+                        extra_inputs.extend(["-i", fp])
                         aud_input_map[pos] = (next_in_idx, str(track["index"]))
                         next_in_idx += 1
                     else:
@@ -995,23 +1048,42 @@ async def proceed_track_manager(listener, dl_path, gid):
                 if pos in sel_sub:
                     track = sub_tracks[pos]
                     dms = int(track.get("delay_ms", 0) or 0)
+                    cs = max(0, int(track.get("cut_start_ms", 0) or 0))
+                    ce = max(0, int(track.get("cut_end_ms", 0) or 0))
+                    if ce > 0 and ce <= cs:
+                        ce = 0
+                    has_cut = cs > 0 or ce > 0
                     if track.get("external") and track.get("ext_path"):
                         if dms != 0:
                             extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}"])
+                        if cs > 0:
+                            extra_inputs.extend(["-ss", f"{cs / 1000.0:.3f}"])
+                        if ce > 0:
+                            extra_inputs.extend(["-t", f"{(ce - cs) / 1000.0:.3f}"])
                         extra_inputs.extend(["-i", track["ext_path"]])
                         sub_input_map[pos] = (next_in_idx, "s:0")
                         next_in_idx += 1
-                    elif dms != 0:
-                        extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}", "-i", fp])
+                    elif dms != 0 or has_cut:
+                        if dms != 0:
+                            extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}"])
+                        if cs > 0:
+                            extra_inputs.extend(["-ss", f"{cs / 1000.0:.3f}"])
+                        if ce > 0:
+                            extra_inputs.extend(["-t", f"{(ce - cs) / 1000.0:.3f}"])
+                        extra_inputs.extend(["-i", fp])
                         sub_input_map[pos] = (next_in_idx, str(track["index"]))
                         next_in_idx += 1
                     else:
                         sub_input_map[pos] = (0, str(track["index"]))
 
-            cmd = [
-                BinConfig.FFMPEG_NAME, "-hide_banner", "-loglevel", "info", "-stats_period", "0.5", "-y",
+            cmd = [BinConfig.FFMPEG_NAME, "-hide_banner", "-loglevel", "info", "-stats_period", "0.5", "-y"]
+            if vid_cs > 0:
+                cmd.extend(["-ss", f"{vid_cs / 1000.0:.3f}"])
+            if vid_ce > 0:
+                cmd.extend(["-t", f"{(vid_ce - vid_cs) / 1000.0:.3f}"])
+            cmd.extend([
                 "-i", fp, *extra_inputs, "-map", "0:v?", "-map_metadata", "0", "-map_chapters", "0",
-            ]
+            ])
 
             # Map selected audio streams in requested order and apply edited metadata.
             audio_out_pos = 0

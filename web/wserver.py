@@ -1158,26 +1158,56 @@ async def tmsync_data(mid: str, token: str):
             "sub_tracks": f.get("sub_tracks", []),
             "selected_audio": f.get("selected_audio", []),
             "selected_sub": f.get("selected_sub", []),
+            "video_cut_start_ms": max(0, int(f.get("video_cut_start_ms", 0) or 0)),
+            "video_cut_end_ms": max(0, int(f.get("video_cut_end_ms", 0) or 0)),
         })
     return JSONResponse({"mid": data["mid"], "files": safe_files}, headers={"Cache-Control": "no-store"})
 
 
+_TM_VIDEO_LOCKS = {}
+
+
 @app.api_route("/api/tmsync/video", methods=["GET", "HEAD"])
 async def tmsync_video(mid: str, token: str, file: int, request: Request):
-    import mimetypes, os
+    import asyncio, mimetypes, os
     _, data = _load_tm_sync(mid, token)
     files = data.get("files", [])
     if not 0 <= file < len(files):
         raise HTTPException(status_code=404, detail="File index out of range")
     fp = files[file]["path"]
-    ext = os.path.splitext(fp)[1].lower()
+    ext = os.path.splitext(fp)[1].lower() or ".mp4"
+    # Serve a video-only copy (-an -sn -c:v copy) so embedded audio/subtitles
+    # never duplicate the <source kind="audio"> and <track> elements in the player menu.
+    os.makedirs(_TM_SYNC_DIR, exist_ok=True)
+    out_vid = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_video{ext}")
+    lock = _TM_VIDEO_LOCKS.setdefault(out_vid, asyncio.Lock())
+    async with lock:
+        if not os.path.isfile(out_vid) or os.path.getsize(out_vid) < 1024:
+            tmp_vid = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_video.tmp{ext}")
+            cmd = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", fp, "-map", "0:v:0", "-c:v", "copy", "-an", "-sn",
+            ]
+            if ext in (".mp4", ".m4v", ".mov"):
+                cmd.extend(["-movflags", "+faststart"])
+            cmd.append(tmp_vid)
+            proc = await asyncio.create_subprocess_exec(*cmd, stderr=asyncio.subprocess.PIPE)
+            await proc.communicate()
+            if proc.returncode == 0 and os.path.isfile(tmp_vid) and os.path.getsize(tmp_vid) >= 1024:
+                os.replace(tmp_vid, out_vid)
+            elif os.path.isfile(tmp_vid):
+                try:
+                    os.remove(tmp_vid)
+                except OSError:
+                    pass
+    serve_path = out_vid if os.path.isfile(out_vid) and os.path.getsize(out_vid) >= 1024 else fp
     if ext == ".mkv":
         mtype = "video/x-matroska"
     elif ext == ".webm":
         mtype = "video/webm"
     else:
-        mtype, _ = mimetypes.guess_type(fp)
-    return _range_stream_response(fp, request, mtype or "video/mp4")
+        mtype, _ = mimetypes.guess_type(serve_path)
+    return _range_stream_response(serve_path, request, mtype or "video/mp4")
 
 
 _TM_AUDIO_LOCKS = {}
@@ -1414,6 +1444,8 @@ async def tmsync_add_track(request: Request):
         "default": False,
         "forced": False,
         "delay_ms": 0,
+        "cut_start_ms": 0,
+        "cut_end_ms": 0,
         "metadata_changed": True,
     }
     if kind == "audio":
@@ -1491,6 +1523,29 @@ async def tmsync_save(request: Request):
             for pos, ms in enumerate(upd.get("sub_delays", [])):
                 if pos < len(f["sub_tracks"]):
                     f["sub_tracks"][pos]["delay_ms"] = int(ms or 0)
+            for pos, cut in enumerate(upd.get("audio_cuts", [])):
+                if pos < len(f["audio_tracks"]) and isinstance(cut, dict):
+                    cs = max(0, int(cut.get("start_ms", 0) or 0))
+                    ce = max(0, int(cut.get("end_ms", 0) or 0))
+                    if ce > 0 and ce <= cs:
+                        ce = 0
+                    f["audio_tracks"][pos]["cut_start_ms"] = cs
+                    f["audio_tracks"][pos]["cut_end_ms"] = ce
+            for pos, cut in enumerate(upd.get("sub_cuts", [])):
+                if pos < len(f["sub_tracks"]) and isinstance(cut, dict):
+                    cs = max(0, int(cut.get("start_ms", 0) or 0))
+                    ce = max(0, int(cut.get("end_ms", 0) or 0))
+                    if ce > 0 and ce <= cs:
+                        ce = 0
+                    f["sub_tracks"][pos]["cut_start_ms"] = cs
+                    f["sub_tracks"][pos]["cut_end_ms"] = ce
+            if isinstance(upd.get("video_cut"), dict):
+                vcs = max(0, int(upd["video_cut"].get("start_ms", 0) or 0))
+                vce = max(0, int(upd["video_cut"].get("end_ms", 0) or 0))
+                if vce > 0 and vce <= vcs:
+                    vce = 0
+                f["video_cut_start_ms"] = vcs
+                f["video_cut_end_ms"] = vce
             if "selected_audio" in upd:
                 f["selected_audio"] = [int(x) for x in upd["selected_audio"]]
             if "selected_sub" in upd:
