@@ -23,6 +23,106 @@ from ..status_utils.yt_dlp_status import YtDlpStatus
 
 LOGGER = getLogger(__name__)
 
+from datetime import datetime, timezone
+from urllib.parse import urlparse, parse_qs
+
+_DEFAULT_HLS_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+
+
+def is_hls_url(url: str) -> bool:
+    """Return True when the URL points to an HLS (.m3u8) manifest."""
+    if not url:
+        return False
+    low = str(url).lower().split("#", 1)[0]
+    path = urlparse(low).path
+    return path.endswith(".m3u8") or ".m3u8" in low or "/hls/" in path
+
+
+def inspect_signed_hls_token(url: str) -> dict:
+    """Inspect common signed/tokenized HLS URL patterns without modifying the URL."""
+    info = {"expiry_ts": None, "expiry_iso": None, "is_expired": False, "bound_ip": None}
+    if not url:
+        return info
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    # Pattern: ...:<unix_ts>:<ipv4>:<hex_sig>...
+    m = re_search(r":(\d{10}):(\d{1,3}(?:\.\d{1,3}){3}):([0-9a-fA-F]{32,128})", str(url))
+    if m:
+        exp_ts = int(m.group(1))
+        info["expiry_ts"] = exp_ts
+        info["expiry_iso"] = datetime.fromtimestamp(exp_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        info["is_expired"] = now_ts > exp_ts
+        info["bound_ip"] = m.group(2)
+        return info
+    # Fallback: query params like exp= / expires=
+    qs = parse_qs(urlparse(str(url)).query)
+    for key in ("exp", "expires", "expiry"):
+        vals = qs.get(key)
+        if vals and vals[0].isdigit() and len(vals[0]) == 10:
+            exp_ts = int(vals[0])
+            info["expiry_ts"] = exp_ts
+            info["expiry_iso"] = datetime.fromtimestamp(exp_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            info["is_expired"] = now_ts > exp_ts
+            break
+    return info
+
+
+def apply_hls_compatibility_opts(opts: dict, url: str) -> dict:
+    """Apply HLS-specific compatibility options strictly for .m3u8 URLs."""
+    if not is_hls_url(url):
+        return opts
+    opts = dict(opts or {})
+    # Many HLS CDNs reject or stall on large Range chunk requests on manifests/segments.
+    opts.pop("http_chunk_size", None)
+    opts["hls_prefer_native"] = True
+    opts["hls_use_mpegts"] = False
+    opts["concurrent_fragment_downloads"] = min(int(opts.get("concurrent_fragment_downloads") or 8), 8)
+    opts["fragment_retries"] = max(int(opts.get("fragment_retries") or 10), 10)
+    opts["retries"] = max(int(opts.get("retries") or 10), 10)
+
+    # Merge headers cleanly while preserving any user-supplied values.
+    headers = dict(opts.get("http_headers") or {})
+    has_ua = any(k.lower() == "user-agent" for k in headers)
+    if not has_ua:
+        headers["User-Agent"] = _DEFAULT_HLS_UA
+    has_accept = any(k.lower() == "accept" for k in headers)
+    if not has_accept:
+        headers["Accept"] = "*/*"
+    referer = next((v for k, v in headers.items() if k.lower() == "referer" and v), None)
+    if referer and not any(k.lower() == "origin" for k in headers):
+        parsed_ref = urlparse(str(referer))
+        if parsed_ref.scheme and parsed_ref.netloc:
+            headers["Origin"] = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
+    opts["http_headers"] = headers
+    return opts
+
+
+def add_hls_error_hint(error: str, url: str) -> str:
+    """Append clear diagnostics when a tokenized/header-checked HLS URL fails."""
+    if not is_hls_url(url):
+        return error
+    err_str = str(error or "")
+    if not any(tok in err_str for tok in ("404", "403", "Not Found", "Forbidden", "HTTP Error")):
+        return error
+    tok = inspect_signed_hls_token(url)
+    hints = []
+    if tok.get("is_expired") and tok.get("expiry_iso"):
+        hints.append(f"• Token expired at {tok['expiry_iso']}. Generate a fresh .m3u8 URL.")
+    elif tok.get("expiry_iso"):
+        hints.append(f"• Signed token expires at {tok['expiry_iso']}.")
+    if tok.get("bound_ip"):
+        hints.append(
+            f"• Token is IP-bound to {tok['bound_ip']}. A different server IP will receive HTTP 403/404."
+        )
+    hints.append(
+        "• If this link is still valid, pass the original page URL or matching headers "
+        "(Referer / User-Agent) via yt-dlp options."
+    )
+    return f"{err_str}\n\nHLS Diagnostics:\n" + "\n".join(hints)
+
+
 
 def get_cookie_file(user_dict, user_id=None):
     """Choose the most relevant cookie jar and normalize it before yt-dlp reads it."""
@@ -122,6 +222,7 @@ class YoutubeDLHelper:
         cookie_to_use = get_cookie_file(self._listener.user_dict, self._listener.user_id)
         self.opts["cookiefile"] = cookie_to_use
         self.opts = apply_youtube_client_fallbacks(self.opts, self._listener.link)
+        self.opts = apply_hls_compatibility_opts(self.opts, self._listener.link)
         LOGGER.info(
             f"Using cookies.txt file: {cookie_to_use} | User ID : {self._listener.user_id}"
         )
@@ -182,6 +283,7 @@ class YoutubeDLHelper:
     def _on_download_error(self, error):
         cookie_file = self.opts.get("cookiefile")
         error = add_youtube_cookie_error_hint(error, self._listener.link, cookie_file)
+        error = add_hls_error_hint(error, self._listener.link)
         self._listener.is_cancelled = True
         async_to_sync(self._listener.on_download_error, error)
 
@@ -294,6 +396,17 @@ class YoutubeDLHelper:
             self._listener.user_dict, self._listener.user_id
         )
         self.opts = apply_youtube_client_fallbacks(self.opts, self._listener.link)
+        self.opts = apply_hls_compatibility_opts(self.opts, self._listener.link)
+        if is_hls_url(self._listener.link):
+            tok = inspect_signed_hls_token(self._listener.link)
+            if tok.get("is_expired"):
+                msg = (
+                    f"HLS token expired at {tok['expiry_iso']}"
+                    + (f" (IP-bound to {tok['bound_ip']})" if tok.get("bound_ip") else "")
+                    + ". Provide a fresh .m3u8 URL generated for this server."
+                )
+                self._on_download_error(msg)
+                return
         self.opts["format"] = qual
 
         await sync_to_async(self._extract_meta_data)
