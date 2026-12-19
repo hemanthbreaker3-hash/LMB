@@ -346,8 +346,8 @@ class Clone(TaskListener):
                 )
                 return
 
-            mega_email = self.user_dict.get("MEGA_EMAIL") or Config.MEGA_EMAIL or ""
-            mega_password = self.user_dict.get("MEGA_PASSWORD") or Config.MEGA_PASSWORD or ""
+            from ..helper.ext_utils.mega_utils import resolve_mega_credentials
+            mega_email, mega_password, _ = resolve_mega_credentials(self.user_dict)
             if not mega_email or not mega_password:
                 await send_message(
                     self.message, "Mega credentials not configured in user or bot settings."

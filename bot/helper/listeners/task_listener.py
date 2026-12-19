@@ -1071,8 +1071,8 @@ class TaskListener(TaskConfig):
             del drive
         elif self.up_dest == "mega:":
             LOGGER.info(f"Mega Upload Name: {self.name}")
-            mega_email = self.user_dict.get("MEGA_EMAIL") or Config.MEGA_EMAIL or ""
-            mega_password = self.user_dict.get("MEGA_PASSWORD") or Config.MEGA_PASSWORD or ""
+            from ..ext_utils.mega_utils import resolve_mega_credentials
+            mega_email, mega_password, _ = resolve_mega_credentials(self.user_dict)
             await add_mega_upload(self, up_path, mega_email, mega_password, gid)
         else:
             LOGGER.info(f"Rclone Upload Name: {self.name}")

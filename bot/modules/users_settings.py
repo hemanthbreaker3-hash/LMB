@@ -1775,30 +1775,35 @@ The bot does not guess undocumented endpoints.</blockquote>
 • <b>Stop Duplicate Checks:</b> <b>{sd_msg}</b></blockquote>"""
 
     elif stype == "mega":
-        mega_email = user_dict.get("MEGA_EMAIL") or Config.MEGA_EMAIL or ""
-        mega_password = user_dict.get("MEGA_PASSWORD") or Config.MEGA_PASSWORD or ""
+        from ..helper.ext_utils.mega_utils import resolve_mega_credentials
+        u_email = str(user_dict.get("MEGA_EMAIL") or "").strip()
+        u_pass = str(user_dict.get("MEGA_PASSWORD") or "").strip()
+        mega_email, mega_password, cred_src = resolve_mega_credentials(user_dict)
+        has_user_creds = bool(u_email and u_pass)
         has_creds = bool(mega_email and mega_password)
+        is_priv = bool(user_id == Config.OWNER_ID or user_dict.get("SUDO"))
         masked_pass = (
             (
-                mega_password[:2] + "*" * (len(mega_password) - 4) + mega_password[-2:]
-                if len(mega_password) > 6
+                u_pass[:2] + "*" * (len(u_pass) - 4) + u_pass[-2:]
+                if len(u_pass) > 6
                 else "****"
             )
-            if mega_password
-            else ""
+            if u_pass
+            else ("Hidden (Bot Default)" if (cred_src == "global" and not is_priv) else "****" if mega_password else "")
         )
 
         buttons.data_button("Mega Email", f"{_cb_prefix()} {user_id} menu MEGA_EMAIL")
-        if mega_email:
+        if u_email:
             buttons.data_button(
                 "Mega Password", f"{_cb_prefix()} {user_id} menu MEGA_PASSWORD"
             )
 
-        if has_creds:
+        if u_email or u_pass:
             buttons.data_button(
-                "Remove Account",
+                "Remove My Account",
                 f"{_cb_prefix()} {user_id} remove MEGA_EMAIL",
                 position="l_body",
+                style=ButtonStyle.DANGER,
             )
 
         buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} back mirror", "footer")
@@ -1807,9 +1812,18 @@ The bot does not guess undocumented endpoints.</blockquote>
         )
         btns = buttons.build_menu(1)
 
-        email_display = mega_email or "Not Set"
-        pass_display = masked_pass if mega_password else "Not Set"
-        account_status = "✓ Configured" if has_creds else "❌ Not Configured"
+        if cred_src == "user":
+            email_display = escape(u_email)
+            pass_display = escape(masked_pass) if u_pass else "Not Set"
+            account_status = "✅ Personal Account Configured" if has_user_creds else "⚠️ Password Missing"
+        elif cred_src == "global":
+            email_display = escape(mega_email) if is_priv else "Bot Default (Global)"
+            pass_display = escape(masked_pass) if is_priv else "Hidden (Global)"
+            account_status = "✅ Using Bot Default Account"
+        else:
+            email_display = "Not Set"
+            pass_display = "Not Set"
+            account_status = "❌ Not Configured"
         text = f"""<b>🔴 Mega.nz Cloud Account</b>
 
 <blockquote>• <b>User:</b> {user_name}
@@ -3199,11 +3213,12 @@ async def _edit_user_settings_impl(client, query):
         await update_user_settings(query, "thumb_select")
     elif data[2] == "mega":
         await query.answer()
+        from ..helper.ext_utils.mega_utils import resolve_mega_credentials
         msg, button = await get_user_settings(query.from_user, "mega")
         await edit_message(message, msg, button)
-        mega_email = user_dict.get("MEGA_EMAIL", "")
-        mega_password = user_dict.get("MEGA_PASSWORD", "")
-        if mega_email and mega_password:
+        mega_email, mega_password, cred_src = resolve_mega_credentials(user_dict)
+        is_priv = bool(user_id == Config.OWNER_ID or user_dict.get("SUDO"))
+        if mega_email and mega_password and (cred_src == "user" or is_priv):
             info_text = await get_mega_account_info(mega_email, mega_password)
             msg += f"\n\n{info_text}"
             await edit_message(message, msg, button)
@@ -3816,6 +3831,8 @@ The session string is a private login credential and is never shown back.</block
             await database.update_user_data(user_id)
         if data[3] == "THUMBNAIL":
             await update_user_settings(query, "thumb_select")
+        elif data[3] == "MEGA_EMAIL":
+            await update_user_settings(query, "mega")
         else:
             await get_menu(data[3], message, user_id)
     elif data[2] == "reset":

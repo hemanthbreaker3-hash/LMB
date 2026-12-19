@@ -22,6 +22,7 @@ from ...ext_utils.task_manager import (
 )
 from ...ext_utils.files_utils import clean_download
 from ...ext_utils.links_utils import get_mega_subfolder_handle, is_mega_folder_link
+from ...ext_utils.mega_utils import resolve_mega_credentials
 from ...ext_utils.status_utils import (
     MirrorStatus,
     EngineStatus,
@@ -265,8 +266,12 @@ def _download_file_chunks(
 ):
     import requests
     from time import time
-    from Cryptodome.Cipher import AES
-    from Cryptodome.Util import Counter
+    try:
+        from Cryptodome.Cipher import AES
+        from Cryptodome.Util import Counter
+    except ImportError:
+        from Crypto.Cipher import AES
+        from Crypto.Util import Counter
     import mega.crypto as c
 
     downloaded = 0
@@ -302,38 +307,38 @@ def _download_file_chunks(
             headers["Range"] = f"bytes={downloaded}-"
 
         try:
-            res = requests.get(current_url, headers=headers, stream=True, timeout=30)
-            res.raise_for_status()
+            with requests.get(current_url, headers=headers, stream=True, timeout=30) as res:
+                res.raise_for_status()
+                if downloaded > 0 and res.status_code == 200:
+                    # Server ignored Range header; restart cleanly from byte 0.
+                    downloaded = 0
 
-            ctr_val = initial_ctr + (downloaded // 16)
-            counter = Counter.new(128, initial_value=ctr_val)
-            aes = AES.new(k_str, AES.MODE_CTR, counter=counter)
+                ctr_val = initial_ctr + (downloaded // 16)
+                counter = Counter.new(128, initial_value=ctr_val)
+                aes = AES.new(k_str, AES.MODE_CTR, counter=counter)
 
-            mode = "r+b" if downloaded > 0 and os.path.exists(dest_path) else "wb"
-            with open(dest_path, mode) as f:
-                if downloaded > 0:
-                    f.seek(downloaded)
-
-                for chunk in res.iter_content(chunk_size=512 * 1024):
-                    if listener and getattr(listener, "is_cancelled", False):
-                        return False
-                    if not chunk:
-                        continue
-
-                    dec_chunk = aes.decrypt(chunk)
-                    f.write(dec_chunk)
-                    chunk_len = len(chunk)
-                    downloaded += chunk_len
-
-                    if status_helper:
-                        status_helper.downloaded_bytes = base_downloaded + downloaded
-                        now = time()
-                        elapsed = now - last_update_time
-                        if elapsed >= 0.5:
-                            speed = (status_helper.downloaded_bytes - last_bytes) / elapsed
-                            status_helper.speed_val = max(0, int(speed))
-                            last_update_time = now
-                            last_bytes = status_helper.downloaded_bytes
+                mode = "r+b" if downloaded > 0 and os.path.exists(dest_path) else "wb"
+                with open(dest_path, mode) as f:
+                    if downloaded > 0:
+                        f.seek(downloaded)
+                    for chunk in res.iter_content(chunk_size=512 * 1024):
+                        if listener and getattr(listener, "is_cancelled", False):
+                            return False
+                        if not chunk:
+                            continue
+                        dec_chunk = aes.decrypt(chunk)
+                        f.write(dec_chunk)
+                        chunk_len = len(chunk)
+                        downloaded += chunk_len
+                        if status_helper:
+                            status_helper.downloaded_bytes = base_downloaded + downloaded
+                            now = time()
+                            elapsed = now - last_update_time
+                            if elapsed >= 0.5:
+                                speed = (status_helper.downloaded_bytes - last_bytes) / elapsed
+                                status_helper.speed_val = max(0, int(speed))
+                                last_update_time = now
+                                last_bytes = status_helper.downloaded_bytes
 
             if downloaded >= file_size:
                 if status_helper:
@@ -411,6 +416,7 @@ def _mega_py_fetch_info(listener, email, password):
         return {
             "is_folder": False,
             "m": m,
+            "file_id": file_id,
             "file_url": file_url,
             "file_size": file_size,
             "file_name": file_name,
@@ -454,7 +460,8 @@ def _mega_py_fetch_info(listener, email, password):
         children_map = {}
 
         # Iteratively decrypt nodes so parent folder keys are resolved before child nodes
-        for _ in range(5):
+        for _ in range(15):
+            _prev_count = len(nodes_dict)
             for n in nodes:
                 h = n.get("h")
                 if h in nodes_dict:
@@ -539,6 +546,8 @@ def _mega_py_fetch_info(listener, email, password):
                 if p not in children_map:
                     children_map[p] = []
                 children_map[p].append(h)
+            if len(nodes_dict) == _prev_count:
+                break
 
         target_node = None
         if subfolder_handle and subfolder_handle in nodes_dict:
@@ -583,7 +592,7 @@ def _mega_py_fetch_info(listener, email, password):
         }
 
 
-def _mega_py_start_download(listener, path, info, status_helper):
+def _mega_py_start_download(listener, path, info, status_helper, email=None, password=None):
     import mega.crypto as c
     from mega import Mega
 
@@ -591,6 +600,19 @@ def _mega_py_start_download(listener, path, info, status_helper):
     if not info["is_folder"]:
         dest_file_path = os.path.join(path, info["file_name"])
         k_str = c.a32_to_str(info["k"])
+
+        _single_state = {"m": m}
+        def _refresh_single_url():
+            fid = info.get("file_id")
+            if not fid:
+                return None
+            try:
+                data, new_m = _execute_mega_py_request(_single_state["m"], {"a": "g", "g": 1, "p": fid}, email, password)
+                _single_state["m"] = new_m
+                return data.get("g")
+            except Exception as ex:
+                LOGGER.warning(f"Error refreshing MEGA file URL: {ex}")
+                return None
 
         res = _download_file_chunks(
             info["file_url"],
@@ -601,6 +623,7 @@ def _mega_py_start_download(listener, path, info, status_helper):
             info["meta_mac"],
             status_helper=status_helper,
             listener=listener,
+            get_url_cb=_refresh_single_url,
             base_downloaded=0,
         )
         return res
@@ -631,7 +654,7 @@ def _mega_py_start_download(listener, path, info, status_helper):
             def refresh_file_url():
                 try:
                     curr_m = nonlocal_state["m"]
-                    data, new_m = _execute_mega_py_request(curr_m, dict(req_data))
+                    data, new_m = _execute_mega_py_request(curr_m, dict(req_data), email, password)
                     nonlocal_state["m"] = new_m
                     return data.get("g")
                 except Exception as ex:
@@ -639,7 +662,7 @@ def _mega_py_start_download(listener, path, info, status_helper):
                     return None
 
             try:
-                file_data, m = _execute_mega_py_request(m, dict(req_data))
+                file_data, m = _execute_mega_py_request(m, dict(req_data), email, password)
                 nonlocal_state["m"] = m
             except Exception as e:
                 LOGGER.warning(f"Error fetching file URL for node {file_obj['name']}: {e}")
@@ -674,7 +697,7 @@ def _mega_py_start_download(listener, path, info, status_helper):
         return True
 
 
-async def _download_mega_py(listener, path, email, password):
+async def _download_mega_py(listener, path, email, password, skip_precheck=False):
     from ...ext_utils.bot_utils import sync_to_async
 
     await makedirs(path, exist_ok=True)
@@ -693,35 +716,35 @@ async def _download_mega_py(listener, path, email, password):
         await listener.on_download_error(f"Mega download failed: {e}")
         return
 
-    msg, button = await stop_duplicate_check(listener)
-    if msg:
-        await listener.on_download_error(msg, button)
-        return
-
-    if limit_exceeded := await limit_checker(listener):
-        await listener.on_download_error(limit_exceeded, is_limit=True)
-        return
-
-    added_to_queue, event = await check_running_tasks(listener)
-    if added_to_queue:
-        async with task_dict_lock:
-            task_dict[listener.mid] = QueueStatus(listener, gid, "dl")
-        await listener.on_download_start()
-        if listener.multi <= 1:
-            await send_status_message(listener.message)
-        await event.wait()
-        if listener.is_cancelled:
+    added_to_queue = False
+    if not skip_precheck:
+        msg, button = await stop_duplicate_check(listener)
+        if msg:
+            await listener.on_download_error(msg, button)
             return
+
+        if limit_exceeded := await limit_checker(listener):
+            await listener.on_download_error(limit_exceeded, is_limit=True)
+            return
+
+        added_to_queue, event = await check_running_tasks(listener)
+        if added_to_queue:
+            async with task_dict_lock:
+                task_dict[listener.mid] = QueueStatus(listener, gid, "dl")
+            await listener.on_download_start()
+            if listener.multi <= 1:
+                await send_status_message(listener.message)
+            await event.wait()
+            if listener.is_cancelled:
+                return
 
     status_helper = MegaPyStatusHelper(listener, gid)
     async with task_dict_lock:
         task_dict[listener.mid] = status_helper
 
-    if added_to_queue:
+    if not skip_precheck:
         await listener.on_download_start()
-    else:
-        await listener.on_download_start()
-        if listener.multi <= 1:
+        if not added_to_queue and listener.multi <= 1:
             await send_status_message(listener.message)
 
     if listener.is_cancelled:
@@ -735,6 +758,8 @@ async def _download_mega_py(listener, path, email, password):
             path,
             info,
             status_helper,
+            email,
+            password,
         )
         if not res or listener.is_cancelled:
             return
@@ -834,8 +859,7 @@ async def add_mega_download(listener, path):
         return
 
     user_dict = user_data.get(listener.user_id, {})
-    mega_email = str(user_dict.get("MEGA_EMAIL") or Config.MEGA_EMAIL or "").strip()
-    mega_password = str(user_dict.get("MEGA_PASSWORD") or Config.MEGA_PASSWORD or "").strip()
+    mega_email, mega_password, _ = resolve_mega_credentials(user_dict)
 
     if not await _reserve_link(listener.link):
         await listener.on_download_error(
@@ -855,6 +879,7 @@ async def add_mega_download(listener, path):
     async_api = None
     mega_base = ""
     sdk_failed = False
+    is_folder = False
     try:
         sdk_gid = token_hex(5)
         await makedirs(path, exist_ok=True)
@@ -1068,7 +1093,7 @@ async def add_mega_download(listener, path):
 
             if getattr(dl_listener, "is_session_expired", False):
                 LOGGER.warning("MegaDownload: session expired during download attempt %s, falling back to python downloader", attempt + 1)
-                await _download_mega_py(listener, path, mega_email, mega_password)
+                await _download_mega_py(listener, path, mega_email, mega_password, skip_precheck=True)
                 return
 
             if dl_listener.error and not dl_listener.retryable_error:
@@ -1171,4 +1196,5 @@ async def add_mega_download(listener, path):
                                 async_api._folder_listener
                             )
         await _release_link(listener.link)
-        await clean_download(mega_base)
+        if mega_base:
+            await clean_download(mega_base)

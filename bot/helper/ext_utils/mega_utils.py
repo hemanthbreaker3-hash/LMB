@@ -1,3 +1,4 @@
+from html import escape
 from shutil import rmtree as shutil_rmtree
 from tempfile import mkdtemp
 
@@ -18,6 +19,23 @@ except (ImportError, SyntaxError, Exception):
 from .bot_utils import sync_to_async
 from .status_utils import get_readable_file_size
 from ..listeners.mega_listener import _call_attr, _get_node_handle, _mega_error_format
+
+
+
+def resolve_mega_credentials(user_dict=None, config_obj=None):
+    """Return (email, password, source) without ever mixing user email with global password."""
+    if config_obj is None:
+        from ...core.config_manager import Config as config_obj
+    ud = user_dict if isinstance(user_dict, dict) else {}
+    u_email = str(ud.get("MEGA_EMAIL") or "").strip()
+    u_pass = str(ud.get("MEGA_PASSWORD") or "").strip()
+    if u_email:
+        return u_email, u_pass, "user"
+    g_email = str(getattr(config_obj, "MEGA_EMAIL", "") or "").strip()
+    g_pass = str(getattr(config_obj, "MEGA_PASSWORD", "") or "").strip()
+    if g_email and g_pass:
+        return g_email, g_pass, "global"
+    return "", "", "none"
 
 
 class MegaAccountListener(MegaListener):
@@ -205,8 +223,8 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
             text = (
                 f"⌬ <b>Mega Account Info</b>\n"
                 f"│\n"
-                f"┠ <b>Email</b> → <code>{email}</code>\n"
-                f"┠ <b>Account Name</b> → {user_info.get('name', 'N/A') if isinstance(user_info, dict) else 'N/A'}\n"
+                f"┠ <b>Email</b> → <code>{escape(email)}</code>\n"
+                f"┠ <b>Account Name</b> → {escape(str(user_info.get('name', 'N/A'))) if isinstance(user_info, dict) else 'N/A'}\n"
                 f"┃\n"
                 f"┠ <b>Storage</b> → {get_readable_file_size(used_bytes)} / "
                 f"{get_readable_file_size(total_bytes)} ({pct}%)\n"
@@ -216,10 +234,7 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
             err_msg = str(e)
             if "No module named 'Crypto'" in err_msg or "Crypto" in err_msg:
                 err_msg = "PyCryptodome package required for Mega crypto features."
-            return f"⌬ <b>Mega Account Info</b>\n│\n┖ Error: {err_msg}"
-
-    if MegaApi is None:
-        return "⌬ <b>Mega Account Info</b>\n│\n┖ <i>MEGA SDK / mega module not available.</i>"
+            return f"⌬ <b>Mega Account Info</b>\n│\n┖ Error: {escape(err_msg)}"
 
     base_dir = mkdtemp(prefix=".mega_account_")
 
@@ -246,17 +261,17 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
 
             method(*args)
 
-            for _ in range(50):
+            for _ in range(300):
                 if listener._done:
                     break
                 sleep(0.1)
             else:
                 return (
-                    f"⌬ <b>Mega Account Info</b>\n│\n┖ {step_name} timed out after 5s"
+                    f"⌬ <b>Mega Account Info</b>\n│\n┖ {step_name} timed out after 30s"
                 )
 
             if listener.error:
-                return f"⌬ <b>Mega Account Info</b>\n│\n┖ {step_name} failed: {_mega_error_format(listener.error)}"
+                return f"⌬ <b>Mega Account Info</b>\n│\n┖ {step_name} failed: {escape(str(_mega_error_format(listener.error)))}"
 
         info = listener.result
         if not info:
@@ -282,8 +297,8 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
         text = (
             f"⌬ <b>Mega Account Info</b>\n"
             f"│\n"
-            f"┠ <b>Email</b> → <code>{email}</code>\n"
-            f"┠ <b>Account Type</b> → {pro_name}\n"
+            f"┠ <b>Email</b> → <code>{escape(email)}</code>\n"
+            f"┠ <b>Account Type</b> → {escape(pro_name)}\n"
         )
         if pro_expiration > 0:
             text += f"┠ <b>Pro Expires</b> → {strftime('%Y-%m-%d', gmtime(pro_expiration))}\n"
@@ -317,7 +332,7 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
         return text
 
     except Exception as e:
-        return f"⌬ <b>Mega Account Info</b>\n│\n┖ Error: {e}"
+        return f"⌬ <b>Mega Account Info</b>\n│\n┖ Error: {escape(str(e))}"
     finally:
         try:
             api.logout(False)
