@@ -576,8 +576,20 @@ def _rich_markup(markup):
             style = getattr(button, "style", None)
             if style is not None:
                 style = getattr(style, "value", style)
-                if str(style).lower() in {"primary", "success", "danger", "link"}:
-                    item["style"] = str(style).lower()
+                s_low = str(style).lower()
+                if s_low in {"primary", "success", "danger"}:
+                    item["style"] = s_low
+            else:
+                txt_low = str(button.text).lower()
+                if any(w in txt_low for w in ("cancel", "stop", "abort", "delete", "close")):
+                    item["style"] = "danger"
+                elif any(w in txt_low for w in ("save", "done", "confirm", "start")):
+                    item["style"] = "success"
+                elif any(w in txt_low for w in ("refresh", "prev", "next", "tasks", "status", "page")):
+                    item["style"] = "primary"
+            icon_id = getattr(button, "icon_custom_emoji_id", None)
+            if icon_id:
+                item["icon_custom_emoji_id"] = str(icon_id)
             for field in fields:
                 value = getattr(button, field, None)
                 if value is not None:
@@ -605,74 +617,139 @@ def _rich_status_html(text):
     return html_txt[:32760] + "..." if len(html_txt) > 32768 else html_txt
 
 
+class _BotApiMessage:
+    """Lightweight Message shim returned from direct Telegram Bot API calls (zero extra get_messages RTT)."""
+    def __init__(self, chat_id: int, message_id: int, text: str = ""):
+        self.id = int(message_id)
+        self.message_id = int(message_id)
+        self.text = text
+        self.empty = False
+        self.chat = type("_Chat", (), {"id": int(chat_id)})()
+        self._client = TgClient.bot
+
+    async def delete(self):
+        return await TgClient.bot.delete_messages(self.chat.id, self.id)
+
+    async def edit_text(self, text, reply_markup=None, parse_mode=None, disable_web_page_preview=True):
+        return await TgClient.bot.edit_message_text(
+            chat_id=self.chat.id,
+            message_id=self.id,
+            text=text,
+            parse_mode=parse_mode or ParseMode.HTML,
+            reply_markup=reply_markup,
+            disable_web_page_preview=disable_web_page_preview,
+        )
+
+
+async def _bot_api_call(method: str, payload: dict):
+    """Call official https://core.telegram.org/bots/api endpoint directly."""
+    token = getattr(Config, "BOT_TOKEN", "")
+    if not token:
+        raise RuntimeError("BOT_TOKEN is not configured")
+    url = f"https://api.telegram.org/bot{token}/{method}"
+    session = await _get_rich_session()
+    async with session.post(url, json=payload) as response:
+        data = await response.json(content_type=None)
+    if not data.get("ok"):
+        desc = str(data.get("description") or f"{method} failed")
+        code = data.get("error_code")
+        low = desc.lower()
+        if "message is not modified" in low:
+            return {"not_modified": True}
+        if "message to edit not found" in low or "message can't be edited" in low:
+            raise _RichMessageGoneError(desc)
+        if code == 429:
+            retry = float((data.get("parameters") or {}).get("retry_after") or 3)
+            _RICH_COOLDOWN[str(payload.get("chat_id", ""))] = _monotonic() + retry + 0.5
+            raise _RichTransientError(desc)
+        raise RuntimeError(desc)
+    return data.get("result")
+
+
 async def _send_rich_status(chat_id, text, markup=None, reply_to=None):
-    """Prefer Telegram Rich Messages, falling back to a normal HTML message."""
+    """Send status instantly via official Telegram Bot API (styled buttons + HTML), with MTProto fallback."""
     chat_id = int(chat_id)
     text = apply_premium_emojis(str(text))
-    sent_id = None
+    payload = {
+        "chat_id": chat_id,
+        "text": text[:4096],
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+        "disable_notification": True,
+    }
+    keyboard = _rich_markup(markup)
+    if keyboard:
+        payload["reply_markup"] = keyboard
+    if reply_to:
+        payload["reply_parameters"] = {"message_id": int(reply_to), "allow_sending_without_reply": True}
+
     try:
-        payload = {"chat_id": chat_id, "rich_message": {"html": _rich_status_html(text)}}
-        keyboard = _rich_markup(markup)
-        if keyboard:
-            payload["reply_markup"] = keyboard
-        if reply_to:
-            payload["reply_parameters"] = {"message_id": int(reply_to)}
-        result = await _rich_api("sendRichMessage", payload)
-        sent_id = int(result["message_id"])
-        message = await TgClient.bot.get_messages(chat_id, sent_id)
-        if message and not getattr(message, "empty", False):
-            message.text = text
-            return message
-        raise RuntimeError("Telegram sent the rich status message but it could not be fetched")
-    except _RichTransientError as e:
-        LOGGER.debug("Rich status send skipped (%s); using HTML fallback", e)
+        result = await _bot_api_call("sendMessage", payload)
+        if isinstance(result, dict) and result.get("message_id"):
+            return _BotApiMessage(chat_id, int(result["message_id"]), text)
     except Exception as e:
-        LOGGER.warning("Rich status send failed (%s); trying the regular HTML message API", e)
-        # If Rich Message sending succeeded but the client could not fetch the Message,
-        # remove that copy before sending the compatibility fallback.
-        if sent_id is not None:
+        # Retry once without button style field if the Telegram client/server rejects style
+        if "style" in str(e).lower() and keyboard:
             try:
-                await TgClient.bot.delete_messages(chat_id, sent_id)
-            except Exception:
-                LOGGER.debug("Could not remove an unfetched rich status message", exc_info=True)
-        reply_parameters = ReplyParameters(message_id=int(reply_to)) if reply_to else None
-        fallback = await TgClient.bot.send_message(
-            chat_id=chat_id,
-            text=text,
-            parse_mode=ParseMode.HTML,
-            reply_markup=markup,
-            reply_parameters=reply_parameters,
-            disable_web_page_preview=True,
-            disable_notification=True,
-        )
-        return fallback
+                stripped = {"inline_keyboard": [[{k: v for k, v in b.items() if k != "style"} for b in r] for r in keyboard.get("inline_keyboard", [])]}
+                payload["reply_markup"] = stripped
+                result = await _bot_api_call("sendMessage", payload)
+                if isinstance(result, dict) and result.get("message_id"):
+                    return _BotApiMessage(chat_id, int(result["message_id"]), text)
+            except Exception as e2:
+                LOGGER.debug("Bot API sendMessage retry without style failed: %s", e2)
+        LOGGER.debug("Bot API instant status send failed (%s); using MTProto fallback", e)
+
+    reply_parameters = ReplyParameters(message_id=int(reply_to)) if reply_to else None
+    return await TgClient.bot.send_message(
+        chat_id=chat_id,
+        text=text[:4096],
+        parse_mode=ParseMode.HTML,
+        reply_markup=markup,
+        reply_parameters=reply_parameters,
+        disable_web_page_preview=True,
+        disable_notification=True,
+    )
 
 
 async def _edit_rich_status(message, text, markup=None):
-    """Edit a Rich Message, with an HTML edit/replacement fallback."""
+    """Edit status via official Telegram Bot API (styled buttons + HTML), with MTProto/replace fallback."""
     text = apply_premium_emojis(str(text))
+    chat_id = int(message.chat.id)
+    msg_id = int(message.id)
+    payload = {
+        "chat_id": chat_id,
+        "message_id": msg_id,
+        "text": text[:4096],
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+    keyboard = _rich_markup(markup)
+    if keyboard:
+        payload["reply_markup"] = keyboard
+
     try:
-        payload = {
-            "chat_id": int(message.chat.id),
-            "message_id": int(message.id),
-            "rich_message": {"html": _rich_status_html(text)},
-        }
-        keyboard = _rich_markup(markup)
-        if keyboard:
-            payload["reply_markup"] = keyboard
-        await _rich_api("editMessageText", payload)
+        await _bot_api_call("editMessageText", payload)
         message.text = text
         return message
     except _RichMessageGoneError:
-        replacement = await _send_rich_status(int(message.chat.id), text, markup)
-        return replacement
-    except _RichTransientError as e:
-        LOGGER.debug("Rich status edit skipped (%s); using HTML fallback", e)
+        return await _send_rich_status(chat_id, text, markup)
     except Exception as e:
-        LOGGER.warning("Rich status edit failed (%s); trying a regular HTML edit", e)
+        if "style" in str(e).lower() and keyboard:
+            try:
+                stripped = {"inline_keyboard": [[{k: v for k, v in b.items() if k != "style"} for b in r] for r in keyboard.get("inline_keyboard", [])]}
+                payload["reply_markup"] = stripped
+                await _bot_api_call("editMessageText", payload)
+                message.text = text
+                return message
+            except _RichMessageGoneError:
+                return await _send_rich_status(chat_id, text, markup)
+            except Exception:
+                pass
+        LOGGER.debug("Bot API editMessageText failed (%s); using MTProto fallback", e)
 
     try:
-        updated = await edit_message(message, text, markup)
+        updated = await edit_message(message, text[:4096], markup)
         if updated is None:
             message.text = text
             return message
@@ -682,7 +759,7 @@ async def _edit_rich_status(message, text, markup=None):
     except Exception:
         LOGGER.warning("Regular status edit failed; replacing the status message", exc_info=True)
 
-    replacement = await _send_rich_status(int(message.chat.id), text, markup)
+    replacement = await _send_rich_status(chat_id, text, markup)
     await delete_message(message)
     return replacement
 
@@ -778,7 +855,7 @@ async def send_status_message(msg, user_id=0, force_new=False):
             except Exception:
                 LOGGER.error("Status send failed after Rich Message and HTML fallbacks", exc_info=True)
                 return
-            if isinstance(message, str):
+            if not message or isinstance(message, str):
                 LOGGER.error(
                     f"Status with id: {sid} haven't been sent. Error: {message}"
                 )
@@ -796,7 +873,7 @@ async def send_status_message(msg, user_id=0, force_new=False):
             except Exception:
                 LOGGER.error("Status send failed after Rich Message and HTML fallbacks", exc_info=True)
                 return
-            if isinstance(message, str):
+            if not message or isinstance(message, str):
                 LOGGER.error(
                     f"Status with id: {sid} haven't been sent. Error: {message}"
                 )
