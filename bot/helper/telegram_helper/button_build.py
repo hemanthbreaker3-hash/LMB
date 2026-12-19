@@ -20,15 +20,39 @@ def style_button_text(text):
     return "".join(out)
 
 
-def random_button_style():
-    """Return one Telegram-native button colour (blue, green, or red)."""
-    return random.choice((ButtonStyle.PRIMARY, ButtonStyle.SUCCESS, ButtonStyle.DANGER))
-
-
-def _btn_style(style=None):
+def semantic_button_style(label="", style=None):
+    """Return consistent Telegram Bot API button style (primary/success/danger)."""
     if style in (ButtonStyle.DANGER, ButtonStyle.SUCCESS, ButtonStyle.PRIMARY):
         return style
-    return random_button_style()
+    if isinstance(style, str):
+        s_low = style.strip().lower()
+        if s_low == "danger":
+            return ButtonStyle.DANGER
+        if s_low == "success":
+            return ButtonStyle.SUCCESS
+        if s_low == "primary":
+            return ButtonStyle.PRIMARY
+    txt = str(label or "").lower()
+    if any(w in txt for w in (
+        "cancel", "stop", "abort", "delete", "remove", "reset", "close",
+        "clear", "reject", "ban", "kick", "disable", "off", "drop",
+    )):
+        return ButtonStyle.DANGER
+    if any(w in txt for w in (
+        "save", "done", "confirm", "start", "apply", "upload", "enable",
+        "accept", "continue", "add", "submit", "ok", "yes", "✓", "✅",
+    )):
+        return ButtonStyle.SUCCESS
+    return ButtonStyle.PRIMARY
+
+
+def random_button_style():
+    """Kept for backwards compatibility; returns primary Bot API button style."""
+    return ButtonStyle.PRIMARY
+
+
+def _btn_style(style=None, label=""):
+    return semantic_button_style(label=label, style=style)
 
 
 def valid_url(link):
@@ -61,14 +85,14 @@ class ButtonMaker:
             LOGGER.warning(f"dropping button {key!r} with unusable url {link!r}")
             return self
         self.buttons[position if position in self.buttons else "default"].append(
-            InlineKeyboardButton(text=style_button_text(key), url=safe, style=_btn_style(style))
+            InlineKeyboardButton(text=style_button_text(key), url=safe, style=_btn_style(style, key))
         )
         return self
 
     def web_app_button(self, key, link, position=None, style=None):
         self.buttons[position if position in self.buttons else "default"].append(
             InlineKeyboardButton(
-                text=style_button_text(key), web_app=WebAppInfo(url=link), style=_btn_style(style)
+                text=style_button_text(key), web_app=WebAppInfo(url=link), style=_btn_style(style, key)
             )
         )
         return self
@@ -85,7 +109,7 @@ class ButtonMaker:
                 )
                 btn_data = encoded[:64].decode("utf-8", errors="ignore")
         self.buttons[position if position in self.buttons else "default"].append(
-            InlineKeyboardButton(text=style_button_text(key), callback_data=btn_data, style=_btn_style(style))
+            InlineKeyboardButton(text=style_button_text(key), callback_data=btn_data, style=_btn_style(style, key))
         )
         return self
 

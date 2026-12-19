@@ -307,9 +307,17 @@ def main():
     _fetch_config_from_db(config_file, _db_partition_id(bot_token.split(":", 1)[0]))
     upstream_repo = str(config_file.get("UPSTREAM_REPO", "") or "").strip()
     upstream_branch = str(config_file.get("UPSTREAM_BRANCH", "") or "").strip() or "wzv3"
+    from sys import argv
+    skip_packages = (
+        "--skip-packages" in argv
+        or str(environ.get("SKIP_PACKAGE_UPDATE", "")).strip().lower() in ("1", "true", "yes")
+    )
     _run_update(upstream_repo, upstream_branch, version)
     _cleanup()
-    _update_packages()
+    if skip_packages:
+        _LOGGER.info("Skipping pip/runtime package updates (--skip-packages / SKIP_PACKAGE_UPDATE=1).")
+    else:
+        _update_packages()
 
 
 if __name__ == "__main__":

@@ -79,7 +79,7 @@ async def send_message(message, text, buttons=None, block=True, photo=None, **kw
             except MediaCaptionTooLong:
                 return await send_message(
                     message,
-                    text[:1024],
+                    strip_premium_emojis(text)[:1020] + "...",
                     buttons,
                     block,
                     photo,
@@ -108,14 +108,24 @@ async def send_message(message, text, buttons=None, block=True, photo=None, **kw
             text = str(text)
 
         if isinstance(message, Message):
-            return await message.reply(
-                text=text,
-                reply_parameters=ReplyParameters(message_id=message.id),
-                disable_web_page_preview=True,
-                disable_notification=True,
-                reply_markup=buttons,
-                **kwargs,
-            )
+            try:
+                return await message.reply(
+                    text=text,
+                    reply_parameters=ReplyParameters(message_id=message.id),
+                    disable_web_page_preview=True,
+                    disable_notification=True,
+                    reply_markup=buttons,
+                    **kwargs,
+                )
+            except MessageIdInvalid:
+                return await TgClient.bot.send_message(
+                    chat_id=message.chat.id,
+                    text=text,
+                    disable_web_page_preview=True,
+                    disable_notification=True,
+                    reply_markup=buttons,
+                    **kwargs,
+                )
         from ..ext_utils.bot_utils import parse_dest
         target_chat, target_thread = parse_dest(message)
         if target_thread and "message_thread_id" not in kwargs:
@@ -157,10 +167,31 @@ async def send_message(message, text, buttons=None, block=True, photo=None, **kw
 async def edit_message(message, text, buttons=None, block=True, photo=None):
     text = apply_premium_emojis(text) if isinstance(text, str) else apply_premium_emojis(str(text))
     img_photo = choice(Config.IMAGES) if (photo == "IMAGES" and Config.USE_IMAGES and Config.IMAGES) else (None if photo == "IMAGES" else photo)
+    if message is None:
+        return "MESSAGE_ID_INVALID"
+    if isinstance(message, _BotApiMessage):
+        try:
+            payload = {
+                "chat_id": int(message.chat.id),
+                "message_id": int(message.id),
+                "text": text[:4090] + "..." if len(text) > 4096 else text,
+                "parse_mode": "HTML",
+                "link_preview_options": {"is_disabled": True},
+            }
+            kb = _rich_markup(buttons)
+            if kb:
+                payload["reply_markup"] = kb
+            await _bot_api_call("editMessageText", payload)
+            message.text = text
+            return message
+        except _RichMessageGoneError:
+            return "MESSAGE_ID_INVALID"
+        except Exception as e:
+            LOGGER.debug("Bot API edit_message fallback (%s)", e)
     try:
         if not isinstance(text, str):
             text = str(text)
-        if message.media:
+        if getattr(message, "media", None):
             caption_text = text[:1020] + "..." if len(text) > 1024 else text
             if img_photo:
                 try:
@@ -279,7 +310,7 @@ async def send_rss(text, chat_id, thread_id):
 
 
 async def delete_message(*args):
-    tasks = [msg.delete() for msg in args if isinstance(msg, Message)]
+    tasks = [msg.delete() for msg in args if msg is not None and hasattr(msg, "delete") and callable(msg.delete)]
     if not tasks:
         return
     results = await gather(*tasks, return_exceptions=True)
@@ -580,7 +611,12 @@ def _rich_markup(markup):
                 if s_low in {"primary", "success", "danger"}:
                     item["style"] = s_low
             else:
-                txt_low = str(button.text).lower()
+                # Normalize mathematical bold uppercase sans-serif (U+1D5D4..U+1D5ED) back to ASCII for matching
+                raw_t = "".join(
+                    chr(ord(c) - 0x1D5D4 + 65) if 0x1D5D4 <= ord(c) <= 0x1D5ED else c
+                    for c in str(button.text)
+                )
+                txt_low = raw_t.lower()
                 if any(w in txt_low for w in ("cancel", "stop", "abort", "delete", "close")):
                     item["style"] = "danger"
                 elif any(w in txt_low for w in ("save", "done", "confirm", "start")):

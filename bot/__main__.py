@@ -203,33 +203,48 @@ from .helper.telegram_helper.message_utils import (
 
 @new_task
 async def restart_sessions_confirm(_, query):
+    if not await CustomFilters.sudo("", query):
+        return await query.answer("Only Owner or Sudo users can restart sessions!", show_alert=True)
     data = (query.data or "").split()
     if len(data) < 2 or data[1] not in ("confirm", "cancel"):
         return await query.answer("Invalid session restart action.", show_alert=True)
     await query.answer()
     message = query.message
+    if message is None:
+        return
     if data[1] == "confirm":
-        reply_to = message.reply_to_message or message
+        reply_to = message.reply_to_message or message.chat.id
         restart_message = await send_message(
             reply_to, "<b>🔄 Restarting user sessions...</b>\n\nPlease wait."
         )
         await delete_message(message)
         try:
             await TgClient.reload()
+            try:
+                before = {g: len(hs) for g, hs in TgClient.bot.dispatcher.handlers.items()}
+            except Exception:
+                before = {}
             await add_handlers()
+            for group, old_count in before.items():
+                if group in TgClient.bot.dispatcher.handlers:
+                    TgClient.bot.dispatcher.handlers[group] = TgClient.bot.dispatcher.handlers[
+                        group
+                    ][old_count:]
             TgClient.bot.add_handler(
                 CallbackQueryHandler(
                     restart_sessions_confirm,
                     filters=regex("^sessionrestart") & CustomFilters.sudo,
                 )
             )
-            await edit_message(restart_message, "<b>✅ User sessions restarted successfully.</b>")
+            if restart_message:
+                await edit_message(restart_message, "<b>✅ User sessions restarted successfully.</b>")
         except Exception:
             LOGGER.exception("User session restart failed")
-            await edit_message(
-                restart_message,
-                "<b>❌ User session restart failed.</b>\n\nCheck the bot logs for details.",
-            )
+            if restart_message:
+                await edit_message(
+                    restart_message,
+                    "<b>❌ User session restart failed.</b>\n\nCheck the bot logs for details.",
+                )
     else:
         await delete_message(message)
 
