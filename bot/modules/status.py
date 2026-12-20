@@ -34,6 +34,7 @@ from ..helper.telegram_helper.message_utils import (
     send_message,
     delete_message,
     clear_status_message,
+    clear_chat_status_messages,
     auto_delete_message,
     send_status_message,
     update_status_message,
@@ -72,6 +73,7 @@ async def task_status(_, message):
             elif command_args[1].lstrip("-").isdigit():
                 target_sid = int(command_args[1])
         await clear_status_message(target_sid)
+        await clear_chat_status_messages(message.chat.id)
 
         currentTime = get_readable_time(time() - bot_start_time)
         free = get_readable_file_size(disk_usage(DOWNLOAD_DIR).free)
@@ -114,7 +116,7 @@ async def task_status(_, message):
                     obj.cancel()
                     del intervals["status"][sid]
 
-        await send_status_message(message, target_user_id, force_new=False)
+        await send_status_message(message, target_user_id, force_new=True)
         await delete_message(message)
 
 
@@ -375,6 +377,7 @@ async def tmv_task_status(_, message):
         ]
         count = len(tmv_tasks)
     if count == 0:
+        await clear_chat_status_messages(message.chat.id)
         currentTime = get_readable_time(time() - bot_start_time)
         free = get_readable_file_size(disk_usage(DOWNLOAD_DIR).free)
         msg = (
@@ -414,5 +417,5 @@ async def tmv_task_status(_, message):
 
     # Reuse the standard status pipeline but force TMV-only view via a temporary attribute.
     setattr(message, "_status_tmv_only", True)
-    await send_status_message(message, target_user_id, force_new=False)
+    await send_status_message(message, target_user_id, force_new=True)
     await delete_message(message)

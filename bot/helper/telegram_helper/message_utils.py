@@ -1,7 +1,7 @@
 from asyncio import sleep, gather
 from random import choice
 from re import match as re_match
-from time import time
+from time import time, monotonic as _monotonic
 import json
 import aiohttp
 
@@ -340,6 +340,31 @@ async def clear_status_message(sid):
             interval.cancel()
     if state and state.get("message"):
         await delete_message(state["message"])
+
+
+def _pop_chat_status_messages(chat_id, exclude_sid=None):
+    """Caller must hold task_dict_lock. Pop all status entries displayed in chat_id."""
+    old_msgs = []
+    target_chat = int(chat_id)
+    for k, st in list(status_dict.items()):
+        if exclude_sid is not None and k == exclude_sid:
+            continue
+        m = st.get("message") if isinstance(st, dict) else None
+        m_chat = getattr(getattr(m, "chat", None), "id", None)
+        if m_chat is not None and int(m_chat) == target_chat:
+            status_dict.pop(k, None)
+            if interval := intervals["status"].pop(k, None):
+                interval.cancel()
+            old_msgs.append(m)
+    return old_msgs
+
+
+async def clear_chat_status_messages(chat_id, exclude_sid=None):
+    """Remove every cached status card currently living in chat_id."""
+    async with task_dict_lock:
+        old_msgs = _pop_chat_status_messages(chat_id, exclude_sid=exclude_sid)
+    for old_m in old_msgs:
+        await delete_message(old_m)
 
 
 async def delete_status():
@@ -851,12 +876,14 @@ async def update_status_message(sid, force=False):
 async def send_status_message(msg, user_id=0, force_new=False):
     if intervals["stopAll"]:
         return
-    sid = user_id or msg.chat.id
+    chat_id = msg.chat.id if isinstance(msg, Message) else int(msg)
+    sid = user_id or chat_id
     is_user = bool(user_id)
+    old_to_delete = []
     async with task_dict_lock:
         if sid in status_dict:
-            # Throttle repeated /status and /s1 commands; reuse the active card.
-            if time() - status_dict[sid].get("time", 0) < 3:
+            # Only throttle automatic/non-forced refreshes; explicit /status always deletes old & sends new.
+            if not force_new and time() - status_dict[sid].get("time", 0) < 3:
                 return
             page_no = status_dict[sid]["page_no"]
             status = status_dict[sid]["status"]
@@ -869,64 +896,82 @@ async def send_status_message(msg, user_id=0, force_new=False):
                 if obj := intervals["status"].pop(sid, None):
                     obj.cancel()
                 if old_state and old_state.get("message"):
-                    await delete_message(old_state["message"])
-                return
+                    old_to_delete.append(old_state["message"])
+                old_to_delete.extend(_pop_chat_status_messages(chat_id, exclude_sid=sid))
+                return_early = True
+            else:
+                return_early = False
 
-            if not force_new and status_dict[sid].get("message"):
+            if not return_early:
+                if not force_new and status_dict[sid].get("message"):
+                    try:
+                        edited = await _edit_rich_status(status_dict[sid]["message"], text, buttons)
+                    except Exception:
+                        LOGGER.error("Status edit failed after Rich Message and HTML fallbacks", exc_info=True)
+                        return
+                    if not isinstance(edited, str):
+                        edited.text = text
+                        status_dict[sid]["message"] = edited
+                        status_dict[sid]["time"] = time()
+                        return
+
+                old_message = status_dict[sid].get("message")
+                if old_message:
+                    old_to_delete.append(old_message)
+                old_to_delete.extend(_pop_chat_status_messages(chat_id, exclude_sid=sid))
                 try:
-                    edited = await _edit_rich_status(status_dict[sid]["message"], text, buttons)
+                    message = await _send_rich_status(chat_id, text, buttons, msg.id if isinstance(msg, Message) else None)
                 except Exception:
-                    LOGGER.error("Status edit failed after Rich Message and HTML fallbacks", exc_info=True)
+                    LOGGER.error("Status send failed after Rich Message and HTML fallbacks", exc_info=True)
                     return
-                if not isinstance(edited, str):
-                    edited.text = text
-                    status_dict[sid]["message"] = edited
-                    status_dict[sid]["time"] = time()
+                if not message or isinstance(message, str):
+                    LOGGER.error(
+                        f"Status with id: {sid} haven't been sent. Error: {message}"
+                    )
                     return
-
-            old_message = status_dict[sid]["message"]
-            try:
-                chat_id = msg.chat.id if isinstance(msg, Message) else int(msg)
-                message = await _send_rich_status(chat_id, text, buttons, msg.id if isinstance(msg, Message) else None)
-            except Exception:
-                LOGGER.error("Status send failed after Rich Message and HTML fallbacks", exc_info=True)
-                return
-            if not message or isinstance(message, str):
-                LOGGER.error(
-                    f"Status with id: {sid} haven't been sent. Error: {message}"
-                )
-                return
-            await delete_message(old_message)
-            message.text = text
-            status_dict[sid].update({"message": message, "time": time()})
+                message.text = text
+                status_dict[sid].update({"message": message, "time": time()})
         else:
             text, buttons = await get_readable_message(sid, is_user)
             if text is None:
-                return
-            try:
-                chat_id = msg.chat.id if isinstance(msg, Message) else int(msg)
-                message = await _send_rich_status(chat_id, text, buttons, msg.id if isinstance(msg, Message) else None)
-            except Exception:
-                LOGGER.error("Status send failed after Rich Message and HTML fallbacks", exc_info=True)
-                return
-            if not message or isinstance(message, str):
-                LOGGER.error(
-                    f"Status with id: {sid} haven't been sent. Error: {message}"
-                )
-                return
-            message.text = text
-            status_dict[sid] = {
-                "message": message,
-                "time": time(),
-                "page_no": 1,
-                "page_step": 1,
-                "status": "All",
-                "is_user": is_user,
-            }
-        if not intervals["status"].get(sid) and not is_user:
+                old_to_delete.extend(_pop_chat_status_messages(chat_id))
+                return_early = True
+            else:
+                return_early = False
+                # Always remove any prior status card living in the same DM/chat (e.g., different sid/user).
+                old_to_delete.extend(_pop_chat_status_messages(chat_id))
+                try:
+                    message = await _send_rich_status(chat_id, text, buttons, msg.id if isinstance(msg, Message) else None)
+                except Exception:
+                    LOGGER.error("Status send failed after Rich Message and HTML fallbacks", exc_info=True)
+                    return
+                if not message or isinstance(message, str):
+                    LOGGER.error(
+                        f"Status with id: {sid} haven't been sent. Error: {message}"
+                    )
+                    return
+                message.text = text
+                status_dict[sid] = {
+                    "message": message,
+                    "time": time(),
+                    "page_no": 1,
+                    "page_step": 1,
+                    "status": "All",
+                    "is_user": is_user,
+                }
+        if not return_early and not intervals["status"].get(sid) and not is_user:
             intervals["status"][sid] = SetInterval(
                 Config.STATUS_UPDATE_INTERVAL, update_status_message, sid
             )
+
+    # Delete all superseded status messages in this chat/DM cleanly (deduplicated by message id)
+    seen_ids = set()
+    for old_m in old_to_delete:
+        key = (getattr(getattr(old_m, "chat", None), "id", None), getattr(old_m, "id", None))
+        if key in seen_ids:
+            continue
+        seen_ids.add(key)
+        await delete_message(old_m)
 
 
 async def open_category_btns(message):

@@ -30,6 +30,7 @@ class GoogleDriveDownload(GoogleDriveHelper):
     def download(self):
         file_id = self.get_id_from_url(self.listener.link, self.listener.user_id)
         self._updater = SetInterval(self.update_interval, self.progress)
+        _retrying = False
         try:
             self.service = self.authorize()
             meta = self.get_file_metadata(file_id)
@@ -52,6 +53,7 @@ class GoogleDriveDownload(GoogleDriveHelper):
                     self.alt_auth = True
                     self.use_sa = False
                     LOGGER.error("File not found. Trying with token.pickle...")
+                    _retrying = True
                     self._updater.cancel()
                     return self.download()
                 err = "File not found!"
@@ -59,7 +61,7 @@ class GoogleDriveDownload(GoogleDriveHelper):
             self.listener.is_cancelled = True
         finally:
             self._updater.cancel()
-            if self.listener.is_cancelled:
+            if _retrying or self.listener.is_cancelled:
                 return
             async_to_sync(self.listener.on_download_complete)
             return
