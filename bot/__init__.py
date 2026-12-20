@@ -2,10 +2,10 @@
 import os as _os
 _os.environ.setdefault("CBGRAM_RUST_CORE", "1")
 _os.environ.setdefault("CBGRAM_UVLOOP", "1")
-_os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "1024")
-_os.environ.setdefault("CBGRAM_WORKERS", "256")
-_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS", "64")
-_os.environ.setdefault("CBGRAM_DOWNLOAD_WORKERS", "64")
+_os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "2048")
+_os.environ.setdefault("CBGRAM_WORKERS", "512")
+_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS", "128")
+_os.environ.setdefault("CBGRAM_DOWNLOAD_WORKERS", "128")
 
 try:
     from uvloop import install

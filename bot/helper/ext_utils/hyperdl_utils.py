@@ -62,11 +62,11 @@ class HypertgDownload(HypertgTransfer):
     KB = 1024
     # Telegram GetFile hard limit is 1 MiB per request; use the max from part 1.
     _MIN_CHUNK = 256 * KB
-    _DEFAULT_PIPELINE = 32
-    _MIN_PIPELINE = 8
+    _DEFAULT_PIPELINE = 48
+    _MIN_PIPELINE = 12
     _MAX_PIPELINE_MULT = 1
-    _LOW_WORKERS = 12
-    _HIGH_WORKERS = min(32, max(12, len(allowed_cpus()) * 6))
+    _LOW_WORKERS = 16
+    _HIGH_WORKERS = min(64, max(24, len(allowed_cpus()) * 8))
     _MAX_RETRIES = 4
 
     def __init__(self, obj):
@@ -88,7 +88,7 @@ class HypertgDownload(HypertgTransfer):
         )
         # Start with a moderately aggressive window; adapt downward on errors/FloodWait.
         # Memory reservations protect the process from unbounded in-flight chunks.
-        self.pipeline_depth = max(min(base_pipe, 40), self._MIN_PIPELINE)
+        self.pipeline_depth = max(min(base_pipe, 64), self._MIN_PIPELINE)
         self.message = None
         self.media = None
         self.dump_chat = None
@@ -737,7 +737,7 @@ class HypertgDownload(HypertgTransfer):
             cidx = await _pick_clients(self.work_loads, use_clients, use_count)
 
         n_use = len(cidx)
-        target_parts = Config.HYPER_THREADS or min(self._HIGH_WORKERS, max(8, n_use * 6))
+        target_parts = Config.HYPER_THREADS or min(self._HIGH_WORKERS, max(16, n_use * 8))
         # Small min_part so multi-session parallelism engages from the first MB.
         min_part = max(self.chunk_size, 256 * self.KB)
         n_parts = (
