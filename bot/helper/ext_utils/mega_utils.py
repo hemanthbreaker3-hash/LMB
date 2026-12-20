@@ -2,40 +2,10 @@ from html import escape
 from shutil import rmtree as shutil_rmtree
 from tempfile import mkdtemp
 
-try:
-    from mega import MegaApi, MegaError, MegaListener, MegaRequest
-except (ImportError, SyntaxError, Exception):
-    try:
-        from megasdk import MegaApi, MegaError, MegaListener, MegaRequest
-    except (ImportError, SyntaxError, Exception):
-        try:
-            from mega import Mega as PyMega
-            MegaApi = MegaError = MegaRequest = None
-        except (ImportError, SyntaxError, Exception):
-            PyMega = MegaApi = MegaError = MegaRequest = None
-        class MegaListener:
-            pass
+from mega import MegaApi, MegaError, MegaListener, MegaRequest
 
 from .bot_utils import sync_to_async
 from .status_utils import get_readable_file_size
-from ..listeners.mega_listener import _call_attr, _get_node_handle, _mega_error_format
-
-
-
-def resolve_mega_credentials(user_dict=None, config_obj=None):
-    """Return (email, password, source) without ever mixing user email with global password."""
-    if config_obj is None:
-        from ...core.config_manager import Config as config_obj
-    ud = user_dict if isinstance(user_dict, dict) else {}
-    u_email = str(ud.get("MEGA_EMAIL") or "").strip()
-    u_pass = str(ud.get("MEGA_PASSWORD") or "").strip()
-    if u_email:
-        return u_email, u_pass, "user"
-    g_email = str(getattr(config_obj, "MEGA_EMAIL", "") or "").strip()
-    g_pass = str(getattr(config_obj, "MEGA_PASSWORD", "") or "").strip()
-    if g_email and g_pass:
-        return g_email, g_pass, "global"
-    return "", "", "none"
 
 
 class MegaAccountListener(MegaListener):
@@ -49,38 +19,37 @@ class MegaAccountListener(MegaListener):
 
     def onRequestFinish(self, api, request, error):
         try:
-            req_type = _call_attr(request, "getType", None)
+            req_type = request.getType()
             if req_type != self.expected_type:
                 return
-            err_code = _call_attr(error, "getErrorCode", MegaError.API_OK) if error else MegaError.API_OK
+            err_code = error.getErrorCode() if error else MegaError.API_OK
             if err_code != MegaError.API_OK:
-                self.error = _call_attr(error, "toString", "API error")
+                self.error = error.toString()
             elif req_type == MegaRequest.TYPE_ACCOUNT_DETAILS:
-                ad = _call_attr(request, "getMegaAccountDetails", None)
+                ad = request.getMegaAccountDetails()
                 if ad is None:
                     self.error = "getMegaAccountDetails returned None"
                 else:
                     info = {
-                        "storage_max": _call_attr(ad, "getStorageMax", 0),
-                        "storage_used": _call_attr(ad, "getStorageUsed", 0),
-                        "transfer_max": _call_attr(ad, "getTransferMax", 0),
-                        "transfer_used": _call_attr(ad, "getTransferUsed", 0),
-                        "pro_level": _call_attr(ad, "getProLevel", 0),
-                        "pro_expiration": _call_attr(ad, "getProExpiration", 0),
+                        "storage_max": ad.getStorageMax(),
+                        "storage_used": ad.getStorageUsed(),
+                        "transfer_max": ad.getTransferMax(),
+                        "transfer_used": ad.getTransferUsed(),
+                        "pro_level": ad.getProLevel(),
+                        "pro_expiration": ad.getProExpiration(),
                     }
                     try:
-                        root_handle = _get_node_handle(api.getRootNode())
-                        if root_handle is not None:
-                            info["num_files"] = _call_attr(ad, "getNumFiles", 0, root_handle)
-                            info["num_folders"] = _call_attr(ad, "getNumFolders", 0, root_handle)
-                            self.root_handle = root_handle
+                        root_handle = api.getRootNode().getHandle()
+                        info["num_files"] = ad.getNumFiles(root_handle)
+                        info["num_folders"] = ad.getNumFolders(root_handle)
+                        self.root_handle = root_handle
                     except Exception:
                         pass
                     self.result = info
             elif req_type == MegaRequest.TYPE_FETCH_NODES:
                 self.result = True
                 try:
-                    self.root_handle = _get_node_handle(api.getRootNode())
+                    self.root_handle = api.getRootNode().getHandle()
                 except Exception:
                     pass
             elif req_type == MegaRequest.TYPE_LOGIN:
@@ -196,49 +165,12 @@ class MegaAccountListener(MegaListener):
 def _get_mega_account_info_sync(email: str, password: str) -> str:
     from time import sleep, gmtime, strftime
 
-    email = str(email or "").strip()
-    password = str(password or "").strip()
     if not email or not password:
         return "⌬ <b>Mega Account Info</b>\n│\n┖ <i>No credentials configured.</i>"
 
-    if MegaApi is None:
-        try:
-            from mega import Mega
-            m = Mega()
-            m.login(email, password)
-            account_info = m.get_storage_space()
-            user_info = m.get_user() or {}
-
-            if isinstance(account_info, dict):
-                used_bytes = account_info.get("used", 0)
-                total_bytes = account_info.get("total", 0)
-            elif isinstance(account_info, (tuple, list)) and len(account_info) >= 2:
-                used_bytes = account_info[0]
-                total_bytes = account_info[1]
-            else:
-                used_bytes = total_bytes = 0
-
-            pct = round((used_bytes / max(total_bytes, 1)) * 100, 2)
-
-            text = (
-                f"⌬ <b>Mega Account Info</b>\n"
-                f"│\n"
-                f"┠ <b>Email</b> → <code>{escape(email)}</code>\n"
-                f"┠ <b>Account Name</b> → {escape(str(user_info.get('name', 'N/A'))) if isinstance(user_info, dict) else 'N/A'}\n"
-                f"┃\n"
-                f"┠ <b>Storage</b> → {get_readable_file_size(used_bytes)} / "
-                f"{get_readable_file_size(total_bytes)} ({pct}%)\n"
-            )
-            return text
-        except Exception as e:
-            err_msg = str(e)
-            if "No module named 'Crypto'" in err_msg or "Crypto" in err_msg:
-                err_msg = "PyCryptodome package required for Mega crypto features."
-            return f"⌬ <b>Mega Account Info</b>\n│\n┖ Error: {escape(err_msg)}"
-
     base_dir = mkdtemp(prefix=".mega_account_")
 
-    api = MegaApi("", base_dir, "HTR-X", 4)
+    api = MegaApi("", base_dir, "WZML-X", 4)
     listener = MegaAccountListener()
     api.addListener(listener)
     api._listener_ref = listener
@@ -271,7 +203,7 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
                 )
 
             if listener.error:
-                return f"⌬ <b>Mega Account Info</b>\n│\n┖ {step_name} failed: {escape(str(_mega_error_format(listener.error)))}"
+                return f"⌬ <b>Mega Account Info</b>\n│\n┖ {step_name} failed: {listener.error}"
 
         info = listener.result
         if not info:
@@ -298,7 +230,7 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
             f"⌬ <b>Mega Account Info</b>\n"
             f"│\n"
             f"┠ <b>Email</b> → <code>{escape(email)}</code>\n"
-            f"┠ <b>Account Type</b> → {escape(pro_name)}\n"
+            f"┠ <b>Account Type</b> → {pro_name}\n"
         )
         if pro_expiration > 0:
             text += f"┠ <b>Pro Expires</b> → {strftime('%Y-%m-%d', gmtime(pro_expiration))}\n"
@@ -314,8 +246,16 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
                 f"┠ <b>Transfer</b> → {get_readable_file_size(transfer_used)} / "
                 f"{get_readable_file_size(transfer_max)} ({transfer_pct}%)\n"
             )
+        elif pro_level == 0:
+            text += (
+                f"┠ <b>Transfer</b> → {get_readable_file_size(transfer_used)} / "
+                f"Dynamic IP limit (rolling 6h window)\n"
+            )
         else:
-            text += f"┠ <b>Transfer</b> → {get_readable_file_size(transfer_used)} / Unlimited\n"
+            text += (
+                f"┠ <b>Transfer</b> → {get_readable_file_size(transfer_used)} / "
+                f"Plan limit\n"
+            )
 
         if listener.root_handle is not None:
             try:
@@ -335,10 +275,6 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
         return f"⌬ <b>Mega Account Info</b>\n│\n┖ Error: {escape(str(e))}"
     finally:
         try:
-            api.logout(False)
-        except Exception:
-            pass
-        try:
             api.removeListener(listener)
         except Exception:
             pass
@@ -350,3 +286,18 @@ def _get_mega_account_info_sync(email: str, password: str) -> str:
 
 async def get_mega_account_info(email: str, password: str) -> str:
     return await sync_to_async(_get_mega_account_info_sync, email, password)
+
+def resolve_mega_credentials(user_dict=None, config_obj=None):
+    """Return (email, password, source) matching WZML-X without mixing user email with global password."""
+    if config_obj is None:
+        from ...core.config_manager import Config as config_obj
+    ud = user_dict if isinstance(user_dict, dict) else {}
+    u_email = str(ud.get("MEGA_EMAIL") or "").strip()
+    u_pass = str(ud.get("MEGA_PASSWORD") or "").strip()
+    if u_email:
+        return u_email, u_pass, "user"
+    g_email = str(getattr(config_obj, "MEGA_EMAIL", "") or "").strip()
+    g_pass = str(getattr(config_obj, "MEGA_PASSWORD", "") or "").strip()
+    if g_email and g_pass:
+        return g_email, g_pass, "global"
+    return "", "", "none"

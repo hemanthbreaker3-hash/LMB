@@ -1,5 +1,6 @@
 from asyncio import create_task, sleep, wait_for, gather, TimeoutError as AsyncTimeoutError
 import json
+from time import time as _tm_time
 from os import makedirs
 from secrets import token_urlsafe
 from functools import partial
@@ -125,12 +126,17 @@ def _write_tm_sync_file(session):
     try:
         makedirs(_TM_SYNC_DIR, exist_ok=True)
         mid = session["mid"]
+        ts = _tm_time()
+        prev_ts = float(session.get("_last_web_sync_ts", 0) or 0)
+        if ts <= prev_ts:
+            ts = prev_ts + 0.001
         payload = {
             "mid": mid,
             "user_id": session["user_id"],
             "token": session["web_token"],
             "saved": False,
             "apply_now": False,
+            "updated_at": ts,
             "files": [
                 {
                     "idx": idx,
@@ -172,14 +178,21 @@ def _write_tm_sync_file(session):
                     ],
                     "selected_audio": sorted(f["selected_audio"]),
                     "selected_sub": sorted(f["selected_sub"]),
+                    "audio_order": list(f.get("audio_order", list(range(len(f["audio_tracks"]))))),
+                    "sub_order": list(f.get("sub_order", list(range(len(f["sub_tracks"]))))),
                     "video_cut_start_ms": max(0, int(f.get("video_cut_start_ms", 0) or 0)),
                     "video_cut_end_ms": max(0, int(f.get("video_cut_end_ms", 0) or 0)),
                 }
                 for idx, f in enumerate(session["files"])
             ],
         }
-        with open(ospath.join(_TM_SYNC_DIR, f"{mid}.json"), "w", encoding="utf-8") as fh:
+        sync_path = ospath.join(_TM_SYNC_DIR, f"{mid}.json")
+        tmp_path = f"{sync_path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
+        from os import replace as _os_replace
+        _os_replace(tmp_path, sync_path)
+        session["_last_web_sync_ts"] = ts
     except Exception as e:
         LOGGER.warning(f"Track Manager: failed to write web sync state: {e}")
 
@@ -191,6 +204,11 @@ def _sync_from_web_file(session):
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
+        file_ts = float(data.get("updated_at", 0) or 0)
+        last_ts = float(session.get("_last_web_sync_ts", 0) or 0)
+        if file_ts <= last_ts and not data.get("apply_now"):
+            return False
+        session["_last_web_sync_ts"] = max(last_ts, file_ts)
         for wf in data.get("files", []):
             idx = int(wf.get("idx", -1))
             if not 0 <= idx < len(session["files"]):
@@ -586,6 +604,7 @@ async def tm_callback(client, query: CallbackQuery):
                 if other_pos != track_pos and other.get("default"):
                     _set_track_flag(other, "default", False)
         _set_track_flag(track, flag, new_value)
+        _write_tm_sync_file(session)
         label = "Forced subtitle" if flag == "forced" else f"Default {kind} track"
         await query.answer(f"{label} {'enabled' if new_value else 'disabled'}")
         caption, markup = format_tm_ui(session)
@@ -602,6 +621,7 @@ async def tm_callback(client, query: CallbackQuery):
         else:
             cur_file[selected_key] = set()
             await query.answer("All tracks deselected")
+        _write_tm_sync_file(session)
         caption, markup = format_tm_ui(session)
         await edit_message(session["msg"], caption, markup)
 
@@ -614,6 +634,7 @@ async def tm_callback(client, query: CallbackQuery):
         else:
             cur_file["selected_audio"].add(track_pos)
             await query.answer("Audio track selected")
+        _write_tm_sync_file(session)
         caption, markup = format_tm_ui(session)
         await edit_message(session["msg"], caption, markup)
 
@@ -626,6 +647,7 @@ async def tm_callback(client, query: CallbackQuery):
         else:
             cur_file["selected_sub"].add(track_pos)
             await query.answer("Subtitle track selected")
+        _write_tm_sync_file(session)
         caption, markup = format_tm_ui(session)
         await edit_message(session["msg"], caption, markup)
 
@@ -637,6 +659,7 @@ async def tm_callback(client, query: CallbackQuery):
         order = cur_file["audio_order"]
         if 0 <= display_pos < len(order) and 0 <= target_disp_pos < len(order):
             order[display_pos], order[target_disp_pos] = order[target_disp_pos], order[display_pos]
+            _write_tm_sync_file(session)
             await query.answer("Audio track reordered")
             caption, markup = format_tm_ui(session)
             await edit_message(session["msg"], caption, markup)
@@ -649,6 +672,7 @@ async def tm_callback(client, query: CallbackQuery):
         order = cur_file["sub_order"]
         if 0 <= display_pos < len(order) and 0 <= target_disp_pos < len(order):
             order[display_pos], order[target_disp_pos] = order[target_disp_pos], order[display_pos]
+            _write_tm_sync_file(session)
             await query.answer("Subtitle track reordered")
             caption, markup = format_tm_ui(session)
             await edit_message(session["msg"], caption, markup)
@@ -713,6 +737,7 @@ async def tm_callback(client, query: CallbackQuery):
         apply_track_rules(
             "subtitle", cur_file["sub_order"], cur_file["selected_sub"], files
         )
+        _write_tm_sync_file(session)
 
         await query.answer("Applied matching track rules to all files", show_alert=True)
         caption, markup = format_tm_ui(session)
@@ -731,6 +756,7 @@ async def tm_callback(client, query: CallbackQuery):
             fut.set_result(False)
 
     elif cmd == "websync":
+        _write_tm_sync_file(session)
         from .tunnel_monitor import apply_tunnel_url_once
         await apply_tunnel_url_once()
         _write_tm_sync_file(session)
@@ -746,6 +772,7 @@ async def tm_callback(client, query: CallbackQuery):
             )
 
     elif cmd == "done":
+        _write_tm_sync_file(session)
         if session.get("pending_edit"):
             return await query.answer("Finish or cancel the metadata edit first", show_alert=True)
         _sync_from_web_file(session)
@@ -805,6 +832,7 @@ async def _tm_text_handler(client, message: Message, mid: int):
     session["pending_edit"] = None
     with suppress(Exception):
         await message.delete()
+    _write_tm_sync_file(session)
     caption, markup = format_tm_ui(session)
     await edit_message(session["msg"], caption, markup)
 
@@ -1138,6 +1166,10 @@ async def proceed_track_manager(listener, dl_path, gid):
                         cmd.extend([f"-metadata:s:s:{subtitle_out_pos}", f"language={track.get('full_lang') or 'und'}"])
                         cmd.extend([f"-metadata:s:s:{subtitle_out_pos}", f"title={track.get('title', '')}"])
                     subtitle_out_pos += 1
+            if audio_out_pos == 0:
+                cmd.append("-an")
+            if subtitle_out_pos == 0:
+                cmd.append("-sn")
 
 
             if any(pos in sel_aud and aud_tracks[pos].get("disposition_changed") for pos in range(len(aud_tracks))):
@@ -1156,7 +1188,7 @@ async def proceed_track_manager(listener, dl_path, gid):
                         subtitle_out_pos += 1
 
             # Per-stream codec/filter: copy video, subs, and untouched audio; re-encode only filtered audio tracks.
-            cmd.extend(["-c:v", "copy", "-c:s", "copy"])
+            cmd.extend(["-c:v", "copy"] + (["-c:s", "copy"] if subtitle_out_pos > 0 else []))
             audio_out_pos = 0
             for pos in aud_order:
                 if pos in sel_aud:

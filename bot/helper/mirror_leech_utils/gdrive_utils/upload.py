@@ -45,6 +45,8 @@ class GoogleDriveUpload(GoogleDriveHelper):
         LOGGER.info(f"Uploading: {self._path}")
         self._updater = SetInterval(self.update_interval, self.progress)
         dir_id = None
+        mime_type = None
+        link = None
         try:
             self.service = self.authorize()
             if ospath.isfile(self._path):

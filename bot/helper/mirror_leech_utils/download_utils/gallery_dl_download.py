@@ -84,7 +84,7 @@ class GalleryDLHelper:
                 temp = f"{self._current_file}.part"
                 if ospath.exists(temp):
                     total += ospath.getsize(temp)
-            except:
+            except Exception:
                 pass
         return total
 
@@ -97,7 +97,7 @@ class GalleryDLHelper:
         try:
             if self._listener.size > 0:
                 return (self.downloaded_bytes / self._listener.size) * 100
-        except:
+        except Exception:
             pass
         return 0
 

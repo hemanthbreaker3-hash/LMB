@@ -32,7 +32,7 @@ class TldvStatus:
         try:
             pct = (self._obj.completed_segments / self._obj.total_segments) * 100
             return f"{round(pct, 2)}%"
-        except:
+        except Exception:
             return "0%"
 
     def speed(self):
@@ -44,7 +44,7 @@ class TldvStatus:
                 self._obj.estimated_total_size - self._obj.processed_bytes
             ) / self._obj.speed
             return get_readable_time(seconds)
-        except:
+        except Exception:
             return "-"
 
     def task(self):

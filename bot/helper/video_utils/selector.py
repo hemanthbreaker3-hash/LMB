@@ -86,7 +86,7 @@ class SelectMode():
         handler = self.listener.client.add_handler(CallbackQueryHandler(pfunc, filters=regex('^vidtool') & user([u for u in {self.listener.user_id, getattr(self.listener, '_operator_id', None)} if u])), group=-1)
         try:
             await wait_for(self.event.wait(), timeout=900)
-        except:
+        except Exception:
             self.mode = 'Task has been cancelled, time out!'
             self.is_cancelled = True
             self.event.set()

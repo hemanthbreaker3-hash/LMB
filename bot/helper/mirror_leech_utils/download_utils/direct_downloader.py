@@ -49,20 +49,7 @@ async def add_direct_download(listener, path):
         if listener.is_cancelled:
             return
 
-    a2c_opt = {
-        "follow-torrent": "false",
-        "follow-metalink": "false",
-        "split": "16",
-        "min-split-size": "1M",
-        "piece-length": "1M",
-        "disk-cache": "512M",
-        "file-allocation": "none",
-        "max-tries": "5",
-        "retry-wait": "3",
-        "max-file-not-found": "3",
-        "stream-piece-selector": "geom",
-        "continue": "true",
-    }
+    a2c_opt = {"follow-torrent": "false", "follow-metalink": "false"}
     if header := details.get("header"):
         a2c_opt["header"] = header
     directListener = DirectListener(path, listener, a2c_opt)

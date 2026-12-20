@@ -58,7 +58,7 @@ class ExtraSelect:
 
         try:
             await wait_for(self.event.wait(), timeout=900)
-        except:
+        except Exception:
             self.event.set()
         finally:
             self._listener.client.remove_handler(*handler)
@@ -840,7 +840,7 @@ async def extra_message_handler(_, message, obj: ExtraSelect):
 
         try:
             await message.delete()
-        except:
+        except Exception:
             pass
         if obj.executor.data.get('delay_prompt_msg'):
             try:
@@ -848,7 +848,7 @@ async def extra_message_handler(_, message, obj: ExtraSelect):
                     chat_id=message.chat.id,
                     message_ids=obj.executor.data['delay_prompt_msg']
                 )
-            except:
+            except Exception:
                 pass
             obj.executor.data.pop('delay_prompt_msg', None)
 
@@ -867,7 +867,7 @@ async def rename_message_handler(_, message, obj: ExtraSelect):
 
     try:
         await message.delete()
-    except:
+    except Exception:
         pass
 
     if not name:
@@ -882,7 +882,7 @@ async def rename_message_handler(_, message, obj: ExtraSelect):
                 chat_id=message.chat.id,
                 message_ids=obj.executor.data["prompt_msg"]
             )
-        except:
+        except Exception:
             pass
 
     obj.executor.data.pop("prompt_msg", None)

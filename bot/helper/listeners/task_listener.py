@@ -1330,6 +1330,11 @@ class TaskListener(TaskConfig):
                 r"|Gateway Timeout"
                 r"|are disabled"
                 r"|Cancelled by User"
+                r"|Over quota"
+                r"|API_EOVERQUOTA"
+                r"|Transfer Quota Exceeded"
+                r"|TransferTempError"
+                r"|quota exceeded"
                 r"|Stopped by)",
                 err_str,
                 re.IGNORECASE,

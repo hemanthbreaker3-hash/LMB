@@ -471,11 +471,6 @@ A plain value is saved as <code>title</code>. Escaped pipes are supported with <
         "BuzzHeavier API Token",
         "<blockquote>Send BuzzHeavier API Token.\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>",
     ),
-    "BUZZHEAVIER_FOLDER_ID": (
-        "String",
-        "BuzzHeavier Folder ID",
-        "<blockquote>Send BuzzHeavier Folder ID.\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>",
-    ),
     "PIXELDRAIN_KEY": (
         "String",
         "PixelDrain API Key",
