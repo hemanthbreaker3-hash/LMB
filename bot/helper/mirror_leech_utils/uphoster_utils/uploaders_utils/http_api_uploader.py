@@ -7,7 +7,8 @@ an undocumented endpoint is stable.
 """
 from logging import getLogger
 from os import path as ospath, walk
-from aiohttp import ClientSession, ClientTimeout, FormData
+import socket
+from aiohttp import ClientSession, ClientTimeout, TCPConnector, FormData
 from aiofiles.os import path as aiopath
 from bot.helper.ext_utils.bot_utils import sync_to_async
 from ..base import BaseUpload
@@ -16,6 +17,10 @@ from ..common import ProgressFileReader
 LOGGER = getLogger(__name__)
 
 _UPLOAD_TIMEOUT = ClientTimeout(total=None, sock_connect=30, sock_read=300)
+_API_TIMEOUT = ClientTimeout(total=20, sock_connect=10, sock_read=15)
+
+def _ipv4_session(timeout=_API_TIMEOUT, **kwargs):
+    return ClientSession(timeout=timeout, connector=TCPConnector(family=socket.AF_INET), **kwargs)
 
 DEST_CONFIG = {
     "gdflix": ("GDFLIX_UPLOAD_URL", "GDFLIX_API_KEY", "GDFlix"),
@@ -71,7 +76,7 @@ class HttpApiUpload(BaseUpload):
                     self.token if self.token.lower().startswith(("bearer ", "basic "))
                     else f"Bearer {self.token}"
                 )
-            async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+            async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
                 async with session.post(self.api_url, data=data, headers=headers) as resp:
                     body = await resp.text()
                     if resp.status >= 400:

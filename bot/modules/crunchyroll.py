@@ -99,7 +99,7 @@ class Crunchyroll(TaskListener):
         self.is_leech = is_leech
 
     async def new_event(self):
-        text = self.message.text.split("\n")
+        text = (self.message.text or self.message.caption or "").split("\n")
         input_list = text[0].split(" ")
 
         args = {
@@ -229,8 +229,9 @@ class Crunchyroll(TaskListener):
             )
 
         if not self.link and (reply_to := self.message.reply_to_message):
-            if reply_to.text:
-                self.link = reply_to.text.split("\n", 1)[0].strip()
+            raw_reply = (reply_to.text or reply_to.caption or "").strip()
+            if raw_reply:
+                self.link = raw_reply.split("\n", 1)[0].strip()
 
         # Check raw query if link wasn't parsed as a URL
         raw_query = self.link

@@ -145,11 +145,12 @@ def _build_command_usage(help_dict, command_key):
 
 
 def create_help_buttons():
-    from .help_messages import CRUNCHY_HELP_DICT, YT_HELP_DICT
+    from .help_messages import CRUNCHY_HELP_DICT, GDL_HELP_DICT, YT_HELP_DICT
     _build_command_usage(MIRROR_HELP_DICT, "mirror")
     _build_command_usage(CLONE_HELP_DICT, "clone")
     _build_command_usage(YT_HELP_DICT, "yt")
     _build_command_usage(CRUNCHY_HELP_DICT, "cr")
+    _build_command_usage(GDL_HELP_DICT, "gdl")
 
 
 def compare_versions(v1, v2):
@@ -291,6 +292,8 @@ def arg_parser(items, arg_base):
         "-merge",
         "-ses",
         "-tb",
+        "-wvd",
+        "-l",
     }
     always_bool_flags = {
         "-s",
@@ -327,17 +330,13 @@ def arg_parser(items, arg_base):
         "-merge",
         "-ses",
         "-tb",
+        "-wvd",
+        "-l",
     }
     optional_val_bool_flags = {"-e", "-z", "-b", "-d", "-sv", "-ss"}
 
-    if Config.DISABLE_BULK and "-b" in items:
-        arg_base["-b"] = False
-
-    if Config.DISABLE_MULTI and "-i" in items:
-        arg_base["-i"] = 0
-
-    if Config.DISABLE_SEED and "-d" in items:
-        arg_base["-d"] = False
+    # DISABLE_BULK / DISABLE_MULTI / DISABLE_SEED are enforced after the loop
+    # so the parser cannot overwrite them back to True / user values.
 
     link_tokens = []
 
@@ -390,6 +389,8 @@ def arg_parser(items, arg_base):
                     if part == "-ff":
                         first_item = sub_list[0]
                         if not first_item.startswith("["):
+                            if not isinstance(arg_base[part], set):
+                                arg_base[part] = set()
                             for s_item in sub_list:
                                 arg_base[part].add(s_item)
                             i += len(sub_list)
@@ -414,6 +415,13 @@ def arg_parser(items, arg_base):
 
         i += 1
 
+    if Config.DISABLE_BULK and "-b" in arg_base:
+        arg_base["-b"] = False
+    if Config.DISABLE_MULTI and "-i" in arg_base:
+        arg_base["-i"] = 0
+    if Config.DISABLE_SEED and "-d" in arg_base:
+        arg_base["-d"] = False
+
     if "link" in arg_base and link_tokens and not arg_base["link"]:
         # First token is the primary link; any further URL-like tokens are
         # extra multi links (e.g. `/l -i 2 -m name -e url1 url2`).
@@ -433,18 +441,21 @@ def arg_parser(items, arg_base):
 
 
 def get_size_bytes(size):
-    size = size.lower()
-    if "k" in size:
-        size = int(float(size.split("k")[0]) * 1024)
-    elif "m" in size:
-        size = int(float(size.split("m")[0]) * 1048576)
-    elif "g" in size:
-        size = int(float(size.split("g")[0]) * 1073741824)
-    elif "t" in size:
-        size = int(float(size.split("t")[0]) * 1099511627776)
-    else:
-        size = 0
-    return size
+    try:
+        size = str(size).strip().lower()
+        if "k" in size:
+            return int(float(size.split("k")[0]) * 1024)
+        elif "m" in size:
+            return int(float(size.split("m")[0]) * 1048576)
+        elif "g" in size:
+            return int(float(size.split("g")[0]) * 1073741824)
+        elif "t" in size:
+            return int(float(size.split("t")[0]) * 1099511627776)
+        elif size.replace(".", "", 1).isdigit():
+            return int(float(size))
+    except (ValueError, TypeError):
+        pass
+    return 0
 
 
 async def get_content_type(url):

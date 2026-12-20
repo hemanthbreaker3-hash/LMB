@@ -17,11 +17,21 @@ from ..helper.ext_utils.task_manager import start_dl_from_queued, start_up_from_
 
 @new_task
 async def remove_from_queue(_, message):
-    user_id = (message.from_user or message.sender_chat).id
-    msg = message.text.split()
-    status = msg[1] if len(msg) > 1 and msg[1] in ["fd", "fu"] else ""
-    if status and len(msg) > 2 or not status and len(msg) > 1:
-        gid = msg[2] if status else msg[1]
+    actor = message.from_user or message.sender_chat
+    if not actor:
+        return
+    user_id = actor.id
+    msg = (message.text or message.caption or "").split()
+    status = ""
+    gid = ""
+    if len(msg) > 1 and msg[1].lower() in ("fd", "fu"):
+        status = msg[1].lower()
+        gid = msg[2] if len(msg) > 2 else ""
+    elif len(msg) > 1:
+        gid = msg[1]
+        if len(msg) > 2 and msg[2].lower() in ("fd", "fu"):
+            status = msg[2].lower()
+    if gid:
         task = await get_task_by_gid(gid)
         if task is None:
             await send_message(message, f"<blockquote>Task GID <code>{gid}</code> not found!</blockquote>")

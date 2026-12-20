@@ -989,7 +989,7 @@ class VidEcxecutor(FFProgress):
                 safe_lang = re.sub(r'[^A-Za-z0-9._-]+', '_', str(lang))
                 outfile = ospath.join(
                     source_dir,
-                    f'{source_stem}_{ctype}_{safe_lang}.{out_ext}'
+                    f'{source_stem}_{ctype}_{idx}_{safe_lang}.{out_ext}'
                 )
                 self.outfile = outfile
 
@@ -2521,12 +2521,12 @@ class VidEcxecutor(FFProgress):
             output_name = f"{output_name}.mkv"
         elif ospath.splitext(output_name)[1].lower() not in {'.mkv', '.mp4', '.webm', '.mov'}:
             output_name = f"{ospath.splitext(output_name)[0]}.mkv"
-        self.outfile = ospath.join(self.path, output_name)
-
-        _, size = await gather(
-            self._name_base_dir(self.path),
+        base_dir, size = await gather(
+            self._name_base_dir(main_video),
             get_path_size(main_video)
         )
+        await makedirs(base_dir, exist_ok=True)
+        self.outfile = ospath.join(base_dir, output_name)
         self.size += size
         await update_status_message(self.listener.message.chat.id)
 
@@ -2660,8 +2660,16 @@ class VidEcxecutor(FFProgress):
                 quality = f',scale={self._qual[kwargs["quality"]]}:-2' if kwargs.get(
                     'quality') else ''
 
+                _esc_sub = (
+                    self._files[1]
+                    .replace('\\', '\\\\')
+                    .replace(':', '\\:')
+                    .replace("'", "\\'")
+                    .replace('[', '\\[')
+                    .replace(']', '\\]')
+                )
                 cmd.append(
-                    f"subtitles='{self._files[1]}':force_style='FontName={fontname},Shadow=1.5{fontsize}{fontcolour}{boldstyle}'{quality},unsharp,eq=contrast=1.07"
+                    f"subtitles='{_esc_sub}':force_style='FontName={fontname},Shadow=1.5{fontsize}{fontcolour}{boldstyle}'{quality},unsharp,eq=contrast=1.07"
                 )
 
                 if config_dict['VIDTOOLS_FAST_MODE']:
@@ -2674,7 +2682,7 @@ class VidEcxecutor(FFProgress):
                          'libx265', '-pix_fmt', 'yuv420p10le', '-crf', '24',
                          '-profile:v', 'main10', '-x265-params', 'no-info=1',
                          '-bsf:v', 'filter_units=remove_types=6'))
-                    extra = ['-c:a', 'aac', '-b:a', '160k', '-map', '0:1']
+                    extra = ['-c:a', 'aac', '-b:a', '160k', '-map', '0:a:?']
                 cmd.extend(['-map', '0:v:0?', '-map', '-0:s'] + extra +
                            [self.outfile])
             else:
@@ -2683,7 +2691,7 @@ class VidEcxecutor(FFProgress):
                 cmd.extend(
                     ('-map', '0:v:0?', '-map', '0:a:?', '-map', '0:s:?'))
                 for j in range(1, (len(self._files))):
-                    cmd.extend(('-map', f'{j}:s'))
+                    cmd.extend(('-map', f'{j}:s:?'))
                 sub_codec = 'mov_text' if ospath.splitext(self.outfile)[1].lower() in {'.mp4', '.m4v', '.mov'} else 'copy'
                 cmd.extend(('-c:v', 'copy', '-c:a', 'copy', '-c:s', sub_codec,
                             self.outfile))

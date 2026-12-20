@@ -30,8 +30,11 @@ async def select(_, message):
     if not Config.BASE_URL:
         await send_message(message, "<blockquote>BASE_URL is not configured! Selection web app requires BASE_URL.</blockquote>")
         return
-    user_id = message.from_user.id
-    text = message.text
+    actor = message.from_user or message.sender_chat
+    if not actor:
+        return
+    user_id = actor.id
+    text = (message.text or message.caption or "").strip()
     if " " in text.split("\n")[0]:
         text = text.replace(" ", "_", 1)
     msg = text.split("_", maxsplit=1)

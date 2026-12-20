@@ -315,6 +315,12 @@ async def social_cookie_callback(client, query):
     if not query.from_user:
         return
     user_id = query.from_user.id
+    reply_msg = getattr(query.message, "reply_to_message", None)
+    owner_user = getattr(reply_msg, "from_user", None) if reply_msg else None
+    if owner_user and owner_user.id != user_id:
+        from ..helper.telegram_helper.filters import is_sudo_id
+        if not is_sudo_id(user_id):
+            return await query.answer("This menu is not for you!", show_alert=True)
     data = query.data.split()
     if len(data) < 2:
         return

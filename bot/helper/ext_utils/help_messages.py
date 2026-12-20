@@ -393,6 +393,12 @@ def get_bot_commands():
         "Shorteners": "[SUDO] Add, replace, and delete verification shorteners",
         "Mention": "[Authorized group admin] Pin a replied message and mention all members",
         "Join": "[invite/channel link] Join channel/group using Bot Settings user session",
+        "Fsub": "[SUDO] Manage Force-Subscribe channels",
+        "Api": "Configure personal download API endpoints",
+        "GenSession": "[SUDO] Generate a cbgram/Pyrogram session string in DM",
+        "Tmv": "Open TamilMV monitor & search menu",
+        "Tstatus": "View TamilMV task status",
+        "SetWvd": "[SUDO] Upload Widevine .wvd device file",
     }
 
     commands = static_commands.copy()

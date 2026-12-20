@@ -3,7 +3,8 @@ from os import path as ospath
 from os import walk as oswalk
 
 from aiofiles.os import path as aiopath
-from aiohttp import ClientSession, ClientTimeout, FormData
+import socket
+from aiohttp import ClientSession, ClientTimeout, TCPConnector, FormData
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -22,6 +23,10 @@ from ..common import ProgressFileReader
 LOGGER = getLogger(__name__)
 
 _UPLOAD_TIMEOUT = ClientTimeout(total=None, sock_connect=30, sock_read=300)
+_API_TIMEOUT = ClientTimeout(total=20, sock_connect=10, sock_read=15)
+
+def _ipv4_session(timeout=_API_TIMEOUT, **kwargs):
+    return ClientSession(timeout=timeout, connector=TCPConnector(family=socket.AF_INET), **kwargs)
 
 
 class DevUploadsUpload(BaseUpload):
@@ -43,7 +48,7 @@ class DevUploadsUpload(BaseUpload):
         return user_dict.get("DEVUPLOADS_FOLDER") or Config.DEVUPLOADS_FOLDER or ""
 
     async def __get_upload_server(self):
-        async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+        async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
             async with session.get(f"{self.server_api_url}?key={self.token}") as resp:
                 result = await resp.json(content_type=None)
                 if result.get("status") == 200:
@@ -53,7 +58,7 @@ class DevUploadsUpload(BaseUpload):
                 raise Exception(f"Failed to get upload server: {result}")
 
     async def __set_file_folder(self, file_code: str):
-        async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+        async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
             url = (
                 f"https://devuploads.com/api/file/set_folder"
                 f"?key={self.token}&file_code={file_code}&fld_id={self._user_folder}"
@@ -80,7 +85,7 @@ class DevUploadsUpload(BaseUpload):
             data.add_field("sess_id", self._sess_id)
             data.add_field("utype", "reg")
             data.add_field("file", file, filename=file_name)
-            async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+            async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
                 async with session.post(
                     self._server_url, data=data
                 ) as resp:

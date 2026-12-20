@@ -175,7 +175,10 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             cancel,
-            filters=regex(rf"(?i)^/{BotCommands.CancelTaskCommand[1]}_(?:\w+).*$")
+            filters=(
+                command(BotCommands.CancelTaskCommand, case_sensitive=False)
+                | regex(rf"(?i)^/{re_escape(BotCommands.CancelTaskCommand[1])}_(?:\w+).*$")
+            )
             & CustomFilters.authorized,
         )
     )
@@ -236,7 +239,10 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             select,
-            filters=regex(rf"(?i)^/{BotCommands.SelectCommand[1]}_(?:\w+).*$")
+            filters=(
+                command(BotCommands.SelectCommand, case_sensitive=False)
+                | regex(rf"(?i)^/{re_escape(BotCommands.SelectCommand[1])}_(?:\w+).*$")
+            )
             & CustomFilters.authorized,
         )
     )
@@ -457,7 +463,7 @@ async def add_handlers():
         EditedMessageHandler(
             run_shell,
             filters=command(BotCommands.ShellCommand, case_sensitive=False)
-            & CustomFilters.owner,
+            & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
@@ -670,15 +676,15 @@ async def add_handlers():
     )
     TgClient.bot.add_handler(
         MessageHandler(
-            auto_task_handler,
-            filters=CustomFilters.authorized,
+            request_ff,
+            filters=command(BotCommands.RequestFFCommand, case_sensitive=False)
+            & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
-            request_ff,
-            filters=command(BotCommands.RequestFFCommand, case_sensitive=False)
-            & CustomFilters.authorized,
+            auto_task_handler,
+            filters=CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(

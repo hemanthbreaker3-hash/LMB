@@ -5,7 +5,8 @@ from os import walk as oswalk
 from aiofiles.os import path as aiopath
 from urllib.parse import quote
 
-from aiohttp import ClientSession, ClientTimeout
+import socket
+from aiohttp import ClientSession, ClientTimeout, TCPConnector
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -21,6 +22,10 @@ from ..common import ProgressFileReader, extract_id
 LOGGER = getLogger(__name__)
 
 _UPLOAD_TIMEOUT = ClientTimeout(total=None, sock_connect=30, sock_read=300)
+_API_TIMEOUT = ClientTimeout(total=20, sock_connect=10, sock_read=15)
+
+def _ipv4_session(timeout=_API_TIMEOUT, **kwargs):
+    return ClientSession(timeout=timeout, connector=TCPConnector(family=socket.AF_INET), **kwargs)
 
 
 class BuzzHeavierUpload(BaseUpload):
@@ -44,7 +49,7 @@ class BuzzHeavierUpload(BaseUpload):
         if not token:
             return False
         async with (
-            ClientSession(timeout=_UPLOAD_TIMEOUT) as session,
+            _ipv4_session(_UPLOAD_TIMEOUT) as session,
             session.get(
                 "https://buzzheavier.com/api/account",
                 headers={"Authorization": f"Bearer {token}"},
@@ -55,7 +60,7 @@ class BuzzHeavierUpload(BaseUpload):
     async def __get_root_id(self):
         if self.token is None:
             raise Exception("BuzzHeavier API token not found!")
-        async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+        async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
             async with session.get(
                 f"{self.api_url}account",
                 headers={"Authorization": f"Bearer {self.token}"},
@@ -95,7 +100,7 @@ class BuzzHeavierUpload(BaseUpload):
         with ProgressFileReader(
             filename=file_path, read_callback=self._progress_callback
         ) as file:
-            async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+            async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
                 async with session.put(url, data=file, headers=headers) as resp:
                     if resp.status in [200, 201]:
                         return extract_id(await resp.text())
@@ -111,7 +116,7 @@ class BuzzHeavierUpload(BaseUpload):
             if not parentFolderId:
                 raise Exception("Could not determine Root Directory ID.")
         url = f"{self.api_url}fs/{parentFolderId}"
-        async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+        async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
             async with session.post(
                 url=url,
                 json={"name": folderName},

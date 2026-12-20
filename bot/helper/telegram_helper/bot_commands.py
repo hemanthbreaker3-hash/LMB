@@ -83,6 +83,7 @@ class BotCommands:
         "Tmv": "tmv",
         "Tstatus": ["tstatus", "ts"],
         "Join": "join",
+        "Fsub": "fsub",
     }
 
     @classmethod

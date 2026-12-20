@@ -51,7 +51,7 @@ class GalleryDL(TaskListener):
         self.is_leech = is_leech
 
     async def new_event(self):
-        text = self.message.text.split("\n")
+        text = (self.message.text or self.message.caption or "").split("\n")
         input_list = text[0].split(" ")
 
         args = {
@@ -212,7 +212,8 @@ class GalleryDL(TaskListener):
         )
 
         if not self.link and (reply_to := self.message.reply_to_message):
-            self.link = reply_to.text.split("\n", 1)[0].strip()
+            raw_reply = (reply_to.text or reply_to.caption or "").strip()
+            self.link = raw_reply.split("\n", 1)[0].strip() if raw_reply else ""
 
         if not is_url(self.link):
             await send_message(

@@ -23,13 +23,20 @@ from ..helper.telegram_helper.message_utils import (
 
 @new_task
 async def cancel(_, message):
-    user_id = (message.from_user or message.sender_chat).id
-    msg = message.text.split("_", maxsplit=1)
-    if len(msg) > 1:
+    actor = message.from_user or message.sender_chat
+    if not actor:
+        return
+    user_id = actor.id
+    raw_text = (message.text or message.caption or "").strip()
+    first_line = raw_text.split("\n", 1)[0]
+    if " " in first_line and "_" not in first_line.split()[0]:
+        first_line = first_line.replace(" ", "_", 1)
+    msg = first_line.split("_", maxsplit=1)
+    if len(msg) > 1 and msg[1].strip():
         cmd_data = msg[1].split("@", maxsplit=1)
         if len(cmd_data) > 1 and cmd_data[1].strip() != TgClient.BNAME:
             return
-        gid = cmd_data[0]
+        gid = cmd_data[0].split()[0].strip()
         if len(gid) == 6:
             multi_tags.discard(gid)
             return
@@ -204,8 +211,11 @@ async def cancel_all_buttons(_, message):
     if count == 0 and not active_range_tasks:
         await send_message(message, "<b>No active tasks to cancel!</b>")
         return
+    actor = message.from_user or message.sender_chat
+    if not actor:
+        return
     is_sudo = await CustomFilters.sudo("", message)
-    button = create_cancel_buttons(is_sudo, message.from_user.id)
+    button = create_cancel_buttons(is_sudo, actor.id)
     can_msg = await send_message(
         message, "<b>🛑 Bulk Task Cancel Menu</b>\n\n<blockquote>Select task category to cancel.</blockquote>", button
     )
@@ -284,11 +294,12 @@ async def cancel_range_link(_, message):
         return await send_message(message, "<b>No active range link tasks found to cancel!</b>")
 
     target_id = None
-    msg_args = message.text.split(maxsplit=1)
+    raw_text = (message.text or message.caption or "").strip()
+    msg_args = raw_text.split(maxsplit=1)
     if len(msg_args) > 1:
         target_id = msg_args[1].strip()
-    elif "_" in message.text.split()[0]:
-        target_id = message.text.split()[0].split("_", 1)[1].strip()
+    elif msg_args and "_" in msg_args[0]:
+        target_id = msg_args[0].split("_", 1)[1].strip()
 
     if target_id:
         matching = [t for t in user_tasks if t["range_id"] == target_id or t["range_id"].endswith(target_id)]

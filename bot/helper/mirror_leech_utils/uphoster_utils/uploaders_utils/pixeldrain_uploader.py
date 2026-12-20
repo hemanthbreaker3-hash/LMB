@@ -5,7 +5,8 @@ from os import walk as oswalk
 from aiofiles.os import path as aiopath
 from urllib.parse import quote
 
-from aiohttp import BasicAuth, ClientSession, ClientTimeout
+import socket
+from aiohttp import TCPConnector, BasicAuth, ClientSession, ClientTimeout
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -21,6 +22,10 @@ from ..common import ProgressFileReader
 LOGGER = getLogger(__name__)
 
 _UPLOAD_TIMEOUT = ClientTimeout(total=None, sock_connect=30, sock_read=300)
+_API_TIMEOUT = ClientTimeout(total=20, sock_connect=10, sock_read=15)
+
+def _ipv4_session(timeout=_API_TIMEOUT, **kwargs):
+    return ClientSession(timeout=timeout, connector=TCPConnector(family=socket.AF_INET), **kwargs)
 
 
 class PixelDrainUpload(BaseUpload):
@@ -51,7 +56,7 @@ class PixelDrainUpload(BaseUpload):
         with ProgressFileReader(
             filename=file_path, read_callback=self._progress_callback
         ) as file:
-            async with ClientSession(auth=auth, timeout=_UPLOAD_TIMEOUT) as session:
+            async with _ipv4_session(_UPLOAD_TIMEOUT, auth=auth) as session:
                 async with session.put(f"{url}{file_name}", data=file) as resp:
                     if resp.status in [200, 201]:
                         return await self.__resp_handler(
@@ -69,7 +74,7 @@ class PixelDrainUpload(BaseUpload):
             return None
         data = {"title": title, "files": files, "anonymous": False}
         auth = BasicAuth("", self.token)
-        async with ClientSession(auth=auth, timeout=_UPLOAD_TIMEOUT) as session:
+        async with _ipv4_session(_UPLOAD_TIMEOUT, auth=auth) as session:
             async with session.post(f"{self.api_url}list", json=data) as resp:
                 if resp.status in [200, 201]:
                     res = await resp.json(content_type=None)

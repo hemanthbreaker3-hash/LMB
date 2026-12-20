@@ -80,10 +80,12 @@ async def fsub_callback(_, query):
         return await query.answer("Admins only.", show_alert=True)
     data = query.data or ""
     if data == "fsub:menu":
+        await query.answer()
         return await query.message.edit_reply_markup(_menu())
     if data == "fsub:add":
         _PENDING[uid] = ("add", None)
-        return await query.message.reply_text("Send the channel/group username (e.g. @mychannel) or numeric chat ID. Make sure the bot is an admin there.")
+        await query.answer()
+        return await query.message.reply_text("Send the channel/group username (e.g. @mychannel) or numeric chat ID, or /cancel to abort. Make sure the bot is an admin there.")
     match = re.fullmatch(r"fsub:(del|rep):(\d+)", data)
     if match:
         action, index = match.group(1), int(match.group(2))
@@ -95,7 +97,8 @@ async def fsub_callback(_, query):
             await query.answer("Channel removed.")
             return await query.message.edit_text(f"🗑 Removed <code>{removed.get('title') or removed.get('chat_id')}</code>.", reply_markup=_menu())
         _PENDING[uid] = ("replace", index)
-        return await query.message.reply_text("Send the new channel/group username or numeric chat ID to replace this entry.")
+        await query.answer()
+        return await query.message.reply_text("Send the new channel/group username or numeric chat ID to replace this entry, or /cancel to abort.")
     await query.answer()
 
 
@@ -104,8 +107,11 @@ async def fsub_input(_, message):
     if uid not in _PENDING or not _admin(uid):
         raise ContinuePropagation
     raw = (message.text or "").strip()
+    if raw.lower().split("@", 1)[0] == "/cancel":
+        _PENDING.pop(uid, None)
+        return await message.reply_text("❎ Force-sub setup cancelled.")
     if not raw or raw.startswith("/"):
-        return await message.reply_text("Send a channel username (e.g. @mychannel) or numeric chat ID.")
+        return await message.reply_text("Send a channel username (e.g. @mychannel) or numeric chat ID, or /cancel to abort.")
     action, index = _PENDING.pop(uid)
     try:
         chat = await TgClient.bot.get_chat(raw)

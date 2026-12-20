@@ -54,13 +54,17 @@ def is_sudo_id(uid):
 class CustomFilters:
     async def owner_filter(self, _, update):
         user = update.from_user or update.sender_chat
-        return is_owner_id(user.id)
+        return bool(user and is_owner_id(user.id))
 
     owner = create(owner_filter)
 
     async def authorized_user(self, _, update):
-        uid = (update.from_user or update.sender_chat).id
+        user = update.from_user or update.sender_chat
+        if not user:
+            return False
+        uid = user.id
         chat_id, thread_id = _chat_context(update)
+        chat_threads = user_data[chat_id].get("thread_ids", []) if chat_id in user_data else []
         return bool(
             is_sudo_id(uid)
             or (
@@ -74,11 +78,11 @@ class CustomFilters:
                 chat_id in user_data
                 and user_data[chat_id].get("AUTH", False)
                 and (
-                    thread_id is None
-                    or thread_id in user_data[chat_id].get("thread_ids", [])
+                    not chat_threads
+                    or thread_id is None
+                    or thread_id in chat_threads
                 )
             )
-            or is_sudo_id(uid)
             or uid in auth_chats
             or chat_id in auth_chats
             and (
@@ -95,14 +99,17 @@ class CustomFilters:
         chat = getattr(_source_message(update), "chat", None)
         if chat and chat.type == ChatType.PRIVATE:
             return True
-        uid = (update.from_user or update.sender_chat).id
+        user = update.from_user or update.sender_chat
+        if not user:
+            return False
+        uid = user.id
         is_exists = False
         if await CustomFilters.authorized("", update):
             is_exists = True
         elif chat:
             for channel_id in user_data:
                 if not (
-                    user_data[channel_id].get("is_auth")
+                    (user_data[channel_id].get("AUTH") or user_data[channel_id].get("is_auth"))
                     and str(channel_id).startswith("-100")
                 ):
                     continue
@@ -119,12 +126,15 @@ class CustomFilters:
 
     async def sudo_user(self, _, update):
         user = update.from_user or update.sender_chat
-        return is_sudo_id(user.id)
+        return bool(user and is_sudo_id(user.id))
 
     sudo = create(sudo_user)
 
     async def blacklisted_user(self, _, update):
-        uid = (update.from_user or update.sender_chat).id
+        user = update.from_user or update.sender_chat
+        if not user:
+            return False
+        uid = user.id
         if uid not in user_data:
             return False
         bl = user_data[uid].get("BLACKLIST", False)

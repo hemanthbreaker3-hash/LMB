@@ -73,8 +73,15 @@ async def _list_drive(key, message, item_type, is_recursive, user_token, user_id
 async def select_type(_, query):
     user_id = query.from_user.id
     message = query.message
-    key = message.reply_to_message.text.split(maxsplit=1)[1].strip()
-    data = query.data.split()
+    data = (query.data or "").split()
+    if len(data) < 3:
+        return await query.answer("Invalid list action!", show_alert=True)
+    reply_msg = getattr(message, "reply_to_message", None)
+    reply_raw = (reply_msg.text or reply_msg.caption or "").strip() if reply_msg else ""
+    reply_parts = reply_raw.split(maxsplit=1)
+    if len(reply_parts) < 2:
+        return await query.answer("Original search message was deleted or has no query.", show_alert=True)
+    key = reply_parts[1].strip()
     if user_id != int(data[1]):
         return await query.answer(text="Not Yours!", show_alert=True)
     elif data[2] == "rec":
@@ -100,10 +107,13 @@ async def select_type(_, query):
 
 @new_task
 async def gdrive_search(_, message):
-    if len(message.text.split()) == 1:
+    if len((message.text or message.caption or "").split()) <= 1:
         return await send_message(
             message, "<i>Send a search query along with list command</i>"
         )
-    user_id = message.from_user.id
+    actor = message.from_user or message.sender_chat
+    if not actor:
+        return
+    user_id = actor.id
     buttons = await list_buttons(user_id)
     await send_message(message, "Choose list options:", buttons)

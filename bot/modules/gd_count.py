@@ -7,16 +7,21 @@ from ..helper.telegram_helper.message_utils import delete_message, send_message
 
 @new_task
 async def count_node(_, message):
-    args = message.text.split()
+    args = (message.text or message.caption or "").split()
     user = message.from_user or message.sender_chat
-    if username := user.username:
+    if not user:
+        return
+    if username := getattr(user, "username", None):
         tag = f"@{username}"
-    else:
+    elif message.from_user:
         tag = message.from_user.mention(style="html")
+    else:
+        tag = getattr(user, "title", None) or "Channel"
 
     link = args[1] if len(args) > 1 else ""
     if len(link) == 0 and (reply_to := message.reply_to_message):
-        link = reply_to.text.split(maxsplit=1)[0].strip()
+        raw_reply = (reply_to.text or reply_to.caption or "").strip()
+        link = raw_reply.split(maxsplit=1)[0].strip() if raw_reply else ""
 
     if is_gdrive_link(link):
         msg = await send_message(message, f"<b>Counting Google Drive contents...</b>\n<code>{link}</code>")

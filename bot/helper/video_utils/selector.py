@@ -331,7 +331,7 @@ class SelectMode():
                     buttons.data_button(f"{'✅ ' if self.extra_data.get('interval_ad') else ''}Interval Ad", 'vidtool rmads interval')
                     buttons.data_button(f"{'✅ ' if self.extra_data.get('end_ad') else ''}End Ad", 'vidtool rmads end')
                     buttons.data_button(f"{'✅ ' if self.extra_data.get('custom_cut') else ''}Custom Cut", 'vidtool rmads cut')
-                    if self.extra_data.get('areas'):
+                    if self.extra_data.get('areas') or presets:
                         buttons.data_button('Clear Areas', 'vidtool rmads clear', 'header')
                     if self.extra_data.get('cuts'):
                         buttons.data_button('Clear Cuts', 'vidtool rmads clearcuts', 'header')
@@ -627,7 +627,10 @@ async def message_handler(_, message: Message, obj: SelectMode, is_sub=False, to
                 cuts.extend(parsed_ranges)
             else:
                 cuts.append((start, end))
-            obj.extra_data['custom_cut'] = True
+            if cut_type == 'interval':
+                obj.extra_data['interval_ad'] = True
+            else:
+                obj.extra_data['custom_cut'] = True
         if cut_type == 'start':
             obj.extra_data['start_ad'] = True
         elif cut_type == 'interval':
@@ -695,11 +698,11 @@ async def _cb_vidtools_impl(_, query: CallbackQuery, obj: SelectMode):
         await query.answer(f'{VID_MODE.get(data[1], data[1])} has been disabled!', True)
         return
     await query.answer()
-    if data[1] == obj.mode and data[1] != 'remove_ads_names':
-        # Repeated taps should refresh/re-open the selected tool, not appear dead.
+    if data[1] == obj.mode:
+        # Repeated taps refresh/re-open the active submenu without wiping extra_data.
         if obj.mode == 'vid_vid':
             await obj.list_buttons('merge_mode')
-        elif obj.mode in ('watermark', 'trim', 'subsync'):
+        elif obj.mode in ('watermark', 'trim', 'subsync', 'remove_ads_names'):
             await obj.list_buttons(obj.mode)
         else:
             await obj.list_buttons()
@@ -753,10 +756,18 @@ async def _cb_vidtools_impl(_, query: CallbackQuery, obj: SelectMode):
         case 'back':
             if obj.message_event:
                 obj.message_event.set()
-            if data[1] == 'back' and obj.mode == 'vid_vid':
+            for _flag in (
+                'awaiting_remove_area',
+                'awaiting_remove_cut',
+                'cut_type',
+                'awaiting_audio_delay',
+                'awaiting_audio_split_languages',
+            ):
+                obj.extra_data.pop(_flag, None)
+            if obj.mode == 'vid_vid':
                 obj.mode = ''
                 obj.extra_data.clear()
-            await obj.list_buttons('remove_ads_names' if obj.mode == 'remove_ads_names' else '')
+            await obj.list_buttons('')
         case 'cancel':
             obj.mode = 'Task has been cancelled!'
             obj.is_cancelled = True
@@ -854,8 +865,12 @@ async def _cb_vidtools_impl(_, query: CallbackQuery, obj: SelectMode):
             if action == 'clear':
                 obj.extra_data.pop('areas', None)
                 obj.extra_data.pop('preset', None)
+                obj.extra_data.pop('presets', None)
+                obj.extra_data.pop('awaiting_remove_area', None)
             elif action == 'clearcuts':
                 obj.extra_data.pop('cuts', None)
+                for _ck in ('start_ad', 'interval_ad', 'end_ad', 'custom_cut', 'awaiting_remove_cut', 'cut_type'):
+                    obj.extra_data.pop(_ck, None)
             elif action == 'audio_track':
                 obj.extra_data['audio_track'] = not bool(obj.extra_data.get('audio_track'))
             elif action in ('top', 'bottom', 'top_bottom'):

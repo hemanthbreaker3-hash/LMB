@@ -7,28 +7,35 @@ delete = set()
 
 
 async def delete_leech(client, message):
-    args = message.text.split()
+    args = (message.text or message.caption or "").split()
     if len(args) > 1:
         link = args[1]
     elif reply_to := message.reply_to_message:
-        link = (reply_to.text or "").strip()
+        raw = (reply_to.text or reply_to.caption or "").strip()
+        link = raw.split()[0] if raw else ""
     else:
         link = ""
-    if not link.startswith("https://t.me/"):
+    clean_link = link.split("?", 1)[0].rstrip("/")
+    if not clean_link.startswith(("https://t.me/", "http://t.me/", "https://telegram.me/")):
         return await send_message(
             message,
             "Send a Telegram message link along with the command or reply to a link.",
         )
-    parts = link.split("/")
+    parts = clean_link.split("/")
     try:
         message_id = int(parts[-1])
     except (ValueError, IndexError):
         return await send_message(message, "Invalid Telegram message link.")
     if message_id in delete:
         return await send_message(message, "Deletion already in progress for this message.")
-    chat_id = parts[-2]
-    if chat_id.isdigit():
-        chat_id = int(f"-100{chat_id}")
+    if "c" in parts and parts.index("c") + 1 < len(parts) - 1:
+        raw_chat = parts[parts.index("c") + 1]
+        chat_id = int(f"-100{raw_chat}") if raw_chat.isdigit() else raw_chat
+    else:
+        # https://t.me/<username>/<msg_id> or https://t.me/<username>/<topic_id>/<msg_id>
+        chat_id = parts[3] if len(parts) >= 5 else parts[-2]
+        if chat_id.isdigit():
+            chat_id = int(f"-100{chat_id}")
     reply_message = await send_message(message, f"Deleting all replies for {link}...")
     await deleting(client, chat_id, message_id, reply_message)
 

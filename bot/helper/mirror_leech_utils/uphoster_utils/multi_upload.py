@@ -22,6 +22,25 @@ from bot.helper.mirror_leech_utils.uphoster_utils.uploaders_utils.http_api_uploa
 
 LOGGER = getLogger(__name__)
 
+SERVICE_ALIASES = {
+    "tbx": "terabox",
+    "bh": "buzzheavier",
+    "gf": "gofile",
+    "pd": "pixeldrain",
+}
+
+HTTP_API_SERVICES = {
+    "gdflix",
+    "hubcloud",
+    "filepress",
+    "lulustream",
+    "streamtape",
+    "filemoon",
+    "uploadhub",
+    "filestreams",
+    "terabox",
+}
+
 SERVICE_MAP = {
     "gofile": GoFileUpload,
     "buzzheavier": BuzzHeavierUpload,
@@ -48,7 +67,6 @@ class MultiUphosterUpload:
     def __init__(self, listener, path, services, folder_name=""):
         self.listener = listener
         self.path = path
-        self.services = services
         self.folder_name = folder_name
         self.uploaders = []
         self._processed_bytes = 0
@@ -56,21 +74,33 @@ class MultiUphosterUpload:
         self.is_cancelled = False
         self.results = {}
         self.failed = []
+        self.services = []
+        self._unknown_services = []
 
-        for raw_service in services:
+        seen = set()
+        for raw_service in (services or []):
             service = str(raw_service).strip().lower()
+            if not service:
+                continue
+            service = SERVICE_ALIASES.get(service, service)
+            if service in seen:
+                continue
+            seen.add(service)
             uploader_cls = SERVICE_MAP.get(service)
-            if uploader_cls:
-                proxy = ProxyListener(self, service)
-                if service == "tbx": service = "terabox"
-                if service in {"gdflix","hubcloud","filepress","lulustream","streamtape","filemoon","uploadhub","filestreams","terabox","tbx"}:
-                    self.uploaders.append(
-                        uploader_cls(proxy, path, self.folder_name, service=service)
-                    )
-                else:
-                    self.uploaders.append(
-                        uploader_cls(proxy, path, self.folder_name)
-                    )
+            if not uploader_cls:
+                self._unknown_services.append(service)
+                LOGGER.warning(f"Unknown uphoster service ignored: {service}")
+                continue
+            self.services.append(service)
+            proxy = ProxyListener(self, service)
+            if service in HTTP_API_SERVICES:
+                self.uploaders.append(
+                    uploader_cls(proxy, path, self.folder_name, service=service)
+                )
+            else:
+                self.uploaders.append(
+                    uploader_cls(proxy, path, self.folder_name)
+                )
 
     @property
     def speed(self):
@@ -83,6 +113,12 @@ class MultiUphosterUpload:
         return sum(u.processed_bytes for u in self.uploaders) / len(self.uploaders)
 
     async def upload(self):
+        if not self.uploaders:
+            bad = ", ".join(self._unknown_services) or "none configured"
+            await self.listener.on_upload_error(
+                f"No valid uphoster service configured ({bad})."
+            )
+            return
         tasks = [u.upload() for u in self.uploaders]
         await gather(*tasks)
 
@@ -109,7 +145,7 @@ class MultiUphosterUpload:
     async def on_upload_error(self, service, error):
         if service in self.results:
             return
-        self.results[service] = {"error": error}
+        self.results[service] = {"error": str(error)}
         self.failed.append(service)
         LOGGER.error(f"{service.capitalize()} Upload Failed: {error}")
         await self._check_completion()
@@ -117,7 +153,13 @@ class MultiUphosterUpload:
     async def _check_completion(self):
         if len(self.results) == len(self.services):
             if len(self.failed) == len(self.services):
-                await self.listener.on_upload_error("All uphoster uploads failed!")
+                details = "; ".join(
+                    f"{s}: {self.results[s].get('error', 'failed')}"
+                    for s in self.failed
+                )
+                await self.listener.on_upload_error(
+                    f"All uphoster uploads failed! {details}"
+                )
             else:
                 first_success = next(s for s in self.services if s not in self.failed)
                 result = self.results[first_success]
@@ -131,17 +173,24 @@ class MultiUphosterUpload:
 
 
 class ProxyListener:
-    """Lightweight proxy that routes upload callbacks to MultiUphosterUpload.
-
-    Delegates shared attributes (user_id, name, message, is_cancelled) to
-    the parent multi-uploader's listener, and intercepts completion/error
-    callbacks to route them back with the service name.
-    """
+    """Lightweight proxy that routes upload callbacks to MultiUphosterUpload."""
 
     def __init__(self, multi_uploader, service):
         self.multi_uploader = multi_uploader
         self.service = service
-        self.is_cancelled = False
+        self._cancelled = False
+
+    @property
+    def is_cancelled(self):
+        return (
+            self._cancelled
+            or bool(self.multi_uploader.is_cancelled)
+            or bool(getattr(self.multi_uploader.listener, "is_cancelled", False))
+        )
+
+    @is_cancelled.setter
+    def is_cancelled(self, value):
+        self._cancelled = bool(value)
 
     @property
     def user_id(self):

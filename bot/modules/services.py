@@ -180,6 +180,11 @@ async def start(_, message):
         raw_match = match(r"^/start(?:@[A-Za-z0-9_]+)?\s+(\S+)", raw_text, flags=__import__("re").IGNORECASE)
         if raw_match:
             payload = raw_match.group(1).strip()
+        if payload and payload.lower() == "gensession":
+            if await CustomFilters.sudo(_, message):
+                from .gensession import gen_session_cmd
+                return await gen_session_cmd(_, message)
+            return await send_message(message, "<blockquote>Only Owner or Sudo users can generate a session string.</blockquote>")
         if payload and payload.lower() != "start":
             try:
                 decrypted_url = decode_slink(payload)
@@ -188,15 +193,16 @@ async def start(_, message):
         else:
             decrypted_url = ""
         if decrypted_url and Config.MEDIA_STORE and decrypted_url.startswith("file"):
-            decrypted_url = decrypted_url.replace("file", "")
-            chat_id, msg_id = decrypted_url.split("&&")
-            LOGGER.info(f"Copying message from {chat_id} & {msg_id} to {userid}")
-            return await TgClient.bot.copy_message(
-                chat_id=userid,
-                from_chat_id=int(chat_id) if match(r"\d+", chat_id) else chat_id,
-                message_id=int(msg_id),
-                disable_notification=True,
-            )
+            raw_pair = decrypted_url[4:]
+            if "&&" in raw_pair:
+                chat_id, msg_id = raw_pair.split("&&", 1)
+                LOGGER.info(f"Copying message from {chat_id} & {msg_id} to {userid}")
+                return await TgClient.bot.copy_message(
+                    chat_id=userid,
+                    from_chat_id=int(chat_id) if match(r"^-?\d+$", chat_id) else chat_id,
+                    message_id=int(msg_id),
+                    disable_notification=True,
+                )
         elif decrypted_url and is_verification_enabled():
             # A completed verification shortlink returns the user here with an
             # encoded token. Activate it immediately instead of showing the

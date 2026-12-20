@@ -236,6 +236,20 @@ async def restart_sessions_confirm(_, query):
                     filters=regex("^sessionrestart") & CustomFilters.sudo,
                 )
             )
+            try:
+                from .core.plugin_manager import get_plugin_manager
+                from .modules.plugin_manager import register_plugin_commands
+
+                _pm = get_plugin_manager()
+                _pm.bot = TgClient.bot
+                register_plugin_commands()
+                for _rec in _pm.list_plugins():
+                    _rec.handlers = []
+                    _rec.registered = False
+                    if _rec.enabled:
+                        _pm._attach(_rec)
+            except Exception as _pe:
+                LOGGER.error(f"Plugin re-registration after session restart failed: {_pe}")
             if restart_message:
                 await edit_message(restart_message, "<b>✅ User sessions restarted successfully.</b>")
         except Exception:

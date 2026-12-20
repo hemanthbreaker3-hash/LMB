@@ -3,7 +3,8 @@ from os import path as ospath
 from os import walk as oswalk
 
 from aiofiles.os import path as aiopath
-from aiohttp import ClientSession, ClientTimeout, FormData
+import socket
+from aiohttp import ClientSession, ClientTimeout, TCPConnector, FormData
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -22,6 +23,10 @@ from ..common import ProgressFileReader
 LOGGER = getLogger(__name__)
 
 _UPLOAD_TIMEOUT = ClientTimeout(total=None, sock_connect=30, sock_read=300)
+_API_TIMEOUT = ClientTimeout(total=20, sock_connect=10, sock_read=15)
+
+def _ipv4_session(timeout=_API_TIMEOUT, **kwargs):
+    return ClientSession(timeout=timeout, connector=TCPConnector(family=socket.AF_INET), **kwargs)
 
 
 class VikingFileUpload(BaseUpload):
@@ -44,7 +49,7 @@ class VikingFileUpload(BaseUpload):
     async def __get_server(self):
         if self._server:
             return self._server
-        async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+        async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
             async with session.get(f"{self.base_url}/get-server") as resp:
                 res = await resp.json(content_type=None)
                 self._server = res.get("server", "https://upload.vikingfile.com")
@@ -69,7 +74,7 @@ class VikingFileUpload(BaseUpload):
             data.add_field("user", self.token or "")
             if folder_path:
                 data.add_field("path", folder_path)
-            async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+            async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
                 async with session.post(server, data=data) as resp:
                     res = await resp.json(content_type=None)
                     url = res.get("url")

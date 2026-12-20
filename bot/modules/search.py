@@ -228,9 +228,12 @@ async def torrent_search(_, message):
             message, "<blockquote>Torrent search is disabled by the owner.</blockquote>"
         )
         return
-    user_id = message.from_user.id
+    actor = message.from_user or message.sender_chat
+    if not actor:
+        return
+    user_id = actor.id
     buttons = ButtonMaker()
-    key = message.text.split()
+    key = (message.text or message.caption or "").split()
     if SITES is None and not Config.SEARCH_PLUGINS:
         await send_message(
             message, "<blockquote>No Search API link or Plugins configured.</blockquote>"
@@ -261,9 +264,13 @@ async def torrent_search(_, message):
 async def torrent_search_update(_, query):
     user_id = query.from_user.id
     message = query.message
-    key = message.reply_to_message.text.split(maxsplit=1)
-    key = key[1].strip() if len(key) > 1 else None
-    data = query.data.split()
+    reply_msg = getattr(message, "reply_to_message", None)
+    reply_raw = (reply_msg.text or reply_msg.caption or "").strip() if reply_msg else ""
+    key_parts = reply_raw.split(maxsplit=1) if reply_raw else []
+    key = key_parts[1].strip() if len(key_parts) > 1 else None
+    data = (query.data or "").split()
+    if len(data) < 3:
+        return await query.answer("Invalid search action!", show_alert=True)
     if user_id != int(data[1]):
         await query.answer("This menu is not for you!", show_alert=True)
     elif data[2].startswith("api"):

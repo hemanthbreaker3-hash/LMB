@@ -192,6 +192,7 @@ class Mirror(TaskListener):
             "-tmv": False,
             "-as": False,
             "-audosplit": False,
+            "-audiosplit": False,
             "-seedr": False,
             "-ht": False,
             "-trackmanager": False,
@@ -2033,11 +2034,14 @@ async def seedr_guard(message, user_id):
 
 @new_task
 async def seedr_link(client, message):
-    user_id = message.from_user.id
+    actor = message.from_user or message.sender_chat
+    if not actor:
+        return
+    user_id = actor.id
     if not await seedr_guard(message, user_id):
         return
     email, password = _seedr_creds(user_id)
-    tag = message.from_user.mention(style="html") if message.from_user else "N/A"
+    tag = message.from_user.mention(style="html") if message.from_user else (getattr(actor, "title", None) or "Channel")
     seedrlink_cmd = (
         f"/{BotCommands.SeedrLinkCommand[0]}"
         if isinstance(BotCommands.SeedrLinkCommand, list)
@@ -2045,12 +2049,13 @@ async def seedr_link(client, message):
     )
 
     link = ""
-    args = message.text.split(maxsplit=1)
+    args = (message.text or message.caption or "").split(maxsplit=1)
     if len(args) > 1:
         link = args[1].strip()
     elif reply_to := message.reply_to_message:
-        if reply_to.text:
-            link = reply_to.text.split("\n", 1)[0].strip()
+        raw_reply = (reply_to.text or reply_to.caption or "").strip()
+        if raw_reply:
+            link = raw_reply.split("\n", 1)[0].strip()
 
     if not link or not (is_magnet(link) or is_url(link) or link.endswith(".torrent")):
         await message.reply(

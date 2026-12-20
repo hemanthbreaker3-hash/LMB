@@ -201,6 +201,9 @@ class Telegraph:
             {"Content-Type": "application/x-www-form-urlencoded"}
         )
 
+    def get_access_token(self):
+        return self.access_token
+
     async def _method(self, method, values=None, path=""):
         values = dict(values or {})
         if "access_token" not in values and self.access_token:

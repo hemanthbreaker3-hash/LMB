@@ -62,8 +62,17 @@ async def set_wvd_handler(_, message):
             await send_message(message, "❌ Failed to download the <code>.wvd</code> file.")
             return
         shutil.move(dl_path, dest_file)
+        from ..helper.ext_utils.db_handler import database
+        cfg_updates = {}
         if cfg_key:
             setattr(Config, cfg_key, dest_file)
+            cfg_updates[cfg_key] = dest_file
+        if ott_type == "crunchyroll":
+            Config.CRUNCHYROLL_WVD = dest_file
+            cfg_updates["CRUNCHYROLL_WVD"] = dest_file
+        if cfg_updates:
+            await database.update_config(cfg_updates)
+        await database.update_private_file(dest_file)
         await send_message(message, f"✅ Successfully set <b>{ott_type}</b> WVD to <code>{dest_file}</code>")
     except Exception as e:
         LOGGER.error(f"Failed to save WVD file for {ott_type}: {e}")

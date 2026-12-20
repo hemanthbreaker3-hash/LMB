@@ -3114,6 +3114,15 @@ async def _edit_user_settings_impl(client, query):
     message = query.message
     data = query.data.split()
 
+    if len(data) < 3:
+        return await query.answer("Invalid settings action!", show_alert=True)
+    try:
+        target_uid = int(data[1])
+    except ValueError:
+        return await query.answer("Invalid settings target!", show_alert=True)
+    if user_id != target_uid:
+        return await query.answer("This menu is not for you!", show_alert=True)
+
     handler_dict[user_id] = False
     file_tag = f"tmv_{user_id}" if _is_tmv_scope() else f"{user_id}"
     thumb_path = f"thumbnails/{file_tag}.jpg"
@@ -3122,8 +3131,8 @@ async def _edit_user_settings_impl(client, query):
     yt_cookie_path = f"cookies/{file_tag}/cookies.txt"
 
     user_dict = _get_ud(user_id)
-    if user_id != int(data[1]):
-        return await query.answer("This menu is not for you!", show_alert=True)
+    if False:
+        pass
     elif data[2] == "setevent":
         await query.answer()
     elif data[2] in [
@@ -3508,19 +3517,14 @@ async def _edit_user_settings_impl(client, query):
             buttons.data_button("✏️ Change Session String", f"{_cb_prefix()} {user_id} session_set")
             buttons.data_button("🗑️ Reset Session String", f"{_cb_prefix()} {user_id} session_reset")
             buttons.data_button(
-                f"Telegram Links: {'✓' if mode in ('telegram', 'both') else '✗'}",
+                f"Channel Access: {'✓' if mode in ('telegram', 'both') else '✗'}",
                 f"{_cb_prefix()} {user_id} session_mode telegram",
             )
             buttons.data_button(
-                f"Upload: {'✓' if mode in ('upload', 'both') else '✗'}",
-                f"{_cb_prefix()} {user_id} session_mode upload",
+                f"Disable: {'✓' if mode == 'disabled' else '✗'}",
+                f"{_cb_prefix()} {user_id} session_mode disabled",
             )
-            buttons.data_button(
-                f"Both: {'✓' if mode == 'both' else '✗'}",
-                f"{_cb_prefix()} {user_id} session_mode both",
-            )
-            buttons.data_button("Disable", f"{_cb_prefix()} {user_id} session_mode disabled")
-            current = labels.get(mode, "Disabled")
+            current = "Channel Access" if mode in ("telegram", "both") else "Disabled"
             status = "Configured"
         else:
             buttons.data_button("➕ Set Session String", f"{_cb_prefix()} {user_id} session_set")
@@ -3543,18 +3547,18 @@ The session string is a private login credential and is never shown back.</block
             buttons.build_menu(2),
         )
     elif data[2] == "session_mode":
-        await query.answer()
         mode = data[3] if len(data) > 3 else "disabled"
         user_dict = _get_ud(user_id)
         if mode not in {"disabled", "telegram", "upload", "both"}:
-            return
+            return await query.answer("Invalid session mode.", show_alert=True)
         if mode != "disabled" and not user_dict.get("TELEGRAM_SESSION_STRING"):
             return await query.answer("Set a session string first.", show_alert=True)
-        _set_ud(user_id, "TELEGRAM_SESSION_MODE", mode)
+        effective_mode = "telegram" if mode in {"telegram", "upload", "both"} else "disabled"
+        _set_ud(user_id, "TELEGRAM_SESSION_MODE", effective_mode)
         await database.update_user_data(user_id)
-        if mode == "disabled":
+        if effective_mode == "disabled":
             await TgClient.stop_personal_user(user_id)
-        await query.answer(f"Session mode: {mode}")
+        await query.answer(f"Session mode: {effective_mode}")
         await update_user_settings(query, stype="advanced")
     elif data[2] == "session_reset":
         await query.answer("Resetting personal session...", show_alert=False)

@@ -348,6 +348,7 @@ class YtDlp(TaskListener):
             "-merge": False,
             "-as": False,
             "-audosplit": False,
+            "-audiosplit": False,
             "-trackmanager": False,
             "-tr": False,
             "-track": False,
@@ -562,8 +563,9 @@ class YtDlp(TaskListener):
         opt = opt or self.user_dict.get("YT_DLP_OPTIONS") or Config.YT_DLP_OPTIONS
 
         if not self.link and (reply_to := self.message.reply_to_message):
-            if reply_to.text:
-                self.link = reply_to.text.split("\n", 1)[0].strip()
+            raw_reply = (reply_to.text or reply_to.caption or "").strip()
+            if raw_reply:
+                self.link = raw_reply.split("\n", 1)[0].strip()
 
         if not is_url(self.link):
             await send_message(

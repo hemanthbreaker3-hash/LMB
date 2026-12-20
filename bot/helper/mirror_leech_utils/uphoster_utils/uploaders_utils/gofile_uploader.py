@@ -4,7 +4,8 @@ from os import path as ospath
 from os import walk as oswalk
 
 from aiofiles.os import path as aiopath
-from aiohttp import ClientSession, ClientTimeout, FormData
+import socket
+from aiohttp import ClientSession, ClientTimeout, FormData, TCPConnector
 from aiohttp.client_exceptions import ContentTypeError
 from tenacity import (
     retry,
@@ -22,6 +23,10 @@ from ..common import ProgressFileReader
 LOGGER = getLogger(__name__)
 
 _UPLOAD_TIMEOUT = ClientTimeout(total=None, sock_connect=30, sock_read=300)
+_API_TIMEOUT = ClientTimeout(total=20, sock_connect=10, sock_read=15)
+
+def _ipv4_session(timeout=_API_TIMEOUT):
+    return ClientSession(timeout=timeout, connector=TCPConnector(family=socket.AF_INET))
 
 
 class GoFileUpload(BaseUpload):
@@ -52,7 +57,7 @@ class GoFileUpload(BaseUpload):
             return False
         headers = {"Authorization": f"Bearer {token}"}
         async with (
-            ClientSession(timeout=_UPLOAD_TIMEOUT) as session,
+            _ipv4_session(_API_TIMEOUT) as session,
             session.get(
                 "https://api.gofile.io/accounts/getid", headers=headers
             ) as resp,
@@ -69,14 +74,37 @@ class GoFileUpload(BaseUpload):
             else f"GoFile API error: {response}"
         )
 
+    async def _get_upload_urls(self):
+        urls = [self.upload_url]
+        try:
+            async with _ipv4_session(_API_TIMEOUT) as session:
+                async with session.get(f"{self.api_url}servers") as resp:
+                    if resp.status == 200:
+                        data = await resp.json(content_type=None)
+                        if data.get("status") == "ok":
+                            for srv in (data.get("data") or {}).get("servers") or []:
+                                name = srv.get("name")
+                                if name:
+                                    u = f"https://{name}.gofile.io/contents/uploadfile"
+                                    if u not in urls:
+                                        urls.append(u)
+        except Exception as e:
+            LOGGER.warning(f"GoFile server list lookup failed: {e}")
+        return urls
+
     async def __create_guest_account(self):
-        async with (
-            ClientSession(timeout=_UPLOAD_TIMEOUT) as session,
-            session.post(f"{self.api_url}accounts", json={}) as resp,
-        ):
-            data = await self.__resp_handler(await resp.json(content_type=None))
-            self.token = data.get("token", "")
-            return data
+        try:
+            async with (
+                _ipv4_session(_API_TIMEOUT) as session,
+                session.post(f"{self.api_url}accounts", json={}) as resp,
+            ):
+                data = await self.__resp_handler(await resp.json(content_type=None))
+                self.token = str(data.get("token", "") or "").strip()
+                return data
+        except Exception as e:
+            LOGGER.warning(f"GoFile guest account creation failed ({e}); using anonymous upload")
+            self.token = ""
+            return {}
 
     async def __getAccount(self, check_account=False):
         if not self.token:
@@ -84,20 +112,28 @@ class GoFileUpload(BaseUpload):
                 return False
             return await self.__create_guest_account()
         headers = {"Authorization": f"Bearer {self.token}"}
-        async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
-            async with session.get(
-                f"{self.api_url}accounts/getid", headers=headers
-            ) as id_resp:
-                id_res = await id_resp.json(content_type=None)
-                if check_account:
-                    return id_res.get("status") == "ok"
-                id_data = await self.__resp_handler(id_res)
-                account_id = id_data["id"]
-            async with session.get(
-                f"{self.api_url}accounts/{account_id}", headers=headers
-            ) as resp:
-                res = await resp.json(content_type=None)
-                return await self.__resp_handler(res)
+        try:
+            async with _ipv4_session(_API_TIMEOUT) as session:
+                async with session.get(
+                    f"{self.api_url}accounts/getid", headers=headers
+                ) as id_resp:
+                    id_res = await id_resp.json(content_type=None)
+                    if check_account:
+                        return id_res.get("status") == "ok"
+                    id_data = await self.__resp_handler(id_res)
+                    account_id = id_data["id"]
+                async with session.get(
+                    f"{self.api_url}accounts/{account_id}", headers=headers
+                ) as resp:
+                    res = await resp.json(content_type=None)
+                    return await self.__resp_handler(res)
+        except Exception as e:
+            if check_account:
+                return False
+            LOGGER.warning(f"GoFile token failed ({e}); falling back to guest account")
+            self.token = ""
+            self.folder_id = ""
+            return await self.__create_guest_account()
 
     async def __setOptions(self, contentId, option, value):
         if not self.token:
@@ -115,7 +151,7 @@ class GoFileUpload(BaseUpload):
             value = value.lower() == "true"
         headers = {"Authorization": f"Bearer {self.token}"}
         async with (
-            ClientSession(timeout=_UPLOAD_TIMEOUT) as session,
+            _ipv4_session(_API_TIMEOUT) as session,
             session.put(
                 url=f"{self.api_url}contents/{contentId}/update",
                 json={"attribute": option, "attributeValue": value},
@@ -141,7 +177,7 @@ class GoFileUpload(BaseUpload):
             form.add_field(
                 req_file, file, filename=ospath.basename(file_path)
             )
-            async with ClientSession(timeout=_UPLOAD_TIMEOUT) as session:
+            async with _ipv4_session(_UPLOAD_TIMEOUT) as session:
                 async with session.post(url, data=form, headers=headers) as resp:
                     if resp.status == 200:
                         try:
@@ -163,7 +199,7 @@ class GoFileUpload(BaseUpload):
         if folderName:
             body["folderName"] = folderName
         async with (
-            ClientSession(timeout=_UPLOAD_TIMEOUT) as session,
+            _ipv4_session(_API_TIMEOUT) as session,
             session.post(
                 url=f"{self.api_url}contents/createFolder",
                 json=body,
@@ -186,15 +222,26 @@ class GoFileUpload(BaseUpload):
         req_dict = {}
         if folderId:
             req_dict["folderId"] = folderId
+        if self.token:
+            req_dict["token"] = self.token
         if self.listener.is_cancelled:
             return None
-        upload_file = await self.upload_aiohttp(
-            self.upload_url,
-            path,
-            "file",
-            req_dict,
-        )
-        return await self.__resp_handler(upload_file)
+        last_err = None
+        for url in await self._get_upload_urls():
+            if self.listener.is_cancelled:
+                return None
+            try:
+                upload_file = await self.upload_aiohttp(
+                    url,
+                    path,
+                    "file",
+                    req_dict,
+                )
+                return await self.__resp_handler(upload_file)
+            except Exception as e:
+                last_err = e
+                LOGGER.warning(f"GoFile upload via {url} failed: {e}")
+        raise last_err or ValueError("All GoFile upload servers failed")
 
     async def _upload_dir(
         self, input_directory, parent_folder_id=None, root_folder_id=None
@@ -254,17 +301,18 @@ class GoFileUpload(BaseUpload):
         except Exception as e:
             raise Exception(f"GoFile Account Error: {e}") from e
 
+        root_folder = (account_data or {}).get("rootFolder", "")
         if await aiopath.isfile(self._path):
             folder_id = self.folder_id
             folder_code = ""
-            if not folder_id and self.auto_create:
+            if not folder_id and self.auto_create and self.token and root_folder:
                 folder_data = await self.create_folder(
-                    account_data["rootFolder"], self.folder_name or None, public=True
+                    root_folder, self.folder_name or None, public=True
                 )
                 folder_id = folder_data.get("id") or folder_data["folderId"]
                 folder_code = folder_data.get("code", "")
             else:
-                folder_id = folder_id or account_data["rootFolder"]
+                folder_id = folder_id or root_folder
             file_result = await self.upload_file(path=self._path, folderId=folder_id)
             if file_result and file_result.get("downloadPage"):
                 link = (
@@ -278,7 +326,7 @@ class GoFileUpload(BaseUpload):
                 raise ValueError("Failed to upload file to GoFile")
         elif await aiopath.isdir(self._path):
             folder_code = await self._upload_dir(
-                self._path, root_folder_id=account_data["rootFolder"]
+                self._path, root_folder_id=root_folder or None
             )
             if folder_code:
                 link = f"https://gofile.io/d/{folder_code}"

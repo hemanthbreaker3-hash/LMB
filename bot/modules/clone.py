@@ -73,7 +73,7 @@ class Clone(TaskListener):
         from .addbot import addbot_task_allowed
         if not await addbot_task_allowed(self.message):
             return
-        text = self.message.text.split("\n")
+        text = (self.message.text or self.message.caption or "").split("\n")
         try:
             input_list = shlex_split(text[0])
         except ValueError:
@@ -136,7 +136,8 @@ class Clone(TaskListener):
         await self.get_tag(text)
 
         if not self.link and (reply_to := self.message.reply_to_message):
-            self.link = reply_to.text.split("\n", 1)[0].strip()
+            raw_reply = (reply_to.text or reply_to.caption or "").strip()
+            self.link = raw_reply.split("\n", 1)[0].strip() if raw_reply else ""
 
         await self.run_multi(input_list, Clone)
 

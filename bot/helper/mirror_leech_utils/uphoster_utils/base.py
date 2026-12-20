@@ -36,11 +36,32 @@ class BaseUpload:
         self.token = self._resolve_token()
 
     def _resolve_token(self):
+        from os import environ
         from bot import user_data
         from bot.core.config_manager import Config
 
-        user_dict = user_data.get(self.listener.user_id, {})
-        return user_dict.get(self._TOKEN_KEY) or getattr(Config, self._CONFIG_KEY, "")
+        user_dict = user_data.get(self.listener.user_id, {}) or {}
+        keys = [
+            k for k in (
+                getattr(self, "_TOKEN_KEY", ""),
+                getattr(self, "_CONFIG_KEY", ""),
+                getattr(self, "_ALT_CONFIG_KEY", ""),
+            )
+            if k
+        ]
+        for k in keys:
+            val = user_dict.get(k)
+            if val and str(val).strip():
+                return str(val).strip()
+        for k in keys:
+            val = getattr(Config, k, "")
+            if val and str(val).strip():
+                return str(val).strip()
+        for k in keys:
+            val = environ.get(k, "")
+            if val and str(val).strip():
+                return str(val).strip()
+        return ""
 
     @property
     def speed(self):

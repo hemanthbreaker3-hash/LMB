@@ -754,7 +754,7 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
             Config.USENET_SERVERS if isinstance(Config.USENET_SERVERS, list) else []
         )
         if len(servers) > 0:
-            for index, k in enumerate(servers[start : 10 + start]):
+            for index, k in enumerate(servers[start : 10 + start], start=start):
                 buttons.data_button(k["name"], f"botset nzbser{index}")
         buttons.data_button("Add New", "botset nzbsevar newser")
         buttons.data_button("Back", "botset nzb")
@@ -762,7 +762,7 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
         if len(servers) > 10:
             for x in range(0, len(servers), 10):
                 buttons.data_button(
-                    f"{int(x / 10)}", f"botset start nzbser {x}", position="footer"
+                    f"{int(x / 10)}", f"botset start nzbserver {x}", position="footer"
                 )
         msg = f"<b>🌐 Usenet Servers</b> (Page {int(start / 10)} | Mode: {state})"
     elif key.startswith("nzbser"):

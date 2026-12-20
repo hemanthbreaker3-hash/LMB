@@ -6,12 +6,15 @@ from ..helper.telegram_helper.message_utils import auto_delete_message, send_mes
 
 @new_task
 async def delete_file(_, message):
-    args = message.text.split()
+    args = (message.text or message.caption or "").split()
     user = message.from_user or message.sender_chat
+    if not user:
+        return
     if len(args) > 1:
         link = args[1]
     elif reply_to := message.reply_to_message:
-        link = reply_to.text.split(maxsplit=1)[0].strip()
+        raw_reply = (reply_to.text or reply_to.caption or "").strip()
+        link = raw_reply.split(maxsplit=1)[0].strip() if raw_reply else ""
     else:
         link = ""
     if is_gdrive_link(link):
