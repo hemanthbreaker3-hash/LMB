@@ -1403,8 +1403,10 @@ class TaskConfig:
             )
             await send_status_message(self.message)
             async with task_dict_lock:
-                for fd_name in self.same_dir:
-                    self.same_dir[fd_name]["total"] -= self.multi
+                for fd_name, fd_val in self.same_dir.items():
+                    if str(fd_name).startswith("_") or not isinstance(fd_val, dict):
+                        continue
+                    fd_val["total"] -= self.multi
             return
 
         remaining = self.multi - 1
@@ -1547,6 +1549,8 @@ class TaskConfig:
                     opt_parts.append("-e")
                 if getattr(self, "ht_flag", False):
                     opt_parts.append("-ht")
+                if getattr(self, "vt_requested", False):
+                    opt_parts.append("-vt")
                 opt = " ".join(opt_parts)
 
             if next_link and ("://" in next_link or next_link.lower().startswith("magnet:")):

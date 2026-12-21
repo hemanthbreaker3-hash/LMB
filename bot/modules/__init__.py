@@ -75,6 +75,16 @@ from .crunchyroll import crunchy_mirror, crunchy_leech, crunchy_callback
 from .ott_dl import ott_mirror, ott_leech, ott_callback
 from .setwvd import set_wvd_handler
 from .nzb_search import hydra_search
+from .extra_tools import (
+    mediainfo_cmd,
+    speedtest_cmd,
+    hash_cmd,
+    info_cmd,
+    purge_cmd,
+    wayback_cmd,
+    anilist_cmd,
+    imdb_cmd,
+)
 # VT legacy command aliases now use the exact LMB yt-dlp handlers.
 socialdl = ytdl
 socialdl_leech = ytdl_leech

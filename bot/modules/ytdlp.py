@@ -340,6 +340,8 @@ class YtDlp(TaskListener):
             "-ut": False,
             "-vt": False,
             "-en": False,
+            "-ea": False,
+            "-gf": False,
             "-bh": False,
             "-zim": False,
             "-zipimages": False,
@@ -375,11 +377,50 @@ class YtDlp(TaskListener):
             "-ff": set(),
         }
 
+        # Normalize long/short flag aliases to canonical LMB flags
+        _alias_map = {
+            "-name": "-n",
+            "-zip": "-z",
+            "-extract": "-e",
+            "-unzip": "-e",
+            "-uz": "-e",
+            "-samedir": "-m",
+            "-join": "-j",
+            "-select": "-s",
+            "-bulk": "-b",
+            "-upload": "-up",
+            "-thumb": "-t",
+            "-screenshots": "-ss",
+            "-dump": "-ud",
+            "-c": "-gc",
+            "-category": "-gc",
+        }
+        input_list = [_alias_map.get(tok, tok) for tok in input_list]
+
+        if "-gf" in input_list:
+            args["-gf"] = True
+            input_list = [tok for tok in input_list if tok != "-gf"]
+        if "-ea" in input_list:
+            _ea_new, _i = [], 0
+            _audio_exts = {"mp3", "m4a", "aac", "opus", "ogg", "flac", "wav"}
+            while _i < len(input_list):
+                if input_list[_i] == "-ea":
+                    args["-ea"] = True
+                    if _i + 1 < len(input_list) and str(input_list[_i + 1]).lower().lstrip(".") in _audio_exts:
+                        args["-ea"] = str(input_list[_i + 1]).lower().lstrip(".")
+                        _i += 2
+                        continue
+                    _i += 1
+                    continue
+                _ea_new.append(input_list[_i])
+                _i += 1
+            input_list = _ea_new
+
         # Audio split aliases are standalone boolean flags and must not consume the URL.
-        for flag in ("-as", "-audosplit"):
+        for flag in ("-as", "-audosplit", "-audiosplit"):
             if flag in input_list:
                 args[flag] = True
-        input_list = [token for token in input_list if token not in ("-as", "-audosplit")]
+        input_list = [token for token in input_list if token not in ("-as", "-audosplit", "-audiosplit")]
 
         if "-vt" in input_list:
             args["-vt"] = True
@@ -452,7 +493,11 @@ class YtDlp(TaskListener):
         self.compress = args["-z"]
         self.split_ext_suffix = args["-ses"]
         self.extract = args["-e"]
-        self.force_audio_split = bool(args.get("-as") or args.get("-audosplit"))
+        self.force_audio_split = bool(args.get("-as") or args.get("-audosplit") or args.get("-audiosplit"))
+        self.extract_audio = args.get("-ea", False)
+        if args.get("-gf", False) and not self.up_dest:
+            self.up_dest = "gofile"
+            self.is_uphoster = True
         self.join = args["-j"]
         if args.get("-vt", False):
             self.vt_requested = True
@@ -525,19 +570,19 @@ class YtDlp(TaskListener):
             if self.multi > 0:
                 if self.folder_name:
                     async with task_dict_lock:
-                        if self.folder_name in self.same_dir:
+                        if self.folder_name in self.same_dir and isinstance(self.same_dir[self.folder_name], dict):
                             self.same_dir[self.folder_name]["tasks"].add(self.mid)
-                            for fd_name in self.same_dir:
-                                if fd_name != self.folder_name:
-                                    self.same_dir[fd_name]["total"] -= 1
+                            for fd_name, fd_val in self.same_dir.items():
+                                if fd_name != self.folder_name and not str(fd_name).startswith("_") and isinstance(fd_val, dict):
+                                    fd_val["total"] -= 1
                         elif self.same_dir:
                             self.same_dir[self.folder_name] = {
                                 "total": self.multi,
                                 "tasks": {self.mid},
                             }
-                            for fd_name in self.same_dir:
-                                if fd_name != self.folder_name:
-                                    self.same_dir[fd_name]["total"] -= 1
+                            for fd_name, fd_val in self.same_dir.items():
+                                if fd_name != self.folder_name and not str(fd_name).startswith("_") and isinstance(fd_val, dict):
+                                    fd_val["total"] -= 1
                         else:
                             self.same_dir = {
                                 self.folder_name: {
@@ -547,8 +592,9 @@ class YtDlp(TaskListener):
                             }
                 elif self.same_dir:
                     async with task_dict_lock:
-                        for fd_name in self.same_dir:
-                            self.same_dir[fd_name]["total"] -= 1
+                        for fd_name, fd_val in self.same_dir.items():
+                            if not str(fd_name).startswith("_") and isinstance(fd_val, dict):
+                                fd_val["total"] -= 1
         else:
             await self.init_bulk(input_list, bulk_start, bulk_end, YtDlp)
             return
@@ -579,13 +625,19 @@ class YtDlp(TaskListener):
             self.name, self.link = await _mdisk(self.link, self.name)
 
         if self.vt_requested and not self.vidMode:
-            from ..helper.video_utils.selector import SelectMode
-            self.vidMode = await SelectMode(self, False).get_buttons()
-            if not self.vidMode or getattr(self, "is_cancelled", False):
-                await send_message(self.message, "<blockquote>LMBs cancelled or timed out; download was not started.</blockquote>")
-                await self.remove_from_same_dir()
-                await delete_links(self.message)
-                return
+            saved_vt = self.same_dir.get("_vt_config") if isinstance(getattr(self, "same_dir", None), dict) else None
+            if saved_vt:
+                self.vidMode = [saved_vt[0], saved_vt[1], dict(saved_vt[2] or {})]
+            else:
+                from ..helper.video_utils.selector import SelectMode
+                self.vidMode = await SelectMode(self, False).get_buttons()
+                if not self.vidMode or getattr(self, "is_cancelled", False):
+                    await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
+                    await self.remove_from_same_dir()
+                    await delete_links(self.message)
+                    return
+                if isinstance(getattr(self, "same_dir", None), dict):
+                    self.same_dir["_vt_config"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
             self.vt_mode = self.vidMode[0]
 
         if self.en_requested and not self.en_qualities:

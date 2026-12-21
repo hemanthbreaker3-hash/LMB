@@ -84,6 +84,14 @@ class BotCommands:
         "Tstatus": ["tstatus", "ts"],
         "Join": "join",
         "Fsub": "fsub",
+        "MediaInfo": ["mediainfo", "mi"],
+        "Speed": ["speedtest", "spt"],
+        "Hash": "hash",
+        "Info": "info",
+        "Purge": "purge",
+        "WayBack": ["wayback", "wb"],
+        "AniList": ["anilist", "ani"],
+        "IMDB": "imdb",
     }
 
     @classmethod

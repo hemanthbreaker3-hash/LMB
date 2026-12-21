@@ -16,7 +16,7 @@ from bot.core.config_manager import Config
 config_dict = Config.get_all()
 for _k, _v in {'DISABLE_VIDTOOLS': [], 'HARDSUB_FONT_NAME': '', 'HARDSUB_FONT_SIZE': 24}.items():
     config_dict.setdefault(_k, _v)
-PRIVILEGED_ONLY_VT_MODES = {'compress', 'convert', 'watermark', 'subsync', 'video_audio_sync', 'remove_ads_names'}
+PRIVILEGED_ONLY_VT_MODES = {'compress', 'watermark', 'subsync', 'video_audio_sync', 'remove_ads_names'}
 REMOVED_VT_MODES = {
     'audio_swap', 'audio_track',
     'audio_channel', 'subtitle_swap', 'subtitle_rename',
@@ -30,19 +30,28 @@ VT_CONTROL_CALLBACKS = {
     'quality', 'popupwm', 'sync_manual', 'sync_auto', 'wmsize', 'wmposition',
     'rmads', 'rename', 'audio_delay', 'fontstyle', 'fontsize', 'subfile', 'hardsub', 'boldstyle', 'fontcolour',
     'audio_split_mode', 'audio_split_languages', 'audio_split_clear',
+    'extract_kind', 'convert_to', 'ss_count', 'remove_kind', 'chapters_mode',
 }
 
 VID_MODE = {
     'vid_vid': 'Video + Video',
     'vid_vid_audio': 'Video + Audio',
     'vid_sub': 'Video + Subtitle',
-    'subsync': 'SubSync',
-    'compress': 'Compress',
-    'convert': 'Convert',
-    'watermark': 'Watermark',
-    'remove_ads_names': 'Remove Ads & Names',
+    'merge_all': 'Video + Audio + Sub',
     'extract': 'Extract',
     'trim': 'Trim',
+    'screenshots': 'Screenshots',
+    'convert': 'Convert',
+    'remove_stream': 'Remove Stream',
+    'strip_meta': 'Strip Metadata',
+    'chapters': 'Chapters',
+    'default_audio': 'Default Audio',
+    'sub_shift': 'Subtitle Sync',
+    'translate_subs': 'Translate Subtitles',
+    'subsync': 'SubSync',
+    'compress': 'Compress',
+    'watermark': 'Watermark',
+    'remove_ads_names': 'Remove Ads & Names',
     'video_audio_sync': 'Audio Sync',
     'binary_split': 'Media Split → Binary',
     'audio_split': 'Audio Split (select languages)',
@@ -155,7 +164,7 @@ class SelectMode():
                 msg += f'\n✂️ Trim Ranges: <b>{pretty}</b>'
             else:
                 msg += f'\n✂️ Trim Duration: <b>{self.extra_data.get("start_time", "")} – {self.extra_data.get("end_time", "")}</b>'
-        if self.mode == 'watermark':
+        if self.mode in ('vid_sub', 'watermark'):
             hardsub = self.extra_data.get('hardsub')
             msg += f"\nHardsub Mode: <b>{'Enable' if hardsub else 'Disable'}</b>"
             if hardsub:
@@ -180,6 +189,26 @@ class SelectMode():
                 msg += f'\nDisplay: <b>{popupwm}x/20s</b>'
         if self.mode == 'subsync' and (typee := self.extra_data.get('type')):
             msg += f'\nSync Mode: <b>{typee.removeprefix("sync_").title()}</b>'
+        if self.mode == 'extract' and (ek := self.extra_data.get('extract_kinds')):
+            ek_labels = {'audio': 'Audio', 'subs': 'Subtitles', 'video': 'Video Only', 'all': 'Everything'}
+            msg += f"\nExtract: <b>{', '.join(ek_labels.get(k, k) for k in ek)}</b>"
+        if self.mode == 'convert' and (ct := self.extra_data.get('convert_to')):
+            ct_labels = {'mkv': 'MKV', 'mp4': 'MP4', 'mp3': 'MP3 (Audio)', 'm4a': 'M4A (Audio)'}
+            msg += f"\nConvert To: <b>{ct_labels.get(ct, ct.upper())}</b>"
+        if self.mode == 'screenshots' and (sc := self.extra_data.get('ss_count')):
+            msg += f"\nScreenshots: <b>{sc} Shots</b>"
+        if self.mode == 'remove_stream' and (rk := self.extra_data.get('remove_kinds')):
+            rk_labels = {'subs': 'Subtitles', 'audio': 'Extra Audio', 'attach': 'Attachments'}
+            msg += f"\nRemove: <b>{', '.join(rk_labels.get(k, k) for k in rk)}</b>"
+        if self.mode == 'chapters' and (cm := self.extra_data.get('chapters_mode')):
+            cm_labels = {'remove': 'Remove All', '5': 'Every 5 Min', '10': 'Every 10 Min', '15': 'Every 15 Min'}
+            msg += f"\nChapters: <b>{cm_labels.get(cm, cm)}</b>"
+        if self.mode == 'default_audio' and (da := self.extra_data.get('default_audio')):
+            msg += f"\nDefault Audio: <b>{escape(str(da))}</b>"
+        if self.mode == 'sub_shift' and (ss_val := self.extra_data.get('sub_shift')):
+            msg += f"\nSubtitle Shift: <b>{escape(str(ss_val))}s</b>"
+        if self.mode == 'translate_subs' and (tl := self.extra_data.get('translate_lang')):
+            msg += f"\nTranslate To: <b>{escape(str(tl))}</b>"
         if self.mode == 'audio_split':
             u_dict = getattr(self.listener, 'user_dict', {}) or {}
             as_mode = str(self.extra_data.get('audio_split_mode') or u_dict.get('AUDIO_SPLIT_MODE', 'auto')).lower()
@@ -211,10 +240,26 @@ class SelectMode():
                         '480p: <b>11-16</b>')
             case 'trim':
                 msg += (
-                    '\n\n<i>Send one or more trim ranges.</i>\n'
-                    '• Single: <b>hh:mm:ss hh:mm:ss</b>\n'
-                    '• Multiple: <b>00:01:00-00:02:30, 00:05:00-00:06:15</b>\n'
-                    'Each range becomes a separate clip when multiple are provided.'
+                    '\n\n<i>Send start and end (lossless stream copy):</i>\n'
+                    '• Range: <b>00:01:30-00:05:00</b> or <b>90-300</b> (seconds)\n'
+                    '• Start only: <b>00:10:00</b>\n'
+                    '• Multiple: <b>00:01:00-00:02:30, 00:05:00-00:06:15</b>'
+                )
+            case 'default_audio':
+                msg += (
+                    '\n\n<i>Send the audio track that should play first:</i>\n'
+                    '• Track number: <code>2</code>\n'
+                    '• Language code: <code>tel</code> / <code>hin</code> / <code>eng</code> / <code>jpn</code>'
+                )
+            case 'sub_shift':
+                msg += (
+                    '\n\n<i>Send seconds to shift embedded subtitles:</i>\n'
+                    '• <code>2</code> = later, <code>-1.5</code> = earlier (no re-encoding)'
+                )
+            case 'translate_subs':
+                msg += (
+                    '\n\n<i>Send target language code to translate subtitles:</i>\n'
+                    '• <code>en</code> English · <code>hi</code> Hindi · <code>te</code> Telugu · <code>ta</code> Tamil · <code>es</code> Spanish'
                 )
             case 'audio_delay':
                 msg += '\n\n<i>Send audio delay in milliseconds. Example: <b>-5300</b> or <b>5300</b></i>'
@@ -335,6 +380,36 @@ class SelectMode():
                         buttons.data_button('Clear Areas', 'vidtool rmads clear', 'header')
                     if self.extra_data.get('cuts'):
                         buttons.data_button('Clear Cuts', 'vidtool rmads clearcuts', 'header')
+                    buttons.data_button('<<', 'vidtool back', 'footer')
+                    buttons.data_button('✅ Done', 'vidtool done', 'footer')
+                case 'extract':
+                    selected_ek = set(self.extra_data.get('extract_kinds') or [])
+                    for k, lbl in [('audio', 'Audio'), ('subs', 'Subtitles'), ('video', 'Video Only'), ('all', 'Everything')]:
+                        buttons.data_button(f"{'✅ ' if k in selected_ek else ''}{lbl}", f'vidtool extract_kind {k}')
+                    buttons.data_button('<<', 'vidtool back', 'footer')
+                    buttons.data_button('✅ Done', 'vidtool done', 'footer')
+                case 'convert':
+                    cur_ct = self.extra_data.get('convert_to', '')
+                    for k, lbl in [('mkv', 'MKV'), ('mp4', 'MP4'), ('mp3', 'MP3 (Audio)'), ('m4a', 'M4A (Audio)')]:
+                        buttons.data_button(f"{'✅ ' if cur_ct == k else ''}{lbl}", f'vidtool convert_to {k}')
+                    buttons.data_button('<<', 'vidtool back', 'footer')
+                    buttons.data_button('✅ Done', 'vidtool done', 'footer')
+                case 'screenshots':
+                    cur_ss = self.extra_data.get('ss_count', 0)
+                    for n in (3, 5, 10):
+                        buttons.data_button(f"{'✅ ' if cur_ss == n else ''}{n} Shots", f'vidtool ss_count {n}')
+                    buttons.data_button('<<', 'vidtool back', 'footer')
+                    buttons.data_button('✅ Done', 'vidtool done', 'footer')
+                case 'remove_stream':
+                    selected_rk = set(self.extra_data.get('remove_kinds') or [])
+                    for k, lbl in [('subs', 'Subtitles'), ('audio', 'Extra Audio'), ('attach', 'Attachments')]:
+                        buttons.data_button(f"{'✅ ' if k in selected_rk else ''}{lbl}", f'vidtool remove_kind {k}')
+                    buttons.data_button('<<', 'vidtool back', 'footer')
+                    buttons.data_button('✅ Done', 'vidtool done', 'footer')
+                case 'chapters':
+                    cur_cm = self.extra_data.get('chapters_mode', '')
+                    for k, lbl in [('remove', 'Remove All'), ('5', 'Every 5 Min'), ('10', 'Every 10 Min'), ('15', 'Every 15 Min')]:
+                        buttons.data_button(f"{'✅ ' if cur_cm == k else ''}{lbl}", f'vidtool chapters_mode {k}')
                     buttons.data_button('<<', 'vidtool back', 'footer')
                     buttons.data_button('✅ Done', 'vidtool done', 'footer')
                 case 'subsync':
@@ -499,13 +574,17 @@ async def message_handler(_, message: Message, obj: SelectMode, is_sub=False, to
     elif obj.mode == 'trim' and message.text:
         raw = message.text.strip().replace("–", "-")
         ranges = []
+        time_tok = r'(?:\d{1,2}:\d{2}:\d{2}(?:\.\d+)?|\d{1,2}:\d{2}(?:\.\d+)?|\d+(?:\.\d+)?)'
         for chunk in raw.split(","):
             chunk = chunk.strip()
             if not chunk:
                 continue
-            m = re_match(r'(\d{1,2}:\d{2}:\d{2})\s*[- ]\s*(\d{1,2}:\d{2}:\d{2})', chunk)
-            if m:
-                ranges.append((m.group(1), m.group(2)))
+            m_pair = re_match(rf'^({time_tok})\s*[- ]\s*({time_tok})$', chunk)
+            m_single = re_match(rf'^({time_tok})$', chunk)
+            if m_pair:
+                ranges.append((m_pair.group(1), m_pair.group(2)))
+            elif m_single:
+                ranges.append((m_single.group(1), ''))
         if ranges:
             obj.extra_data['start_time'] = ranges[0][0]
             obj.extra_data['end_time'] = ranges[0][1]
@@ -516,10 +595,33 @@ async def message_handler(_, message: Message, obj: SelectMode, is_sub=False, to
         else:
             await sendMessage(
                 '❌ Invalid trim format!\n'
-                'Use: <code>hh:mm:ss hh:mm:ss</code>\n'
-                'Or multiple: <code>00:01:00-00:02:30, 00:05:00-00:06:15</code>',
+                'Use: <code>00:01:30-00:05:00</code>, <code>90-300</code>, or <code>00:10:00</code>',
                 message,
             )
+            return
+    elif obj.mode == 'default_audio' and message.text:
+        val = message.text.strip()
+        if (val.isdigit() and 1 <= int(val) <= 50) or re_match(r'^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$', val):
+            obj.extra_data['default_audio'] = val.lower()
+        else:
+            await sendMessage('❌ Send a track number (e.g. <code>2</code>) or language code (e.g. <code>tel</code>, <code>eng</code>).', message)
+            return
+    elif obj.mode == 'sub_shift' and message.text:
+        val = message.text.strip().rstrip('s').replace(',', '.')
+        try:
+            fval = float(val)
+            if not fval or not (-3600 <= fval <= 3600):
+                raise ValueError
+            obj.extra_data['sub_shift'] = f'{fval:g}'
+        except ValueError:
+            await sendMessage('❌ Send a non-zero shift in seconds, e.g. <code>2</code> or <code>-1.5</code>.', message)
+            return
+    elif obj.mode == 'translate_subs' and message.text:
+        val = message.text.strip().lower()
+        if re_match(r'^[a-z]{2,3}(-[a-z]{2,4})?$', val):
+            obj.extra_data['translate_lang'] = val
+        else:
+            await sendMessage('❌ Send a valid language code, e.g. <code>en</code>, <code>hi</code>, <code>te</code>, <code>ta</code>.', message)
             return
     elif obj.mode == 'subsync' and obj.extra_data.get('awaiting_audio_delay') and message.text:
         value = message.text.strip()
@@ -657,7 +759,8 @@ async def _cb_vidtools_impl(_, query: CallbackQuery, obj: SelectMode):
     if len(data) < 2:
         await query.answer()
         return
-    callback_name = data[1]
+    callback_name = 'vid_vid_audio' if data[1] == 'vid_aud' else data[1]
+    data[1] = callback_name
     if callback_name in REMOVED_SUBTITLE_OVERLAY_CALLBACKS:
         await query.answer(
             "Subtitle overlay controls were removed from -vt. Use -tm for audio/subtitle stream editing.",
@@ -702,7 +805,7 @@ async def _cb_vidtools_impl(_, query: CallbackQuery, obj: SelectMode):
         # Repeated taps refresh/re-open the active submenu without wiping extra_data.
         if obj.mode == 'vid_vid':
             await obj.list_buttons('merge_mode')
-        elif obj.mode in ('watermark', 'trim', 'subsync', 'remove_ads_names'):
+        elif obj.mode in ('watermark', 'trim', 'subsync', 'remove_ads_names', 'extract', 'convert', 'screenshots', 'remove_stream', 'chapters'):
             await obj.list_buttons(obj.mode)
         else:
             await obj.list_buttons()
@@ -775,6 +878,26 @@ async def _cb_vidtools_impl(_, query: CallbackQuery, obj: SelectMode):
             obj.event.set()
         case 'binary_size':
             obj.extra_data['split_size'] = int(data[2])
+            await obj.list_buttons()
+        case 'extract_kind':
+            if len(data) >= 3 and data[2] in ('audio', 'subs', 'video', 'all'):
+                obj.extra_data['extract_kinds'] = [data[2]]
+            await obj.list_buttons()
+        case 'convert_to':
+            if len(data) >= 3 and data[2] in ('mkv', 'mp4', 'mp3', 'm4a'):
+                obj.extra_data['convert_to'] = data[2]
+            await obj.list_buttons()
+        case 'ss_count':
+            if len(data) >= 3 and data[2].isdigit():
+                obj.extra_data['ss_count'] = int(data[2])
+            await obj.list_buttons()
+        case 'remove_kind':
+            if len(data) >= 3 and data[2] in ('subs', 'audio', 'attach'):
+                obj.extra_data['remove_kinds'] = [data[2]]
+            await obj.list_buttons()
+        case 'chapters_mode':
+            if len(data) >= 3 and data[2] in ('remove', '5', '10', '15'):
+                obj.extra_data['chapters_mode'] = data[2]
             await obj.list_buttons()
         case 'quality' | 'popupwm' as value:
             if len(data) == 3:
@@ -912,14 +1035,14 @@ async def _cb_vidtools_impl(_, query: CallbackQuery, obj: SelectMode):
                 obj.extra_data['merge_mode'] = 'normal'
                 await obj.list_buttons('merge_mode')
                 return
-            if value in ['watermark', 'rename', 'trim']:
+            if value in ['watermark', 'rename', 'trim', 'default_audio', 'sub_shift', 'translate_subs']:
                 future = obj.message_event_handler(value)
                 await gather(obj.list_buttons(value), future)
                 return
-            if value == 'remove_ads_names':
-                await obj.list_buttons('remove_ads_names')
+            if value in ('remove_ads_names', 'extract', 'convert', 'screenshots', 'remove_stream', 'chapters', 'subsync'):
+                await obj.list_buttons(value)
                 return
-            await obj.list_buttons('subsync' if value == 'subsync' else '')
+            await obj.list_buttons('')
 
 
 @new_task

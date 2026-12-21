@@ -401,7 +401,7 @@ class TaskListener(TaskConfig):
             and not defer_vt_video_merge
             and not vt_multi_step
             and has_archive_for_vt
-            and selected_vt_mode in ("vid_aud", "vid_vid_audio", "vid_sub")
+            and selected_vt_mode in ("vid_aud", "vid_vid_audio", "vid_sub", "merge_all")
         ):
             deferred_vt_mux = list(self.vidMode)
             self.vidMode = None
@@ -429,8 +429,11 @@ class TaskListener(TaskConfig):
                 gid = token_urlsafe(12)
                 mode_name = getattr(self, "vt_mode", None) or self.vidMode[0]
                 media_modes = {
-                    "vid_vid", "vid_sub", "subsync", "compress", "convert", "watermark",
-                    "remove_ads_names", "trim", "audio_swap", "audio_track",
+                    "vid_vid", "vid_aud", "vid_vid_audio", "vid_sub", "merge_all",
+                    "extract", "trim", "screenshots", "convert", "remove_stream",
+                    "strip_meta", "chapters", "default_audio", "sub_shift", "translate_subs",
+                    "subsync", "compress", "watermark",
+                    "remove_ads_names", "audio_swap", "audio_track",
                     "audio_split", "video_audio_sync", "audio_channel",
                     "subtitle_swap", "subtitle_rename", "rmstream", "rename",
                 }
@@ -450,7 +453,7 @@ class TaskListener(TaskConfig):
                         LOGGER.error("LMBs archive preparation failed for %s", mode_name, exc_info=True)
                         await self.on_upload_error("LMBs could not extract the input archive. Check the archive and make sure extraction tools are installed.")
                         return
-                privileged_vt_modes = {"compress", "convert", "watermark", "subsync", "video_audio_sync", "remove_ads_names"}
+                privileged_vt_modes = {"compress", "watermark", "subsync", "video_audio_sync", "remove_ads_names"}
                 is_privileged = await CustomFilters.sudo("", self.message) or await CustomFilters.authorized("", self.message)
                 while self.vidMode:
                     mode_name, selected_name, kwargs = self.vidMode
@@ -788,7 +791,7 @@ class TaskListener(TaskConfig):
                     up_path = str(mux_res)
                     self.is_file = await aiopath.isfile(up_path)
                     await self._set_name_from_path(up_path, up_dir)
-                    self.size = await get_path_size(up_dir)
+                    self.size = await get_path_size(up_path)
                     self.clear()
             except Exception as e:
                 LOGGER.error("Deferred VT mux failed", exc_info=True)
@@ -885,6 +888,21 @@ class TaskListener(TaskConfig):
             self.is_file = await aiopath.isfile(up_path)
             await self._set_name_from_path(up_path, up_dir)
             self.size = await get_path_size(up_dir)
+
+        if getattr(self, "extract_audio", False):
+            from ..video_utils.tjml_tools import convert_media_vt
+            _ea_target = "mp3" if self.extract_audio is True else str(self.extract_audio).strip().lower().lstrip(".") or "mp3"
+            up_path = await self._postprocess_or_keep(
+                "Audio extraction",
+                convert_media_vt(self, up_path, _ea_target),
+                up_path,
+            )
+            if self.is_cancelled or not up_path:
+                return
+            self.is_file = await aiopath.isfile(up_path)
+            await self._set_name_from_path(up_path, up_dir)
+            self.size = await get_path_size(up_path)
+            self.clear()
 
         if self.convert_audio or self.convert_video:
             up_path = await self._postprocess_or_keep("Media conversion", self.convert_media(up_path, gid), up_path)

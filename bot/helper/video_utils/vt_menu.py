@@ -8,6 +8,16 @@ from bot.helper.telegram_helper.message_utils import send_message, delete_messag
 
 VT_MODES = [
     ("vid_vid", "Video + Video"),
+    ("vid_vid_audio", "Video + Audio"),
+    ("vid_sub", "Video + Subtitle"),
+    ("merge_all", "Video + Audio + Sub"),
+    ("screenshots", "Screenshots"),
+    ("remove_stream", "Remove Stream"),
+    ("strip_meta", "Strip Metadata"),
+    ("chapters", "Chapters"),
+    ("default_audio", "Default Audio"),
+    ("sub_shift", "Subtitle Sync"),
+    ("translate_subs", "Translate Subtitles"),
     ("audio_split", "Audio Split · Auto / Manual"),
     ("subsync", "SubSync"),
     ("compress", "Compress"),

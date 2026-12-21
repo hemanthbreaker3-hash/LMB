@@ -17,7 +17,7 @@ for _k, _v in {'DISABLE_MULTI_VIDTOOLS': [], 'COMPRESS_BANNER': '', 'HARDSUB_FON
     config_dict.setdefault(_k, _v)
 FFMPEG_NAME = BinConfig.FFMPEG_NAME
 VID_MODE = {
-    'vid_vid':'Video + Video','vid_vid_audio':'Video + Audio','vid_sub':'Video + Subtitle',
+    'vid_vid':'Video + Video','vid_aud':'Video + Audio','vid_vid_audio':'Video + Audio','vid_sub':'Video + Subtitle','merge_all':'Video + Audio + Sub','screenshots':'Screenshots','remove_stream':'Remove Stream','strip_meta':'Strip Metadata','chapters':'Chapters','default_audio':'Default Audio','sub_shift':'Subtitle Sync','translate_subs':'Translate Subtitles',
     'subsync':'SubSync','compress':'Compress','convert':'Convert','watermark':'Watermark',
     'remove_ads_names':'Remove Ads & Names','extract':'Extract','trim':'Trim','audio_swap':'Audio Swap',
     'audio_track':'Audio Track','audio_split':'Audio Split (Selected Language Tracks)',
@@ -262,7 +262,69 @@ class VidEcxecutor(FFProgress):
                         return result
                     return await self._audio_track_postprocess(result)
                 case 'vid_aud' | 'vid_vid_audio':
+                    from bot.helper.video_utils.tjml_tools import mux_extra
+                    await self._send_status('direct')
+                    res = await mux_extra(self.listener, self.path, 'audio', output_name=self.name)
+                    if res and await aiopath.exists(res):
+                        self._up_path = res
+                        return res
                     return await self._merge_auds()
+                case 'merge_all':
+                    from bot.helper.video_utils.tjml_tools import mux_all
+                    await self._send_status('direct')
+                    res = await mux_all(self.listener, self.path, output_name=self.name)
+                    if res:
+                        self._up_path = res
+                    return self._up_path
+                case 'screenshots':
+                    from bot.helper.video_utils.tjml_tools import make_screenshots
+                    await self._send_status('direct')
+                    res = await make_screenshots(self.listener, self.path, int(kwargs.get('ss_count') or 5))
+                    if res:
+                        self._up_path = res
+                    return self._up_path
+                case 'remove_stream':
+                    from bot.helper.video_utils.tjml_tools import remove_streams
+                    await self._send_status('direct')
+                    res = await remove_streams(self.listener, self.path, kwargs.get('remove_kinds') or ['subs'])
+                    if res:
+                        self._up_path = res
+                    return self._up_path
+                case 'strip_meta':
+                    from bot.helper.video_utils.tjml_tools import strip_metadata
+                    await self._send_status('direct')
+                    res = await strip_metadata(self.listener, self.path)
+                    if res:
+                        self._up_path = res
+                    return self._up_path
+                case 'chapters':
+                    from bot.helper.video_utils.tjml_tools import set_chapters
+                    await self._send_status('direct')
+                    res = await set_chapters(self.listener, self.path, str(kwargs.get('chapters_mode') or 'remove'))
+                    if res:
+                        self._up_path = res
+                    return self._up_path
+                case 'default_audio':
+                    from bot.helper.video_utils.tjml_tools import default_audio
+                    await self._send_status('direct')
+                    res = await default_audio(self.listener, self.path, str(kwargs.get('default_audio') or '1'))
+                    if res:
+                        self._up_path = res
+                    return self._up_path
+                case 'sub_shift':
+                    from bot.helper.video_utils.tjml_tools import shift_streams
+                    await self._send_status('direct')
+                    res = await shift_streams(self.listener, self.path, 's', str(kwargs.get('sub_shift') or '0'))
+                    if res:
+                        self._up_path = res
+                    return self._up_path
+                case 'translate_subs':
+                    from bot.helper.video_utils.tjml_tools import translate_subs
+                    await self._send_status('direct')
+                    res = await translate_subs(self.listener, self.path, str(kwargs.get('translate_lang') or 'en'))
+                    if res:
+                        self._up_path = res
+                    return self._up_path
                 case 'audio_split':
                     return await self._audio_split()
                 case 'audio_track':
@@ -281,9 +343,28 @@ class VidEcxecutor(FFProgress):
                 case 'rename':
                     return await self._rename_output()
                 case 'vid_sub':
+                    if kwargs.get('hardsub'):
+                        return await self._merge_subs(**kwargs)
+                    from bot.helper.video_utils.tjml_tools import mux_extra
+                    await self._send_status('direct')
+                    res = await mux_extra(self.listener, self.path, 'subs', output_name=self.name)
+                    if res and await aiopath.exists(res):
+                        self._up_path = res
+                        return res
                     return await self._merge_subs(**kwargs)
                 case 'trim':
-                    return await self._vid_trimmer(**kwargs)
+                    from bot.helper.video_utils.tjml_tools import trim_videos
+                    await self._send_status('direct')
+                    res = await trim_videos(
+                        self.listener,
+                        self.path,
+                        kwargs.get('start_time', ''),
+                        kwargs.get('end_time', ''),
+                        kwargs.get('trim_ranges'),
+                    )
+                    if res:
+                        self._up_path = res
+                    return self._up_path
                 case 'watermark':
                     return await self._vid_marker(**kwargs)
                 case 'compress':
@@ -305,7 +386,23 @@ class VidEcxecutor(FFProgress):
                 case 'video_audio_sync':
                     return await self._video_audio_sync()
                 case 'extract':
+                    if kwargs.get('extract_kinds'):
+                        from bot.helper.video_utils.tjml_tools import extract_streams
+                        await self._send_status('direct')
+                        res = await extract_streams(self.listener, self.path, kwargs.get('extract_kinds'))
+                        if res:
+                            self._up_path = res
+                        return self._up_path
                     return await self._vid_extract()
+                case 'convert':
+                    if kwargs.get('convert_to'):
+                        from bot.helper.video_utils.tjml_tools import convert_media_vt
+                        await self._send_status('direct')
+                        res = await convert_media_vt(self.listener, self.path, kwargs.get('convert_to'))
+                        if res:
+                            self._up_path = res
+                        return self._up_path
+                    return await self._vid_convert()
                 case 'binary_split':
                     self.data = dict(kwargs or {})
                     return await self._binary_split()
@@ -475,7 +572,7 @@ class VidEcxecutor(FFProgress):
             LOGGER.error('%s. Failed to %s: %s',
                          (await
                           self.listener.subproc.stderr.read()).decode().strip(),
-                         VID_MODE[self.mode], self.outfile)
+                         VID_MODE.get(self.mode, self.mode), self.outfile)
             self._files.clear()
 
     @staticmethod
@@ -2577,7 +2674,22 @@ class VidEcxecutor(FFProgress):
                 cmd.extend(('-itsoffset', f'{offset:.3f}'))
             cmd.extend(('-i', audio))
 
-        # Both files are muxed into ONE MKV. Keep the video bit-for-bit
+        # Choose container-compatible subtitle codec so muxing never fails
+        # when combining MP4 (mov_text) and MKV (srt/ass/pgs) streams.
+        sub_streams = [s for s in (video_streams or []) if s.get('codec_type') == 'subtitle']
+        sub_codecs = {str(s.get('codec_name') or '').lower() for s in sub_streams}
+        bitmap_subs = {'hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub'}
+        out_ext = ospath.splitext(self.outfile)[1].lower()
+        if out_ext in {'.mp4', '.m4v', '.mov'}:
+            if sub_codecs & bitmap_subs:
+                self.outfile = f"{ospath.splitext(self.outfile)[0]}.mkv"
+                sub_codec = 'copy'
+            else:
+                sub_codec = 'mov_text'
+        else:
+            sub_codec = 'srt' if 'mov_text' in sub_codecs else 'copy'
+
+        # Both files are muxed into ONE file. Keep the video bit-for-bit
         # untouched so sync/audio processing never causes a large video
         # re-encode. Re-encode audio only and cap it at 192 kbps so large
         # AC3/DTS tracks do not unnecessarily inflate the output size.
@@ -2589,10 +2701,11 @@ class VidEcxecutor(FFProgress):
             '-map_metadata', '0',
             '-c:v', 'copy',
             '-c:a', 'aac', '-b:a', '192k',
-            '-c:s', 'copy',
+            '-c:s', sub_codec,
             self.outfile,
         ))
 
+        sources = list(self._files)
         await self._run_cmd(cmd, 'direct')
         if self.is_cancel:
             return
@@ -2603,9 +2716,10 @@ class VidEcxecutor(FFProgress):
         # candidates for upload. Return the exact output path and clean only
         # the original input files after FFmpeg succeeds.
         if await aiopath.isfile(self.outfile):
-            for source in self._files:
-                if source != self.outfile and await aiopath.exists(source):
-                    await clean_target(source)
+            if not self.listener.seed:
+                for source in sources:
+                    if source != self.outfile and await aiopath.exists(source):
+                        await clean_target(source)
             self._up_path = self.outfile
             return self._up_path
 
@@ -2637,7 +2751,9 @@ class VidEcxecutor(FFProgress):
         if len(self._files) > 1:
             base_dir, size = await gather(self._name_base_dir(main_video),
                                           get_path_size(main_video))
+            await makedirs(base_dir, exist_ok=True)
             self.size += size
+            await update_status_message(self.listener.message.chat.id)
             cmd = [FFMPEG_NAME, '-hide_banner', '-ignore_unknown', '-y']
             output_name = self.name or ospath.basename(main_video)
             out_ext = ospath.splitext(output_name)[1].lower()
@@ -2649,8 +2765,11 @@ class VidEcxecutor(FFProgress):
             if kwargs.get('hardsub'):
                 self.path, status = self._files[0], 'prog'
                 cmd.extend(('-i', self.path, '-vf'))
-                fontname = kwargs.get('fontname', '').replace(
-                    '_', ' ') or config_dict['HARDSUB_FONT_NAME']
+                fontname = (
+                    (kwargs.get('fontname', '') or '').replace('_', ' ').strip()
+                    or str(config_dict.get('HARDSUB_FONT_NAME', '') or '').strip()
+                    or 'DejaVu Sans'
+                )
                 fontsize = f',FontSize={fontsize}' if (
                     fontsize := kwargs.get('fontsize')
                     or config_dict['HARDSUB_FONT_SIZE']) else ''
@@ -2686,17 +2805,45 @@ class VidEcxecutor(FFProgress):
                 cmd.extend(['-map', '0:v:0?', '-map', '-0:s'] + extra +
                            [self.outfile])
             else:
+                try:
+                    video_streams, _ = await get_metavideo(main_video)
+                except Exception:
+                    video_streams = []
+                in_sub_codecs = {
+                    str(s.get('codec_name') or '').lower()
+                    for s in (video_streams or [])
+                    if s.get('codec_type') == 'subtitle'
+                }
+                bitmap_subs = {'hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub'}
+                has_bitmap_ext = any(f.lower().endswith('.sub') for f in subtitle_files)
+                out_ext = ospath.splitext(self.outfile)[1].lower()
+                if out_ext in {'.mp4', '.m4v', '.mov'}:
+                    if has_bitmap_ext or (in_sub_codecs & bitmap_subs):
+                        self.outfile = f"{ospath.splitext(self.outfile)[0]}.mkv"
+                        sub_codec = 'copy'
+                    else:
+                        sub_codec = 'mov_text'
+                else:
+                    sub_codec = 'srt' if 'mov_text' in in_sub_codecs else 'copy'
+
                 for i in self._files:
                     cmd.extend(('-i', i))
                 cmd.extend(
                     ('-map', '0:v:0?', '-map', '0:a:?', '-map', '0:s:?'))
                 for j in range(1, (len(self._files))):
                     cmd.extend(('-map', f'{j}:s:?'))
-                sub_codec = 'mov_text' if ospath.splitext(self.outfile)[1].lower() in {'.mp4', '.m4v', '.mov'} else 'copy'
-                cmd.extend(('-c:v', 'copy', '-c:a', 'copy', '-c:s', sub_codec,
+                cmd.extend(('-map_metadata', '0', '-c:v', 'copy', '-c:a', 'copy', '-c:s', sub_codec,
                             self.outfile))
+            sources = list(self._files)
             await self._run_cmd(cmd, status)
             if self.is_cancel:
                 return
+            if await aiopath.isfile(self.outfile):
+                if not self.listener.seed:
+                    for source in sources:
+                        if source != self.outfile and await aiopath.exists(source):
+                            await clean_target(source)
+                self._up_path = self.outfile
+                return self._up_path
 
-        return await self._final_path()
+        return self._up_path

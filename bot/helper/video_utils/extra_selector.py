@@ -10,7 +10,7 @@ from pyrogram.types import CallbackQuery
 from time import time
 
 VID_MODE = {
-    'vid_vid':'Video + Video','vid_vid_audio':'Video + Audio','vid_sub':'Video + Subtitle',
+    'vid_vid':'Video + Video','vid_aud':'Video + Audio','vid_vid_audio':'Video + Audio','vid_sub':'Video + Subtitle',
     'subsync':'SubSync','compress':'Compress','convert':'Convert','watermark':'Watermark',
     'remove_ads_names':'Remove Ads & Names','extract':'Extract','trim':'Trim','audio_swap':'Audio Swap',
     'audio_track':'Audio Track','audio_split':'Audio Split (Language Variants)','video_audio_sync':'Audio Sync','audio_channel':'Audio Channel',
@@ -508,7 +508,7 @@ class ExtraSelect:
         await deleteMessage(self._reply)
         if self.is_cancel:
             self._listener.suproc = 'cancelled'
-            await self._listener.onUploadError(f'{VID_MODE[self.executor.mode]} stopped by user!')
+            await self._listener.onUploadError(f'{VID_MODE.get(self.executor.mode, self.executor.mode)} stopped by user!')
 
 
 async def cb_extra(_, query: CallbackQuery, obj: ExtraSelect):

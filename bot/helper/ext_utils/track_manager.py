@@ -756,7 +756,7 @@ async def tm_callback(client, query: CallbackQuery):
             fut.set_result(False)
 
     elif cmd == "websync":
-        _write_tm_sync_file(session)
+        _sync_from_web_file(session)
         from .tunnel_monitor import apply_tunnel_url_once
         await apply_tunnel_url_once()
         _write_tm_sync_file(session)
@@ -772,7 +772,6 @@ async def tm_callback(client, query: CallbackQuery):
             )
 
     elif cmd == "done":
-        _write_tm_sync_file(session)
         if session.get("pending_edit"):
             return await query.answer("Finish or cancel the metadata edit first", show_alert=True)
         _sync_from_web_file(session)

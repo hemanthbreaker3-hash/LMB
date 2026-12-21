@@ -534,6 +534,72 @@ async def add_handlers():
             & CustomFilters.authorized,
         )
     )
+    from ..modules.extra_tools import (
+        mediainfo_cmd,
+        speedtest_cmd,
+        hash_cmd,
+        info_cmd,
+        purge_cmd,
+        wayback_cmd,
+        anilist_cmd,
+        imdb_cmd,
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            mediainfo_cmd,
+            filters=command(BotCommands.MediaInfoCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            speedtest_cmd,
+            filters=command(BotCommands.SpeedCommand, case_sensitive=False)
+            & CustomFilters.sudo,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            hash_cmd,
+            filters=command(BotCommands.HashCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            info_cmd,
+            filters=command(BotCommands.InfoCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            purge_cmd,
+            filters=command(BotCommands.PurgeCommand, case_sensitive=False)
+            & CustomFilters.sudo,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            wayback_cmd,
+            filters=command(BotCommands.WayBackCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            anilist_cmd,
+            filters=command(BotCommands.AniListCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            imdb_cmd,
+            filters=command(BotCommands.IMDBCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
     TgClient.bot.add_handler(
         MessageHandler(
             picture_add,

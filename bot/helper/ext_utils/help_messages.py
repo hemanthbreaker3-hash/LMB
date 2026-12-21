@@ -284,6 +284,57 @@ user_dumps_arg = """<b>Selective Dump Routing:</b> -ud
 
 <blockquote>Selects which configured user dump destinations receive the leeched files.</blockquote>"""
 
+
+video_tools_help = """<b>🎬 Video Tools Suite (-vt):</b>
+
+<code>/cmd link -vt</code>
+<code>/cmd -i 2 -m Pack -vt</code>
+
+<blockquote>Opens the interactive Video Tools menu with lossless FFmpeg operations:
+• <b>Video + Video</b> — Fast concat/merge multiple videos
+• <b>Video + Audio</b> — Mux external audio tracks into video
+• <b>Video + Subtitle</b> — Softsub (MKV/MP4 safe) or Hardsub burn-in
+• <b>Video + Audio + Sub</b> — Combined single-pass muxing
+• <b>Extract</b> — Extract video, audio, or subtitle streams
+• <b>Trim</b> — Fast lossless cut by start/end timestamps
+• <b>Screenshots</b> — Capture frame grids or snapshots
+• <b>Convert</b> — Convert video/audio containers & codecs
+• <b>Remove Stream / Default Audio / Strip Metadata / Chapters / Sub Sync / Translate Subs</b></blockquote>"""
+
+extract_audio_help = """<b>🎵 Extract Audio (-ea):</b>
+
+<code>/cmd link -ea</code> (defaults to MP3)
+<code>/cmd link -ea m4a</code> (or <code>mp3</code>, <code>aac</code>, <code>opus</code>, <code>ogg</code>, <code>flac</code>, <code>wav</code>)
+
+<blockquote>Extracts the audio track from the downloaded video before uploading.</blockquote>"""
+
+gofile_help = """<b>☁️ GoFile Direct Upload (-gf):</b>
+
+<code>/cmd link -gf</code>
+
+<blockquote>Routes the finished download directly to GoFile hoster.</blockquote>"""
+
+audio_split_help = """<b>🔊 Audio Split (-as / -audosplit / -audiosplit):</b>
+
+<code>/cmd link -as</code>
+<code>/cmd link -audiosplit</code>
+
+<blockquote>Forces Audio Split for the task even if Audio Split is turned OFF in User Settings.</blockquote>"""
+
+encode_help = """<b>🎞️ Video Encode / Compress (-en):</b>
+
+<code>/cmd link -en</code> (opens interactive encoder preset menu)
+<code>/cmd link -en 700mb</code> (target output file size)
+
+<blockquote>Re-encodes video with custom quality presets or target size.</blockquote>"""
+
+category_help = """<b>📂 Category Destination (-gc / -c / -category):</b>
+
+<code>/cmd link -gc Anime</code>
+<code>/cmd link -c Movies</code>
+
+<blockquote>Routes Mirror/Clone uploads directly to a configured Drive/Rclone category.</blockquote>"""
+
 MIRROR_HELP_DICT = {
     "main": mirror,
     "New-Name": new_name,
@@ -321,6 +372,12 @@ MIRROR_HELP_DICT = {
     "Zip-Images": zip_images_arg,
     "Merge-Videos": merge_videos_arg,
     "User-Dumps": user_dumps_arg,
+    "Video-Tools": video_tools_help,
+    "Extract-Audio": extract_audio_help,
+    "GoFile": gofile_help,
+    "Audio-Split": audio_split_help,
+    "Encode": encode_help,
+    "Category": category_help,
 }
 
 CLONE_HELP_DICT = {
@@ -399,6 +456,22 @@ def get_bot_commands():
         "Tmv": "Open TamilMV monitor & search menu",
         "Tstatus": "View TamilMV task status",
         "SetWvd": "[SUDO] Upload Widevine .wvd device file",
+        "Crunchyroll": "[link/query] Search or mirror Crunchyroll anime",
+        "CrunchyrollLeech": "[link/query] Search or leech Crunchyroll anime",
+        "Ott": "[link] Mirror JioHotstar, Prime Video, MX Player, or Voot Kids",
+        "OttLeech": "[link] Leech OTT streams to Telegram",
+        "MediaInfo": "[link/reply] Inspect full MediaInfo & stream details",
+        "Speed": "[SUDO] Run server internet speed test",
+        "Hash": "[reply] Compute MD5/SHA1/SHA256/SHA512 file hashes",
+        "Info": "[user/reply] Inspect Telegram user or chat info",
+        "Purge": "[SUDO] Delete messages from replied message to now",
+        "WayBack": "[url] Save or fetch Wayback Machine archive snapshot",
+        "AniList": "[query] Search anime details on AniList",
+        "IMDB": "[query] Search movies & TV shows on IMDb",
+        "Stream": "[reply/link] Generate direct web stream link",
+        "CategorySelect": "[gid/reply] Change upload category for an active task",
+        "GDClean": "[SUDO] Clean Google Drive folder or trash",
+        "TaskM": "[SUDO] Open Task Manager dashboard",
     }
 
     commands = static_commands.copy()
@@ -557,6 +630,22 @@ def get_help_string():
             help_lines.append(f"<b>{cmd_str}</b>: Clear execution local variables (OWNER).")
         elif key == "Rss":
             help_lines.append(f"<b>{cmd_str}</b>: Open RSS feed manager.")
+        elif key == "MediaInfo":
+            help_lines.append(f"<b>{cmd_str}</b> [link/reply]: Inspect MediaInfo & ffprobe stream details.")
+        elif key == "Speed":
+            help_lines.append(f"<b>{cmd_str}</b>: Run server internet speed test (SUDO).")
+        elif key == "Hash":
+            help_lines.append(f"<b>{cmd_str}</b> [reply]: Compute MD5, SHA1, SHA256 & SHA512 hashes.")
+        elif key == "Info":
+            help_lines.append(f"<b>{cmd_str}</b> [user/reply]: View Telegram user/chat metadata.")
+        elif key == "Purge":
+            help_lines.append(f"<b>{cmd_str}</b> [reply]: Bulk-delete messages up to now (SUDO).")
+        elif key == "WayBack":
+            help_lines.append(f"<b>{cmd_str}</b> [url]: Save URL snapshot on Wayback Machine.")
+        elif key == "AniList":
+            help_lines.append(f"<b>{cmd_str}</b> [query]: Search anime info on AniList.")
+        elif key == "IMDB":
+            help_lines.append(f"<b>{cmd_str}</b> [query]: Search movies & TV shows on IMDb.")
         elif key in BOT_COMMANDS:
             help_lines.append(f"<b>{cmd_str}</b>: {BOT_COMMANDS[key]}")
 
@@ -600,6 +689,13 @@ YT_HELP_DICT = {
     "Thumb": thumb,
     "Split-Size": split_size,
     "Upload-Destination": upload,
+    "Video-Tools": video_tools_help,
+    "Track-Manager": track_manager_help,
+    "Extract-Audio": extract_audio_help,
+    "GoFile": gofile_help,
+    "Audio-Split": audio_split_help,
+    "Encode": encode_help,
+    "Category": category_help,
 }
 
 

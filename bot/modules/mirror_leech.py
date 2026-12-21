@@ -189,6 +189,8 @@ class Mirror(TaskListener):
             "-yt": False,
             "-vt": False,
             "-en": False,
+            "-ea": False,
+            "-gf": False,
             "-tmv": False,
             "-as": False,
             "-audosplit": False,
@@ -223,16 +225,62 @@ class Mirror(TaskListener):
             "-ff": set(),
         }
 
+        # Normalize long/short flag aliases from TJML-X / RED-main to canonical LMB flags
+        _alias_map = {
+            "-name": "-n",
+            "-zip": "-z",
+            "-extract": "-e",
+            "-unzip": "-e",
+            "-uz": "-e",
+            "-samedir": "-m",
+            "-join": "-j",
+            "-seed": "-d",
+            "-select": "-s",
+            "-bulk": "-b",
+            "-upload": "-up",
+            "-headers": "-h",
+            "-thumb": "-t",
+            "-screenshots": "-ss",
+            "-dump": "-ud",
+            "-user": "-au",
+            "-u": "-au",
+            "-pass": "-ap",
+            "-p": "-ap",
+            "-c": "-gc",
+            "-category": "-gc",
+        }
+        input_list = [_alias_map.get(tok, tok) for tok in input_list]
+
+        # -gf (RED-main GoFile upload shorthand) & -ea (TJML-X extract audio)
+        if "-gf" in input_list:
+            args["-gf"] = True
+            input_list = [tok for tok in input_list if tok != "-gf"]
+        if "-ea" in input_list:
+            _ea_new, _i = [], 0
+            _audio_exts = {"mp3", "m4a", "aac", "opus", "ogg", "flac", "wav"}
+            while _i < len(input_list):
+                if input_list[_i] == "-ea":
+                    args["-ea"] = True
+                    if _i + 1 < len(input_list) and str(input_list[_i + 1]).lower().lstrip(".") in _audio_exts:
+                        args["-ea"] = str(input_list[_i + 1]).lower().lstrip(".")
+                        _i += 2
+                        continue
+                    _i += 1
+                    continue
+                _ea_new.append(input_list[_i])
+                _i += 1
+            input_list = _ea_new
+
         # HLS conversion is a standalone flag; do not let arg_parser consume the replied URL.
         hls_requested = "-hls" in input_list
         if hls_requested:
             input_list = [token for token in input_list if token != "-hls"]
 
         # Audio split aliases are standalone boolean flags and must not consume the URL.
-        for flag in ("-as", "-audosplit"):
+        for flag in ("-as", "-audosplit", "-audiosplit"):
             if flag in input_list:
                 args[flag] = True
-        input_list = [token for token in input_list if token not in ("-as", "-audosplit")]
+        input_list = [token for token in input_list if token not in ("-as", "-audosplit", "-audiosplit")]
 
         # -vt is a standalone boolean flag. The generic parser otherwise treats
         # the following URL as its value (e.g. `/lh -vt https://...`), which
@@ -325,7 +373,7 @@ class Mirror(TaskListener):
         self._extra_links = list(args.get("_extra_links") or [])
         self.compress = args["-z"]
         self.extract = args["-e"]
-        self.force_audio_split = bool(args.get("-as") or args.get("-audosplit"))
+        self.force_audio_split = bool(args.get("-as") or args.get("-audosplit") or args.get("-audiosplit"))
         self.join = args["-j"]
         self.thumb = args["-t"]
         self.thumb_url_override = isinstance(self.thumb, str) and self.thumb.lower().startswith(("http://", "https://"))
@@ -363,6 +411,10 @@ class Mirror(TaskListener):
         self.hls_requested = hls_requested
         self.vt_requested = bool(args.get("-vt", False))
         self.vt_mode = None
+        self.extract_audio = args.get("-ea", False)
+        if args.get("-gf", False) and not self.up_dest:
+            self.up_dest = "gofile"
+            self.is_uphoster = True
         _en_raw = args.get("-en", False)
         self.en_requested = bool(_en_raw)
         if isinstance(_en_raw, str) and _en_raw.strip():
@@ -534,22 +586,22 @@ class Mirror(TaskListener):
             if self.multi > 0:
                 if self.folder_name:
                     async with task_dict_lock:
-                        if self.folder_name in self.same_dir:
+                        if self.folder_name in self.same_dir and isinstance(self.same_dir[self.folder_name], dict):
                             self.same_dir[self.folder_name]["tasks"].add(self.mid)
                             # Keep original expected archive count for extract-after-combine
                             self.same_dir[self.folder_name].setdefault("expected", self.multi)
-                            for fd_name in self.same_dir:
-                                if fd_name != self.folder_name:
-                                    self.same_dir[fd_name]["total"] -= 1
+                            for fd_name, fd_val in self.same_dir.items():
+                                if fd_name != self.folder_name and not str(fd_name).startswith("_") and isinstance(fd_val, dict):
+                                    fd_val["total"] -= 1
                         elif self.same_dir:
                             self.same_dir[self.folder_name] = {
                                 "total": self.multi,
                                 "expected": self.multi,
                                 "tasks": {self.mid},
                             }
-                            for fd_name in self.same_dir:
-                                if fd_name != self.folder_name:
-                                    self.same_dir[fd_name]["total"] -= 1
+                            for fd_name, fd_val in self.same_dir.items():
+                                if fd_name != self.folder_name and not str(fd_name).startswith("_") and isinstance(fd_val, dict):
+                                    fd_val["total"] -= 1
                         else:
                             self.same_dir = {
                                 self.folder_name: {
@@ -560,8 +612,9 @@ class Mirror(TaskListener):
                             }
                 elif self.same_dir:
                     async with task_dict_lock:
-                        for fd_name in self.same_dir:
-                            self.same_dir[fd_name]["total"] -= 1
+                        for fd_name, fd_val in self.same_dir.items():
+                            if not str(fd_name).startswith("_") and isinstance(fd_val, dict):
+                                fd_val["total"] -= 1
         else:
             await self.init_bulk(input_list, bulk_start, bulk_end, Mirror)
             return
@@ -713,6 +766,53 @@ class Mirror(TaskListener):
                     ht_tasks.setdefault(self.multi_tag, {})["saved_en"] = list(self.en_qualities)
                     ht_tasks[self.multi_tag]["saved_en_size"] = self.en_target_size
 
+        # Process -vt BEFORE run_multi so sibling multi (-i) tasks inherit
+        # the selected Video Tools mode via same_dir["_vt_config"] without
+        # popping up duplicate menus or racing each other.
+        if self.vt_requested and not getattr(self, "vidMode", None):
+            saved_vt = None
+            if isinstance(getattr(self, "same_dir", None), dict) and "_vt_config" in self.same_dir:
+                saved_vt = self.same_dir["_vt_config"]
+            elif self.multi_tag and self.multi_tag in ht_tasks and "saved_vt" in ht_tasks[self.multi_tag]:
+                saved_vt = ht_tasks[self.multi_tag]["saved_vt"]
+            if saved_vt:
+                self.vidMode = [saved_vt[0], saved_vt[1], dict(saved_vt[2] or {})]
+            else:
+                from ..helper.video_utils.selector import SelectMode
+                self.vidMode = await SelectMode(self, False).get_buttons()
+                if not self.vidMode or getattr(self, "is_cancelled", False):
+                    await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
+                    await self.remove_from_same_dir()
+                    await delete_links(self.message)
+                    return
+                # Auto-group multi (-i N) tasks into a shared folder when the user
+                # selects a multi-file merge mode (Video + Audio / Video + Subtitle /
+                # Video + Video) even if they forgot to pass -m FolderName.
+                if (
+                    self.multi > 1
+                    and not self.folder_name
+                    and self.vidMode[0] in ("vid_aud", "vid_vid_audio", "vid_sub", "vid_vid", "merge_all")
+                ):
+                    auto_folder = f"vt_{self.mid}"
+                    self.folder_name = f"/{auto_folder}"
+                    async with task_dict_lock:
+                        self.same_dir[self.folder_name] = {
+                            "total": self.multi,
+                            "expected": self.multi,
+                            "tasks": {self.mid},
+                        }
+                    if isinstance(self.options, str):
+                        if "-m " not in f"{self.options} ":
+                            self.options = f"{self.options} -m {auto_folder}".strip()
+                    elif isinstance(self.options, list):
+                        if "-m" not in self.options:
+                            self.options.extend(["-m", auto_folder])
+                if isinstance(getattr(self, "same_dir", None), dict):
+                    self.same_dir["_vt_config"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
+                if self.multi_tag:
+                    ht_tasks.setdefault(self.multi_tag, {})["saved_vt"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
+            self.vt_mode = self.vidMode[0]
+
         await self.run_multi(input_list, Mirror)
 
         path = f"{DOWNLOAD_DIR}{self.mid}{self.folder_name}"
@@ -808,27 +908,8 @@ class Mirror(TaskListener):
         if len(self.link) > 0:
             LOGGER.info(self.link)
 
-        # Full Vt2 selector: collect operation-specific options before download.
-        if self.vt_requested and not getattr(self, 'vidMode', None):
-            saved_vt = None
-            if getattr(self, "same_dir", None) and "_vt_config" in self.same_dir:
-                saved_vt = self.same_dir["_vt_config"]
-            elif self.multi_tag and self.multi_tag in ht_tasks and "saved_vt" in ht_tasks[self.multi_tag]:
-                saved_vt = ht_tasks[self.multi_tag]["saved_vt"]
-            if saved_vt:
-                self.vidMode = [saved_vt[0], saved_vt[1], dict(saved_vt[2] or {})]
-            else:
-                from ..helper.video_utils.selector import SelectMode
-                self.vidMode = await SelectMode(self, False).get_buttons()
-                if not self.vidMode or getattr(self, "is_cancelled", False):
-                    await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
-                    await self.remove_from_same_dir()
-                    await delete_links(self.message)
-                    return
-                if getattr(self, "same_dir", None) is not None:
-                    self.same_dir["_vt_config"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
-                if self.multi_tag:
-                    ht_tasks.setdefault(self.multi_tag, {})["saved_vt"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
+        # Ensure vt_mode is synced if vidMode was injected externally
+        if self.vt_requested and getattr(self, 'vidMode', None) and not getattr(self, 'vt_mode', None):
             self.vt_mode = self.vidMode[0]
 
 

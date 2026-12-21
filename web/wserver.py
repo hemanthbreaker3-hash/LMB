@@ -1268,6 +1268,9 @@ async def tmsync_audio(mid: str, token: str, file: int, track: int, request: Req
     return _range_stream_response(out_m4a, request, "audio/mp4")
 
 
+_TM_SUB_LOCKS = {}
+
+
 @app.get("/api/tmsync/sub")
 async def tmsync_sub(mid: str, token: str, file: int, track: int):
     import asyncio, os
@@ -1284,16 +1287,24 @@ async def tmsync_sub(mid: str, token: str, file: int, track: int):
     map_spec = "0:s:0" if tinfo.get("external") else f"0:{tinfo['index']}"
     os.makedirs(_TM_SYNC_DIR, exist_ok=True)
     out_vtt = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file}_s{track}.vtt")
-    if not os.path.isfile(out_vtt):
-        tmp_vtt = out_vtt + ".tmp.vtt"
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", src_path, "-map", map_spec,
-            "-f", "webvtt", tmp_vtt,
-        )
-        await proc.wait()
-        if os.path.isfile(tmp_vtt):
-            os.replace(tmp_vtt, out_vtt)
+    lock = _TM_SUB_LOCKS.setdefault(out_vtt, asyncio.Lock())
+    async with lock:
+        if not os.path.isfile(out_vtt):
+            tmp_vtt = out_vtt + ".tmp.vtt"
+            proc = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", src_path, "-map", map_spec,
+                "-f", "webvtt", tmp_vtt,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            await proc.communicate()
+            if proc.returncode == 0 and os.path.isfile(tmp_vtt) and os.path.getsize(tmp_vtt) > 0:
+                os.replace(tmp_vtt, out_vtt)
+            elif os.path.isfile(tmp_vtt):
+                try:
+                    os.remove(tmp_vtt)
+                except OSError:
+                    pass
     if not os.path.isfile(out_vtt):
         return Response(content="WEBVTT\n\n", media_type="text/vtt; charset=utf-8")
     with open(out_vtt, "r", encoding="utf-8", errors="replace") as fh:
@@ -1331,96 +1342,127 @@ def _resolve_lang_codes(lang_input: str):
     return clean.capitalize(), clean
 
 
-@app.post("/api/tmsync/add_track")
-async def tmsync_add_track(request: Request):
-    import asyncio, json, os, time
+_TM_SYNC_LOCKS = {}
+_TM_ADD_JOBS = {}
+_TM_MAX_TRACK_BYTES = 512 * 1024 * 1024
+_TM_KNOWN_EXTS = {
+    ".mp3", ".aac", ".m4a", ".opus", ".ogg", ".oga", ".flac", ".wav",
+    ".ac3", ".eac3", ".dts", ".mka", ".mp4", ".mkv", ".webm", ".ts",
+    ".srt", ".vtt", ".ass", ".ssa", ".sub", ".sup", ".mks", ".lrc",
+}
+_TM_MIME_EXT_MAP = {
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/aac": ".aac",
+    "audio/aacp": ".aac",
+    "audio/ogg": ".ogg",
+    "audio/opus": ".opus",
+    "audio/flac": ".flac",
+    "audio/x-flac": ".flac",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/ac3": ".ac3",
+    "audio/eac3": ".eac3",
+    "audio/x-matroska": ".mka",
+    "audio/webm": ".webm",
+    "video/mp4": ".mp4",
+    "video/x-matroska": ".mkv",
+    "video/webm": ".webm",
+    "text/vtt": ".vtt",
+    "application/x-subrip": ".srt",
+    "text/srt": ".srt",
+    "text/x-ssa": ".ass",
+    "text/x-ass": ".ass",
+}
+
+
+def _tm_sync_lock(mid: str):
+    import asyncio
+    return _TM_SYNC_LOCKS.setdefault(str(mid), asyncio.Lock())
+
+
+def _atomic_write_tm_sync(path: str, data: dict):
+    import json, os, time
     from secrets import token_hex
+    now = time.time()
+    prev = float(data.get("updated_at", 0) or 0)
+    data["updated_at"] = now if now > prev else prev + 0.001
+    tmp = f"{path}.{token_hex(4)}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, path)
 
-    ctype = request.headers.get("content-type", "")
-    if "application/json" in ctype:
-        body = await request.json()
-        mid = str(body.get("mid", ""))
-        token = str(body.get("token", ""))
-        file_idx = int(body.get("file", 0))
-        kind = str(body.get("kind", "audio")).lower()
-        source = "url"
-        url = str(body.get("url", "")).strip()
-        lang = str(body.get("lang", "")).strip()
-        title = str(body.get("title", "")).strip()
-        filename = os.path.basename(urlparse(url).path) or ("track.srt" if kind == "sub" else "track.m4a")
-        raw_bytes = None
-    else:
-        q = request.query_params
-        mid = str(q.get("mid", ""))
-        token = str(q.get("token", ""))
-        file_idx = int(q.get("file", 0))
-        kind = str(q.get("kind", "audio")).lower()
-        source = "file"
-        url = ""
-        lang = str(q.get("lang", "")).strip()
-        title = str(q.get("title", "")).strip()
-        filename = os.path.basename(str(q.get("filename", ""))) or ("track.srt" if kind == "sub" else "track.m4a")
-        raw_bytes = await request.body()
 
-    if not lang:
-        raise HTTPException(status_code=400, detail="Language name is required before adding a track")
-    if kind not in ("audio", "sub"):
-        raise HTTPException(status_code=400, detail="Invalid track type")
+def _normalize_track_url(url: str) -> str:
+    import re as _re
+    u = str(url or "").strip()
+    m_gd = _re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", u)
+    if not m_gd:
+        m_gd = _re.search(r"drive\.google\.com/(?:open|uc)\?[^#]*\bid=([a-zA-Z0-9_-]+)", u)
+    if m_gd:
+        return f"https://drive.usercontent.google.com/download?id={m_gd.group(1)}&export=download&confirm=t"
+    if "dropbox.com/" in u:
+        if "dl=0" in u:
+            u = u.replace("dl=0", "dl=1")
+        elif "dl=1" not in u:
+            u += ("&" if "?" in u else "?") + "dl=1"
+    return u
 
-    path, data = _load_tm_sync(mid, token)
-    files = data.get("files", [])
-    if not 0 <= file_idx < len(files):
-        raise HTTPException(status_code=404, detail="File index out of range")
 
-    os.makedirs(_TM_SYNC_DIR, exist_ok=True)
-    ext = os.path.splitext(filename)[1][:10] or (".srt" if kind == "sub" else ".m4a")
-    ext_path = os.path.join(_TM_SYNC_DIR, f"added_{mid}_{file_idx}_{kind}_{token_hex(4)}{ext}")
+def _pick_track_ext(filename: str, content_type: str, content_disposition: str, kind: str) -> str:
+    import os, re as _re
+    from urllib.parse import unquote
+    candidates = []
+    if content_disposition:
+        m_fn = _re.search(r'filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?', content_disposition, _re.I)
+        if m_fn:
+            candidates.append(unquote(m_fn.group(1).strip()))
+    if filename:
+        candidates.append(unquote(str(filename).strip()))
+    for cand in candidates:
+        raw_ext = os.path.splitext(os.path.basename(cand))[1].lower()
+        clean_ext = _re.sub(r"[^a-z0-9.]", "", raw_ext)[:10]
+        if clean_ext in _TM_KNOWN_EXTS:
+            return clean_ext
+    mime = str(content_type or "").split(";", 1)[0].strip().lower()
+    if mime in _TM_MIME_EXT_MAP:
+        return _TM_MIME_EXT_MAP[mime]
+    for cand in candidates:
+        raw_ext = os.path.splitext(os.path.basename(cand))[1].lower()
+        clean_ext = _re.sub(r"[^a-z0-9.]", "", raw_ext)[:10]
+        if clean_ext.startswith(".") and len(clean_ext) >= 2 and clean_ext not in (".html", ".htm", ".php", ".aspx", ".jsp", ".bin"):
+            return clean_ext
+    return ".srt" if kind == "sub" else ".m4a"
 
-    if source == "url":
-        if not url.startswith(("http://", "https://")):
-            raise HTTPException(status_code=400, detail="Invalid download URL")
-        sess = await _get_http_session()
-        req_headers = {
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-            "Accept": "*/*",
-        }
-        async with sess.get(url, headers=req_headers, allow_redirects=True) as resp:
-            if resp.status >= 400:
-                raise HTTPException(status_code=400, detail=f"Download failed (HTTP {resp.status})")
-            ctype_resp = str(resp.headers.get("content-type", "")).lower()
-            if "text/html" in ctype_resp:
-                raise HTTPException(status_code=400, detail="URL returned an HTML page instead of a direct audio/subtitle file")
-            cdisp = str(resp.headers.get("content-disposition", ""))
-            if "filename=" in cdisp:
-                import re as _re
-                m_fn = _re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cdisp, _re.I)
-                if m_fn:
-                    cd_ext = os.path.splitext(os.path.basename(m_fn.group(1).strip()))[1][:10]
-                    if cd_ext and not os.path.splitext(filename)[1]:
-                        ext_path = os.path.join(_TM_SYNC_DIR, f"added_{mid}_{file_idx}_{kind}_{token_hex(4)}{cd_ext}")
-            total = 0
-            try:
-                with open(ext_path, "wb") as fh:
-                    async for chunk in resp.content.iter_chunked(65536):
-                        total += len(chunk)
-                        if total > 512 * 1024 * 1024:
-                            raise HTTPException(status_code=413, detail="Track file exceeds 512MB limit")
-                        fh.write(chunk)
-            except Exception:
-                if os.path.isfile(ext_path):
-                    os.remove(ext_path)
-                raise
-            if total == 0:
-                if os.path.isfile(ext_path):
-                    os.remove(ext_path)
-                raise HTTPException(status_code=400, detail="Downloaded file is empty")
-    else:
-        if not raw_bytes:
-            raise HTTPException(status_code=400, detail="Uploaded file is empty")
-        with open(ext_path, "wb") as fh:
-            fh.write(raw_bytes)
 
-    # Probe with ffprobe to ensure valid audio/subtitle stream
+def _prune_tm_add_jobs():
+    import time
+    cutoff = time.time() - 1800
+    stale = [jid for jid, j in list(_TM_ADD_JOBS.items()) if float(j.get("updated_at", j.get("created_at", 0))) < cutoff]
+    for jid in stale:
+        _TM_ADD_JOBS.pop(jid, None)
+
+
+async def _finalize_tmsync_added_track(
+    mid: str,
+    token: str,
+    file_idx: int,
+    kind: str,
+    ext_path: str,
+    lang: str,
+    title: str,
+    job: dict = None,
+):
+    import asyncio, json, os, time
+    if job is not None:
+        job["status"] = "probing"
+        job["stage"] = "Probing track streams..."
+        job["percent"] = 100.0
+        job["indeterminate"] = True
+        job["updated_at"] = time.time()
+
     sel_type = "a" if kind == "audio" else "s"
     probe = await asyncio.create_subprocess_exec(
         "ffprobe", "-v", "error", "-select_streams", sel_type,
@@ -1433,15 +1475,18 @@ async def tmsync_add_track(request: Request):
     except Exception:
         streams = []
     if not streams:
-        with open(ext_path, "rb") as _f:
-            pass
-        os.remove(ext_path)
+        if os.path.isfile(ext_path):
+            try:
+                os.remove(ext_path)
+            except OSError:
+                pass
         raise HTTPException(status_code=400, detail=f"No valid {kind} stream found in the provided file")
 
+    codec_name = str(streams[0].get("codec_name") or "")
     short_lang, full_lang = _resolve_lang_codes(lang)
-    finfo = files[file_idx]
     track_obj = {
         "index": 0,
+        "codec": codec_name,
         "external": True,
         "ext_path": ext_path,
         "short_lang": short_lang,
@@ -1457,134 +1502,450 @@ async def tmsync_add_track(request: Request):
         "fade_out_ms": 0,
         "metadata_changed": True,
     }
-    if kind == "audio":
-        new_pos = len(finfo["audio_tracks"])
-        finfo["audio_tracks"].append(track_obj)
-        finfo.setdefault("audio_order", list(range(new_pos)))
-        if new_pos not in finfo["audio_order"]:
-            finfo["audio_order"].append(new_pos)
-        if new_pos not in finfo["selected_audio"]:
-            finfo["selected_audio"].append(new_pos)
-    else:
-        new_pos = len(finfo["sub_tracks"])
-        finfo["sub_tracks"].append(track_obj)
-        finfo.setdefault("sub_order", list(range(new_pos)))
-        if new_pos not in finfo["sub_order"]:
-            finfo["sub_order"].append(new_pos)
-        if new_pos not in finfo["selected_sub"]:
-            finfo["selected_sub"].append(new_pos)
 
-    # Pre-build browser preview cache so added track plays immediately
-    if kind == "audio":
-        preview_m4a = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file_idx}_a{new_pos}.m4a")
-        tmp_m4a = preview_m4a + ".tmp.m4a"
-        p_conv = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", ext_path, "-map", "0:a:0",
-            "-vn", "-sn", "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart",
-            tmp_m4a,
-            stderr=asyncio.subprocess.PIPE,
+    if job is not None:
+        job["status"] = "converting"
+        job["stage"] = "Preparing browser preview..."
+        job["percent"] = 100.0
+        job["indeterminate"] = True
+        job["updated_at"] = time.time()
+
+    async with _tm_sync_lock(mid):
+        path, data = _load_tm_sync(mid, token)
+        files = data.get("files", [])
+        if not 0 <= file_idx < len(files):
+            if os.path.isfile(ext_path):
+                try:
+                    os.remove(ext_path)
+                except OSError:
+                    pass
+            raise HTTPException(status_code=404, detail="File index out of range")
+        finfo = files[file_idx]
+        if kind == "audio":
+            new_pos = len(finfo["audio_tracks"])
+            finfo["audio_tracks"].append(track_obj)
+            finfo.setdefault("audio_order", list(range(new_pos)))
+            if new_pos not in finfo["audio_order"]:
+                finfo["audio_order"].append(new_pos)
+            if new_pos not in finfo["selected_audio"]:
+                finfo["selected_audio"].append(new_pos)
+        else:
+            new_pos = len(finfo["sub_tracks"])
+            finfo["sub_tracks"].append(track_obj)
+            finfo.setdefault("sub_order", list(range(new_pos)))
+            if new_pos not in finfo["sub_order"]:
+                finfo["sub_order"].append(new_pos)
+            if new_pos not in finfo["selected_sub"]:
+                finfo["selected_sub"].append(new_pos)
+
+        # Pre-build browser preview cache so added track plays immediately
+        if kind == "audio":
+            preview_m4a = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file_idx}_a{new_pos}.m4a")
+            tmp_m4a = preview_m4a + ".tmp.m4a"
+            p_conv = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", ext_path, "-map", "0:a:0",
+                "-vn", "-sn", "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+faststart",
+                tmp_m4a,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            await p_conv.communicate()
+            if p_conv.returncode == 0 and os.path.isfile(tmp_m4a) and os.path.getsize(tmp_m4a) >= 100:
+                os.replace(tmp_m4a, preview_m4a)
+            elif os.path.isfile(tmp_m4a):
+                try:
+                    os.remove(tmp_m4a)
+                except OSError:
+                    pass
+        else:
+            preview_vtt = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file_idx}_s{new_pos}.vtt")
+            tmp_vtt = preview_vtt + ".tmp.vtt"
+            p_conv = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", ext_path, "-map", "0:s:0",
+                "-f", "webvtt", tmp_vtt,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            await p_conv.communicate()
+            if p_conv.returncode == 0 and os.path.isfile(tmp_vtt) and os.path.getsize(tmp_vtt) > 0:
+                os.replace(tmp_vtt, preview_vtt)
+            elif os.path.isfile(tmp_vtt):
+                try:
+                    os.remove(tmp_vtt)
+                except OSError:
+                    pass
+
+        _atomic_write_tm_sync(path, data)
+        result = {
+            "ok": True,
+            "kind": kind,
+            "new_pos": new_pos,
+            "track": track_obj,
+            "file": {
+                "idx": finfo["idx"],
+                "name": finfo["name"],
+                "audio_tracks": finfo["audio_tracks"],
+                "sub_tracks": finfo["sub_tracks"],
+                "selected_audio": finfo["selected_audio"],
+                "selected_sub": finfo["selected_sub"],
+                "audio_order": finfo.get("audio_order", list(range(len(finfo["audio_tracks"])))),
+                "sub_order": finfo.get("sub_order", list(range(len(finfo["sub_tracks"])))),
+                "video_cut_start_ms": max(0, int(finfo.get("video_cut_start_ms", 0) or 0)),
+                "video_cut_end_ms": max(0, int(finfo.get("video_cut_end_ms", 0) or 0)),
+            },
+        }
+    return result
+
+
+async def _run_url_add_track_job(
+    job_id: str,
+    mid: str,
+    token: str,
+    file_idx: int,
+    kind: str,
+    url: str,
+    lang: str,
+    title: str,
+):
+    import os, time
+    from secrets import token_hex
+    from urllib.parse import unquote
+
+    job = _TM_ADD_JOBS[job_id]
+    ext_path = ""
+    try:
+        os.makedirs(_TM_SYNC_DIR, exist_ok=True)
+        norm_url = _normalize_track_url(url)
+        url_fname = os.path.basename(unquote(urlparse(norm_url).path))
+        sess = await _get_http_session()
+        req_headers = {
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "Accept": "*/*",
+        }
+        job["status"] = "downloading"
+        job["stage"] = "Connecting to download server..."
+        job["updated_at"] = time.time()
+
+        async with sess.get(norm_url, headers=req_headers, allow_redirects=True) as resp:
+            if resp.status >= 400:
+                raise HTTPException(status_code=400, detail=f"Download failed (HTTP {resp.status})")
+            ctype_resp = str(resp.headers.get("content-type", "")).lower()
+            if "text/html" in ctype_resp:
+                raise HTTPException(status_code=400, detail="URL returned an HTML page instead of a direct audio/subtitle file")
+            cdisp = str(resp.headers.get("content-disposition", ""))
+            ext = _pick_track_ext(url_fname, ctype_resp, cdisp, kind)
+            ext_path = os.path.join(_TM_SYNC_DIR, f"added_{mid}_{file_idx}_{kind}_{token_hex(4)}{ext}")
+
+            total_size = 0
+            raw_cl = resp.headers.get("content-length")
+            if raw_cl and str(raw_cl).isdigit():
+                total_size = int(raw_cl)
+                if total_size > _TM_MAX_TRACK_BYTES:
+                    raise HTTPException(status_code=413, detail="Track file exceeds 512MB limit")
+
+            job["total"] = total_size
+            job["indeterminate"] = total_size <= 0
+            job["stage"] = "Downloading track..."
+            start_ts = time.monotonic()
+            downloaded = 0
+
+            with open(ext_path, "wb") as fh:
+                async for chunk in resp.content.iter_chunked(65536):
+                    if not chunk:
+                        continue
+                    downloaded += len(chunk)
+                    if downloaded > _TM_MAX_TRACK_BYTES:
+                        raise HTTPException(status_code=413, detail="Track file exceeds 512MB limit")
+                    fh.write(chunk)
+                    elapsed = max(0.05, time.monotonic() - start_ts)
+                    speed = downloaded / elapsed
+                    job["downloaded"] = downloaded
+                    job["speed"] = speed
+                    if total_size > 0:
+                        pct = min(100.0, (downloaded / total_size) * 100.0)
+                        job["percent"] = round(pct, 1)
+                        rem = max(0, total_size - downloaded)
+                        job["eta"] = int(rem / speed) if speed > 1 else None
+                    else:
+                        # Smooth progress estimate when server omits Content-Length
+                        est = min(95.0, 100.0 * (1.0 - 1.0 / (1.0 + downloaded / (5 * 1024 * 1024))))
+                        job["percent"] = round(est, 1)
+                        job["eta"] = None
+                    job["updated_at"] = time.time()
+
+            if downloaded == 0:
+                raise HTTPException(status_code=400, detail="Downloaded file is empty")
+
+        res = await _finalize_tmsync_added_track(
+            mid=mid,
+            token=token,
+            file_idx=file_idx,
+            kind=kind,
+            ext_path=ext_path,
+            lang=lang,
+            title=title,
+            job=job,
         )
-        await p_conv.communicate()
-        if p_conv.returncode == 0 and os.path.isfile(tmp_m4a) and os.path.getsize(tmp_m4a) >= 100:
-            os.replace(tmp_m4a, preview_m4a)
-    else:
-        preview_vtt = os.path.join(_TM_SYNC_DIR, f"cache_{mid}_{file_idx}_s{new_pos}.vtt")
-        tmp_vtt = preview_vtt + ".tmp.vtt"
-        p_conv = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", ext_path, "-map", "0:s:0",
-            "-f", "webvtt", tmp_vtt,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await p_conv.communicate()
-        if p_conv.returncode == 0 and os.path.isfile(tmp_vtt):
-            os.replace(tmp_vtt, preview_vtt)
+        job["status"] = "done"
+        job["stage"] = "Track added!"
+        job["percent"] = 100.0
+        job["indeterminate"] = False
+        job["eta"] = 0
+        job["result"] = res
+        job["updated_at"] = time.time()
+    except HTTPException as exc:
+        if ext_path and os.path.isfile(ext_path):
+            try:
+                os.remove(ext_path)
+            except OSError:
+                pass
+        job["status"] = "error"
+        job["stage"] = "Failed"
+        job["indeterminate"] = False
+        job["error"] = str(exc.detail)
+        job["updated_at"] = time.time()
+    except ClientError as exc:
+        if ext_path and os.path.isfile(ext_path):
+            try:
+                os.remove(ext_path)
+            except OSError:
+                pass
+        job["status"] = "error"
+        job["stage"] = "Download error"
+        job["indeterminate"] = False
+        job["error"] = f"Network download failed: {exc}"
+        job["updated_at"] = time.time()
+    except Exception as exc:
+        if ext_path and os.path.isfile(ext_path):
+            try:
+                os.remove(ext_path)
+            except OSError:
+                pass
+        LOGGER.warning(f"tmsync add_track job {job_id} failed: {exc}")
+        job["status"] = "error"
+        job["stage"] = "Error"
+        job["indeterminate"] = False
+        job["error"] = str(exc) or "Failed to add track"
+        job["updated_at"] = time.time()
 
-    data["updated_at"] = time.time()
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
 
-    return JSONResponse({
-        "ok": True,
-        "new_pos": new_pos,
-        "file": {
-            "idx": finfo["idx"],
-            "name": finfo["name"],
-            "audio_tracks": finfo["audio_tracks"],
-            "sub_tracks": finfo["sub_tracks"],
-            "selected_audio": finfo["selected_audio"],
-            "selected_sub": finfo["selected_sub"],
-            "audio_order": finfo.get("audio_order", list(range(len(finfo["audio_tracks"])))),
-            "sub_order": finfo.get("sub_order", list(range(len(finfo["sub_tracks"])))),
-            "video_cut_start_ms": max(0, int(finfo.get("video_cut_start_ms", 0) or 0)),
-            "video_cut_end_ms": max(0, int(finfo.get("video_cut_end_ms", 0) or 0)),
+@app.get("/api/tmsync/add_track_progress")
+async def tmsync_add_track_progress(mid: str, token: str, job_id: str):
+    _load_tm_sync(mid, token)
+    _prune_tm_add_jobs()
+    job = _TM_ADD_JOBS.get(job_id)
+    if not job or job.get("mid") != str(mid):
+        raise HTTPException(status_code=404, detail="Add track job not found")
+    return JSONResponse(
+        {
+            "job_id": job_id,
+            "status": job.get("status", "downloading"),
+            "stage": job.get("stage", ""),
+            "percent": float(job.get("percent", 0.0)),
+            "indeterminate": bool(job.get("indeterminate", False)),
+            "downloaded": int(job.get("downloaded", 0)),
+            "total": int(job.get("total", 0)),
+            "speed": float(job.get("speed", 0.0)),
+            "eta": job.get("eta"),
+            "error": job.get("error", ""),
+            "result": job.get("result"),
         },
-    })
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/tmsync/add_track")
+async def tmsync_add_track(request: Request):
+    import asyncio, os, time
+    from secrets import token_hex
+
+    _prune_tm_add_jobs()
+    ctype = request.headers.get("content-type", "")
+    if "application/json" in ctype:
+        body = await request.json()
+        mid = str(body.get("mid", ""))
+        token = str(body.get("token", ""))
+        file_idx = int(body.get("file", 0))
+        kind = str(body.get("kind", "audio")).lower()
+        source = "url"
+        url = str(body.get("url", "")).strip()
+        lang = str(body.get("lang", "")).strip()
+        title = str(body.get("title", "")).strip()
+        async_job = bool(body.get("async_job", False))
+        filename = os.path.basename(urlparse(url).path) or ("track.srt" if kind == "sub" else "track.m4a")
+    else:
+        q = request.query_params
+        mid = str(q.get("mid", ""))
+        token = str(q.get("token", ""))
+        file_idx = int(q.get("file", 0))
+        kind = str(q.get("kind", "audio")).lower()
+        source = "file"
+        url = ""
+        lang = str(q.get("lang", "")).strip()
+        title = str(q.get("title", "")).strip()
+        async_job = False
+        filename = os.path.basename(str(q.get("filename", ""))) or ("track.srt" if kind == "sub" else "track.m4a")
+
+    if not lang:
+        raise HTTPException(status_code=400, detail="Language name is required before adding a track")
+    if kind not in ("audio", "sub"):
+        raise HTTPException(status_code=400, detail="Invalid track type")
+
+    _, data = _load_tm_sync(mid, token)
+    files = data.get("files", [])
+    if not 0 <= file_idx < len(files):
+        raise HTTPException(status_code=404, detail="File index out of range")
+
+    if source == "url":
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="Invalid download URL")
+        job_id = token_hex(8)
+        now = time.time()
+        _TM_ADD_JOBS[job_id] = {
+            "mid": str(mid),
+            "status": "downloading",
+            "stage": "Starting download...",
+            "percent": 0.0,
+            "indeterminate": False,
+            "downloaded": 0,
+            "total": 0,
+            "speed": 0.0,
+            "eta": None,
+            "error": "",
+            "result": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        if async_job:
+            asyncio.create_task(
+                _run_url_add_track_job(
+                    job_id=job_id,
+                    mid=mid,
+                    token=token,
+                    file_idx=file_idx,
+                    kind=kind,
+                    url=url,
+                    lang=lang,
+                    title=title,
+                )
+            )
+            return JSONResponse({"ok": True, "job_id": job_id}, status_code=202, headers={"Cache-Control": "no-store"})
+        await _run_url_add_track_job(
+            job_id=job_id,
+            mid=mid,
+            token=token,
+            file_idx=file_idx,
+            kind=kind,
+            url=url,
+            lang=lang,
+            title=title,
+        )
+        job = _TM_ADD_JOBS[job_id]
+        if job.get("status") != "done" or not job.get("result"):
+            raise HTTPException(status_code=400, detail=job.get("error") or "Failed to add track")
+        return JSONResponse(job["result"])
+
+    # File upload mode: stream request body directly to disk (avoids RAM spike)
+    os.makedirs(_TM_SYNC_DIR, exist_ok=True)
+    ext = _pick_track_ext(filename, ctype, "", kind)
+    ext_path = os.path.join(_TM_SYNC_DIR, f"added_{mid}_{file_idx}_{kind}_{token_hex(4)}{ext}")
+    total_written = 0
+    try:
+        with open(ext_path, "wb") as fh:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total_written += len(chunk)
+                if total_written > _TM_MAX_TRACK_BYTES:
+                    raise HTTPException(status_code=413, detail="Track file exceeds 512MB limit")
+                fh.write(chunk)
+    except Exception:
+        if os.path.isfile(ext_path):
+            try:
+                os.remove(ext_path)
+            except OSError:
+                pass
+        raise
+    if total_written == 0:
+        if os.path.isfile(ext_path):
+            try:
+                os.remove(ext_path)
+            except OSError:
+                pass
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    res = await _finalize_tmsync_added_track(
+        mid=mid,
+        token=token,
+        file_idx=file_idx,
+        kind=kind,
+        ext_path=ext_path,
+        lang=lang,
+        title=title,
+    )
+    return JSONResponse(res)
 
 
 @app.post("/api/tmsync/save")
 async def tmsync_save(request: Request):
-    import json, time
     body = await request.json()
     mid = str(body.get("mid", ""))
     token = str(body.get("token", ""))
-    path, data = _load_tm_sync(mid, token)
-    updates = body.get("files", [])
-    for upd in updates:
-        idx = int(upd.get("idx", -1))
-        if 0 <= idx < len(data["files"]):
-            f = data["files"][idx]
-            for pos, ms in enumerate(upd.get("audio_delays", [])):
-                if pos < len(f["audio_tracks"]):
-                    f["audio_tracks"][pos]["delay_ms"] = int(ms or 0)
-            for pos, ms in enumerate(upd.get("sub_delays", [])):
-                if pos < len(f["sub_tracks"]):
-                    f["sub_tracks"][pos]["delay_ms"] = int(ms or 0)
-            for pos, cut in enumerate(upd.get("audio_cuts", [])):
-                if pos < len(f["audio_tracks"]) and isinstance(cut, dict):
-                    cs = max(0, int(cut.get("start_ms", 0) or 0))
-                    ce = max(0, int(cut.get("end_ms", 0) or 0))
-                    if ce > 0 and ce <= cs:
-                        ce = 0
-                    f["audio_tracks"][pos]["cut_start_ms"] = cs
-                    f["audio_tracks"][pos]["cut_end_ms"] = ce
-            for pos, cut in enumerate(upd.get("sub_cuts", [])):
-                if pos < len(f["sub_tracks"]) and isinstance(cut, dict):
-                    cs = max(0, int(cut.get("start_ms", 0) or 0))
-                    ce = max(0, int(cut.get("end_ms", 0) or 0))
-                    if ce > 0 and ce <= cs:
-                        ce = 0
-                    f["sub_tracks"][pos]["cut_start_ms"] = cs
-                    f["sub_tracks"][pos]["cut_end_ms"] = ce
-            if isinstance(upd.get("video_cut"), dict):
-                vcs = max(0, int(upd["video_cut"].get("start_ms", 0) or 0))
-                vce = max(0, int(upd["video_cut"].get("end_ms", 0) or 0))
-                if vce > 0 and vce <= vcs:
-                    vce = 0
-                f["video_cut_start_ms"] = vcs
-                f["video_cut_end_ms"] = vce
-            if "selected_audio" in upd:
-                f["selected_audio"] = [int(x) for x in upd["selected_audio"]]
-            if "selected_sub" in upd:
-                f["selected_sub"] = [int(x) for x in upd["selected_sub"]]
-            for pos, vol in enumerate(upd.get("audio_volumes", [])):
-                if pos < len(f["audio_tracks"]):
-                    f["audio_tracks"][pos]["volume_pct"] = max(0, min(300, int(vol if vol is not None else 100)))
-            for pos, fade in enumerate(upd.get("audio_fades", [])):
-                if pos < len(f["audio_tracks"]) and isinstance(fade, dict):
-                    f["audio_tracks"][pos]["fade_in_ms"] = max(0, int(fade.get("in_ms", 0) or 0))
-                    f["audio_tracks"][pos]["fade_out_ms"] = max(0, int(fade.get("out_ms", 0) or 0))
-            if isinstance(upd.get("audio_order"), list):
-                f["audio_order"] = [int(x) for x in upd["audio_order"]]
-            if isinstance(upd.get("sub_order"), list):
-                f["sub_order"] = [int(x) for x in upd["sub_order"]]
-    data["saved"] = True
-    data["apply_now"] = bool(body.get("apply_now", False))
-    data["updated_at"] = time.time()
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
+    async with _tm_sync_lock(mid):
+        path, data = _load_tm_sync(mid, token)
+        updates = body.get("files", [])
+        for upd in updates:
+            idx = int(upd.get("idx", -1))
+            if 0 <= idx < len(data["files"]):
+                f = data["files"][idx]
+                for pos, ms in enumerate(upd.get("audio_delays", [])):
+                    if pos < len(f["audio_tracks"]):
+                        f["audio_tracks"][pos]["delay_ms"] = int(ms or 0)
+                for pos, ms in enumerate(upd.get("sub_delays", [])):
+                    if pos < len(f["sub_tracks"]):
+                        f["sub_tracks"][pos]["delay_ms"] = int(ms or 0)
+                for pos, cut in enumerate(upd.get("audio_cuts", [])):
+                    if pos < len(f["audio_tracks"]) and isinstance(cut, dict):
+                        cs = max(0, int(cut.get("start_ms", 0) or 0))
+                        ce = max(0, int(cut.get("end_ms", 0) or 0))
+                        if ce > 0 and ce <= cs:
+                            ce = 0
+                        f["audio_tracks"][pos]["cut_start_ms"] = cs
+                        f["audio_tracks"][pos]["cut_end_ms"] = ce
+                for pos, cut in enumerate(upd.get("sub_cuts", [])):
+                    if pos < len(f["sub_tracks"]) and isinstance(cut, dict):
+                        cs = max(0, int(cut.get("start_ms", 0) or 0))
+                        ce = max(0, int(cut.get("end_ms", 0) or 0))
+                        if ce > 0 and ce <= cs:
+                            ce = 0
+                        f["sub_tracks"][pos]["cut_start_ms"] = cs
+                        f["sub_tracks"][pos]["cut_end_ms"] = ce
+                if isinstance(upd.get("video_cut"), dict):
+                    vcs = max(0, int(upd["video_cut"].get("start_ms", 0) or 0))
+                    vce = max(0, int(upd["video_cut"].get("end_ms", 0) or 0))
+                    if vce > 0 and vce <= vcs:
+                        vce = 0
+                    f["video_cut_start_ms"] = vcs
+                    f["video_cut_end_ms"] = vce
+                if "selected_audio" in upd:
+                    f["selected_audio"] = [int(x) for x in upd["selected_audio"]]
+                if "selected_sub" in upd:
+                    f["selected_sub"] = [int(x) for x in upd["selected_sub"]]
+                for pos, vol in enumerate(upd.get("audio_volumes", [])):
+                    if pos < len(f["audio_tracks"]):
+                        f["audio_tracks"][pos]["volume_pct"] = max(0, min(300, int(vol if vol is not None else 100)))
+                for pos, fade in enumerate(upd.get("audio_fades", [])):
+                    if pos < len(f["audio_tracks"]) and isinstance(fade, dict):
+                        f["audio_tracks"][pos]["fade_in_ms"] = max(0, int(fade.get("in_ms", 0) or 0))
+                        f["audio_tracks"][pos]["fade_out_ms"] = max(0, int(fade.get("out_ms", 0) or 0))
+                if isinstance(upd.get("audio_order"), list):
+                    f["audio_order"] = [int(x) for x in upd["audio_order"]]
+                if isinstance(upd.get("sub_order"), list):
+                    f["sub_order"] = [int(x) for x in upd["sub_order"]]
+        data["saved"] = True
+        data["apply_now"] = bool(body.get("apply_now", False))
+        _atomic_write_tm_sync(path, data)
     return JSONResponse({"ok": True})
 
 

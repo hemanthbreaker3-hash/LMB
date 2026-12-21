@@ -230,6 +230,75 @@
     .add-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 9px; margin-top: 8px; }
     .field label { display: block; font-size: 0.77rem; color: var(--muted); margin-bottom: 3px; }
     .field input, .field select { width: 100%; }
+    .add-progress-box {
+      display: none;
+      margin-top: 11px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(15, 23, 45, 0.92);
+      border: 1px solid var(--border-strong);
+    }
+    .add-progress-box.show { display: block; }
+    .add-progress-box.ok { border-color: rgba(16,185,129,.5); background: rgba(16,185,129,.09); }
+    .add-progress-box.err { border-color: rgba(239,68,68,.5); background: rgba(239,68,68,.10); }
+    .add-progress-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .add-progress-pct {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--accent2);
+      font-weight: 700;
+      font-size: 0.85rem;
+    }
+    .add-progress-box.ok .add-progress-pct { color: #6ee7b7; }
+    .add-progress-box.err .add-progress-pct { color: #fca5a5; }
+    .add-progress-track {
+      position: relative;
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.18);
+      overflow: hidden;
+      border: 1px solid rgba(130, 165, 255, 0.18);
+    }
+    .add-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      transition: width 0.22s ease;
+      position: relative;
+    }
+    .add-progress-fill.indeterminate::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.38), transparent);
+      animation: tmProgressShimmer 1.15s infinite linear;
+    }
+    .add-progress-box.ok .add-progress-fill {
+      background: linear-gradient(90deg, #10b981, #34d399);
+    }
+    .add-progress-box.err .add-progress-fill {
+      background: linear-gradient(90deg, #ef4444, #f97316);
+    }
+    .add-progress-meta {
+      margin-top: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.74rem;
+      color: var(--muted);
+      min-height: 1em;
+    }
+    @keyframes tmProgressShimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
     .sticky-save {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
       background: rgba(8, 13, 27, 0.95); border-top: 1px solid var(--border-strong);
@@ -408,7 +477,7 @@
         </div>
         <div class="field" id="addFileWrap">
           <label>Choose File</label>
-          <input id="addFileInput" type="file" accept=".mp3,.aac,.m4a,.opus,.ogg,.flac,.wav,.ac3,.eac3,.dts,.mka,.srt,.vtt,.ass,.ssa,.sub" />
+          <input id="addFileInput" type="file" accept=".mp3,.aac,.m4a,.opus,.ogg,.oga,.flac,.wav,.ac3,.eac3,.dts,.mka,.mp4,.mkv,.webm,.ts,.srt,.vtt,.ass,.ssa,.sub,.sup,.mks,.lrc" />
         </div>
         <div class="field" id="addUrlWrap" style="display:none;">
           <label>Paste Direct URL</label>
@@ -433,6 +502,16 @@
           <label>Track Title (Optional)</label>
           <input id="addTitleInput" type="text" placeholder="e.g. Official Dub / Signs &amp; Songs" />
         </div>
+      </div>
+      <div id="addProgressBox" class="add-progress-box" aria-live="polite">
+        <div class="add-progress-head">
+          <span id="addProgressStage">⏳ Preparing…</span>
+          <span id="addProgressPct" class="add-progress-pct">0%</span>
+        </div>
+        <div class="add-progress-track">
+          <div id="addProgressFill" class="add-progress-fill" style="width:0%"></div>
+        </div>
+        <div id="addProgressMeta" class="add-progress-meta"></div>
       </div>
       <div class="row" style="margin-top:11px;justify-content:space-between;">
         <span id="addValidationHint" class="hint" style="margin:0;color:var(--warn);">Select a file or URL and enter a language name.</span>
@@ -1385,6 +1464,104 @@
     });
 
     // Add Track
+    let isAddingTrack = false;
+
+    function fmtBytes(bytes) {
+      const b = Number(bytes) || 0;
+      if (b < 1024) return `${b} B`;
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+      if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+      return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    }
+    function fmtEta(sec) {
+      const s = Math.max(0, Math.round(Number(sec) || 0));
+      if (s < 60) return `${s}s`;
+      const m = Math.floor(s / 60), r = s % 60;
+      return `${m}m ${r}s`;
+    }
+    function setAddProgress({ show = true, stage = "", percent = 0, meta = "", state = "", indeterminate = false } = {}) {
+      const box = document.getElementById("addProgressBox");
+      const stageEl = document.getElementById("addProgressStage");
+      const pctEl = document.getElementById("addProgressPct");
+      const fillEl = document.getElementById("addProgressFill");
+      const metaEl = document.getElementById("addProgressMeta");
+      if (!box) return;
+      box.className = "add-progress-box" + (show ? " show" : "") + (state ? ` ${state}` : "");
+      if (!show) return;
+      const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+      stageEl.textContent = stage;
+      pctEl.textContent = `${pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+      fillEl.style.width = `${pct}%`;
+      fillEl.classList.toggle("indeterminate", Boolean(indeterminate));
+      metaEl.textContent = meta || "";
+    }
+    function mergeAddedTrackIntoSession(res, kind) {
+      const f = sessionData && sessionData.files && sessionData.files[curFileIdx];
+      if (!f || !res) return;
+      const serverFile = res.file || {};
+      const newTrack = res.track || (kind === "audio"
+        ? (serverFile.audio_tracks || [])[res.new_pos]
+        : (serverFile.sub_tracks || [])[res.new_pos]);
+      if (!newTrack) {
+        sessionData.files[curFileIdx] = serverFile;
+        ensureTrackDefaults(sessionData.files[curFileIdx]);
+        return;
+      }
+      if (kind === "audio") {
+        f.audio_tracks = f.audio_tracks || [];
+        if (f.audio_tracks.length === res.new_pos) {
+          f.audio_tracks.push(newTrack);
+        } else {
+          f.audio_tracks[res.new_pos] = newTrack;
+        }
+        f.audio_order = Array.isArray(f.audio_order) ? f.audio_order : f.audio_tracks.map((_, i) => i);
+        if (!f.audio_order.includes(res.new_pos)) f.audio_order.push(res.new_pos);
+        f.selected_audio = Array.isArray(f.selected_audio) ? f.selected_audio : [];
+        if (!f.selected_audio.includes(res.new_pos)) f.selected_audio.push(res.new_pos);
+      } else {
+        f.sub_tracks = f.sub_tracks || [];
+        if (f.sub_tracks.length === res.new_pos) {
+          f.sub_tracks.push(newTrack);
+        } else {
+          f.sub_tracks[res.new_pos] = newTrack;
+        }
+        f.sub_order = Array.isArray(f.sub_order) ? f.sub_order : f.sub_tracks.map((_, i) => i);
+        if (!f.sub_order.includes(res.new_pos)) f.sub_order.push(res.new_pos);
+        f.selected_sub = Array.isArray(f.selected_sub) ? f.selected_sub : [];
+        if (!f.selected_sub.includes(res.new_pos)) f.selected_sub.push(res.new_pos);
+      }
+      ensureTrackDefaults(f);
+    }
+    function uploadTrackWithProgress(url, fileObj, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const startedAt = Date.now();
+        xhr.open("POST", url, true);
+        xhr.setRequestHeader("Content-Type", "application/octet-stream");
+        xhr.upload.onprogress = (ev) => {
+          const loaded = ev.loaded || 0;
+          const total = ev.lengthComputable ? ev.total : (fileObj.size || 0);
+          const elapsed = Math.max(0.05, (Date.now() - startedAt) / 1000);
+          const speed = loaded / elapsed;
+          const pct = total > 0 ? Math.min(100, (loaded / total) * 100) : 0;
+          onProgress({ loaded, total, speed, pct });
+        };
+        xhr.upload.onload = () => {
+          const total = fileObj.size || 0;
+          onProgress({ loaded: total, total, speed: 0, pct: 100, doneUpload: true });
+        };
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || "{}"); } catch (_) {}
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new Error(data.error || `Upload failed (HTTP ${xhr.status})`));
+        };
+        xhr.onerror = () => reject(new Error("Network error while uploading track file"));
+        xhr.onabort = () => reject(new Error("Upload cancelled"));
+        xhr.send(fileObj);
+      });
+    }
+
     function toggleAddSource() {
       const src = document.getElementById("addSource").value;
       document.getElementById("addFileWrap").style.display = src === "file" ? "block" : "none";
@@ -1393,45 +1570,149 @@
     }
     function validateAddTrack() {
       const src = document.getElementById("addSource").value;
-      const okSrc = src === "file" ? document.getElementById("addFileInput").files.length > 0 : document.getElementById("addUrlInput").value.trim().startsWith("http");
+      const okSrc = src === "file"
+        ? document.getElementById("addFileInput").files.length > 0
+        : /^https?:\/\//i.test(document.getElementById("addUrlInput").value.trim());
       const lang = document.getElementById("addLangInput").value.trim();
       const btn = document.getElementById("btnAddTrack"), hint = document.getElementById("addValidationHint");
-      btn.disabled = !(okSrc && lang);
-      hint.textContent = !okSrc ? "Choose a file or paste a valid URL." : !lang ? "Language name is required." : `Ready to add "${lang}".`;
+      btn.disabled = isAddingTrack || !(okSrc && lang);
+      if (isAddingTrack) return;
+      hint.textContent = !okSrc ? "Choose a file or paste a valid http(s) URL." : !lang ? "Language name is required." : `Ready to add "${lang}".`;
       hint.style.color = !okSrc ? "var(--warn)" : !lang ? "var(--err)" : "var(--ok)";
     }
     ["addFileInput","addUrlInput","addLangInput"].forEach((id) => document.getElementById(id).addEventListener("input", validateAddTrack));
     document.getElementById("addFileInput").addEventListener("change", validateAddTrack);
     document.getElementById("btnAddTrack").addEventListener("click", async () => {
+      if (isAddingTrack) return;
       const kind = document.getElementById("addKind").value, src = document.getElementById("addSource").value;
       const lang = document.getElementById("addLangInput").value.trim(), title = document.getElementById("addTitleInput").value.trim();
       if (!lang) return validateAddTrack();
-      const btn = document.getElementById("btnAddTrack"); btn.disabled = true; btn.textContent = "⏳ Adding…";
+      isAddingTrack = true;
+      const btn = document.getElementById("btnAddTrack");
+      btn.disabled = true;
+      btn.textContent = src === "url" ? "⬇ Downloading…" : "⬆ Uploading…";
       try {
-        let resp;
+        let res;
         if (src === "url") {
-          resp = await fetch("/api/tmsync/add_track", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mid: MID, token: TOKEN, file: curFileIdx, kind, source: "url", url: document.getElementById("addUrlInput").value.trim(), lang, title }),
+          const trackUrl = document.getElementById("addUrlInput").value.trim();
+          setAddProgress({ show: true, stage: "⬇ Connecting to download URL…", percent: 0, meta: "Starting download job…", indeterminate: true });
+          const startResp = await fetch("/api/tmsync/add_track", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mid: MID, token: TOKEN, file: curFileIdx, kind, source: "url", url: trackUrl, lang, title, async_job: true }),
           });
+          const startData = await startResp.json().catch(() => ({}));
+          if (!startResp.ok) throw new Error(startData.error || `Failed to start download (HTTP ${startResp.status})`);
+          const jobId = startData.job_id;
+          if (!jobId) {
+            res = startData;
+          } else {
+            while (true) {
+              await new Promise((r) => setTimeout(r, 260));
+              const pResp = await fetch(`/api/tmsync/add_track_progress?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&job_id=${encodeURIComponent(jobId)}`);
+              const p = await pResp.json().catch(() => ({}));
+              if (!pResp.ok) throw new Error(p.error || `Progress check failed (HTTP ${pResp.status})`);
+              const pct = Number(p.percent) || 0;
+              if (p.status === "downloading") {
+                btn.textContent = `⬇ ${Math.round(pct)}%`;
+                const parts = [];
+                if (p.total > 0) parts.push(`${fmtBytes(p.downloaded)} / ${fmtBytes(p.total)}`);
+                else if (p.downloaded > 0) parts.push(`${fmtBytes(p.downloaded)} downloaded`);
+                if (p.speed > 0) parts.push(`${fmtBytes(p.speed)}/s`);
+                if (p.eta != null && p.total > 0) parts.push(`ETA ${fmtEta(p.eta)}`);
+                setAddProgress({
+                  show: true,
+                  stage: `⬇ ${p.stage || "Downloading track…"}`,
+                  percent: pct,
+                  meta: parts.join(" · ") || "Receiving data…",
+                  indeterminate: Boolean(p.indeterminate),
+                });
+              } else if (p.status === "probing" || p.status === "converting") {
+                btn.textContent = "⚙ Processing…";
+                setAddProgress({
+                  show: true,
+                  stage: p.status === "probing" ? "🔍 Probing track streams…" : "🎧 Preparing browser preview…",
+                  percent: 100,
+                  meta: p.downloaded > 0 ? `Downloaded ${fmtBytes(p.downloaded)} · Finalizing track` : "Finalizing track…",
+                  indeterminate: true,
+                });
+              } else if (p.status === "done") {
+                res = p.result;
+                setAddProgress({
+                  show: true,
+                  stage: `✅ ${kind === "audio" ? "Audio" : "Subtitle"} track (${lang}) added!`,
+                  percent: 100,
+                  meta: p.downloaded > 0 ? `Completed · ${fmtBytes(p.downloaded)}` : "Completed",
+                  state: "ok",
+                  indeterminate: false,
+                });
+                break;
+              } else if (p.status === "error") {
+                throw new Error(p.error || "Failed to download or add track");
+              }
+            }
+          }
         } else {
           const fo = document.getElementById("addFileInput").files[0];
           const q = new URLSearchParams({ mid: MID, token: TOKEN, file: String(curFileIdx), kind, source: "file", lang, title, filename: fo.name || "track.bin" });
-          resp = await fetch(`/api/tmsync/add_track?${q}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: fo });
+          setAddProgress({ show: true, stage: "⬆ Uploading track file…", percent: 0, meta: `0 B / ${fmtBytes(fo.size)}` });
+          res = await uploadTrackWithProgress(`/api/tmsync/add_track?${q}`, fo, ({ loaded, total, speed, pct, doneUpload }) => {
+            if (doneUpload) {
+              btn.textContent = "⚙ Processing…";
+              setAddProgress({
+                show: true,
+                stage: "🔍 Probing & preparing preview…",
+                percent: 100,
+                meta: `Uploaded ${fmtBytes(total)} · Finalizing track…`,
+                indeterminate: true,
+              });
+            } else {
+              btn.textContent = `⬆ ${Math.round(pct)}%`;
+              const metaParts = [total > 0 ? `${fmtBytes(loaded)} / ${fmtBytes(total)}` : fmtBytes(loaded)];
+              if (speed > 0) metaParts.push(`${fmtBytes(speed)}/s`);
+              setAddProgress({
+                show: true,
+                stage: "⬆ Uploading track file…",
+                percent: Number(pct.toFixed(1)),
+                meta: metaParts.join(" · "),
+                indeterminate: false,
+              });
+            }
+          });
+          setAddProgress({
+            show: true,
+            stage: `✅ ${kind === "audio" ? "Audio" : "Subtitle"} track (${lang}) added!`,
+            percent: 100,
+            meta: `Completed · ${fmtBytes(fo.size)}`,
+            state: "ok",
+            indeterminate: false,
+          });
         }
-        const res = await resp.json();
-        if (!resp.ok) throw new Error(res.error || "Failed to add track");
-        sessionData.files[curFileIdx] = res.file;
-        ensureTrackDefaults(sessionData.files[curFileIdx]);
+        mergeAddedTrackIntoSession(res, kind);
         if (kind === "audio") { curAudPos = res.new_pos; activeTarget = { kind: "aud", pos: res.new_pos }; }
         else { curSubPos = res.new_pos; activeTarget = { kind: "sub", pos: res.new_pos }; }
-        cacheBust = Date.now(); renderAll();
+        cacheBust = Date.now();
+        renderAll();
         if (kind === "audio" && isLiveAudioActive()) loadLiveAudioTrack(true);
         else loadPreview(true, !isVideoPaused());
         ["addFileInput","addUrlInput","addLangInput","addTitleInput"].forEach((id) => document.getElementById(id).value = "");
         showStatus(`Added ${kind === "audio" ? "Audio" : "Subtitle"} track (${lang})!`, true);
-      } catch (err) { showStatus(err.message, false); }
-      finally { btn.textContent = "✅ Add Track"; validateAddTrack(); }
+      } catch (err) {
+        setAddProgress({
+          show: true,
+          stage: "❌ Add Track Failed",
+          percent: 100,
+          meta: err.message || "Unknown error",
+          state: "err",
+          indeterminate: false,
+        });
+        showStatus(err.message || "Failed to add track", false);
+      }
+      finally {
+        isAddingTrack = false;
+        btn.textContent = "✅ Add Track";
+        validateAddTrack();
+      }
     });
 
     async function saveAndStartBot() {

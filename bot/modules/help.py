@@ -9,12 +9,125 @@ from ..helper.ext_utils.help_messages import (
     YT_HELP_DICT,
     get_help_string,
 )
+from ..helper.telegram_helper.bot_commands import BotCommands
 from ..helper.telegram_helper.button_build import ButtonMaker
 from ..helper.telegram_helper.message_utils import (
     delete_message,
     edit_message,
     send_message,
 )
+
+
+def _fmt_cmd(attr_name: str, fallback: str) -> str:
+    val = getattr(BotCommands, attr_name, None)
+    if isinstance(val, list) and val:
+        return " / ".join(f"/{c}" for c in val)
+    if isinstance(val, str) and val:
+        return f"/{val}"
+    return fallback
+
+
+def _build_help_home():
+    text = (
+        "<b>🚀 LMB Command &amp; Feature Center</b>\n\n"
+        "<i>Select a category below to explore commands, flags, video tools, and settings.</i>\n\n"
+        "<blockquote>💡 Tip: Run any command (like <code>/m</code>, <code>/l</code>, <code>/yt</code>, <code>/cr</code>) "
+        "without arguments to open its interactive flag guide.</blockquote>"
+    )
+    buttons = ButtonMaker()
+    buttons.data_button("📥 Mirror & Leech", "help cat mirror")
+    buttons.data_button("🎬 Video Tools & Sync", "help cat video")
+    buttons.data_button("📺 OTT & Anime", "help cat ott")
+    buttons.data_button("🛠 Utilities & Media", "help cat utils")
+    buttons.data_button("⚙️ Settings & Admin", "help cat admin")
+    buttons.data_button("📋 All Commands", "help cat all")
+    buttons.data_button("❌ Close", "help close", "footer")
+    return text, buttons.build_menu(2)
+
+
+def _build_help_category(cat: str):
+    buttons = ButtonMaker()
+    if cat == "mirror":
+        text = (
+            "<b>📥 Mirror, Leech &amp; Download Commands</b>\n\n"
+            f"• <b>{_fmt_cmd('MirrorCommand', '/m')}</b> — Mirror link/file to Drive/Rclone\n"
+            f"• <b>{_fmt_cmd('LeechCommand', '/l')}</b> — Leech link/file to Telegram\n"
+            f"• <b>{_fmt_cmd('QbMirrorCommand', '/qm')}</b> / <b>{_fmt_cmd('QbLeechCommand', '/ql')}</b> — qBittorrent Mirror/Leech\n"
+            f"• <b>{_fmt_cmd('YtdlCommand', '/y')}</b> / <b>{_fmt_cmd('YtdlLeechCommand', '/yl')}</b> — yt-dlp Mirror/Leech\n"
+            f"• <b>{_fmt_cmd('SocialdlCommand', '/sdl')}</b> / <b>{_fmt_cmd('SocialdlTelegramCommand', '/sdlt')}</b> — Social Media DL\n"
+            f"• <b>{_fmt_cmd('GallerydlCommand', '/gdl')}</b> / <b>{_fmt_cmd('GallerydlLeechCommand', '/gdll')}</b> — gallery-dl\n"
+            f"• <b>{_fmt_cmd('CloneCommand', '/clone')}</b> — Clone Drive/Rclone link\n"
+            f"• <b>{_fmt_cmd('UpHosterCommand', '/uh')}</b> — Upload to DDL hosters (GoFile, BuzzHeavier, etc.)\n\n"
+            "<b>⚡ Key Flags:</b>\n"
+            "<code>-n</code>/<code>-name</code> Rename · <code>-z</code>/<code>-zip</code> Zip · <code>-e</code>/<code>-extract</code> Unzip · "
+            "<code>-i N</code> Multi · <code>-b</code> Bulk · <code>-m</code>/<code>-sd</code> Same Folder · "
+            "<code>-s</code> Select · <code>-up</code> Dest · <code>-gc</code>/<code>-c</code> Category · "
+            "<code>-gf</code> GoFile · <code>-bh</code> BuzzHeavier · <code>-sp</code> Split · <code>-t</code> Thumb"
+        )
+    elif cat == "video":
+        text = (
+            "<b>🎬 Video Tools (-vt), Track Manager &amp; Web Sync</b>\n\n"
+            "• <code>-vt</code> — Opens interactive <b>Video Tools</b> menu:\n"
+            "  └ Video+Video, Video+Audio, Video+Subtitle (Soft/Hard), Video+Audio+Sub, Extract, Trim, Screenshots, Convert, Remove Stream, Strip Metadata, Chapters, Default Audio, Sub Sync &amp; Translate\n"
+            "• <code>-tm</code> / <code>-tr</code> / <code>-trackmanager</code> — Opens <b>Track Manager &amp; Live Web Sync Editor</b> (timeline sync, trim, volume/fade, reorder, and <b>Add Track</b> with live download/upload progress bar)\n"
+            "• <code>-ea [mp3|m4a|aac|opus|flac]</code> — Extract audio track\n"
+            "• <code>-en [size]</code> — Video encode / target-size compression\n"
+            "• <code>-as</code> / <code>-audiosplit</code> — Force Audio Split\n"
+            "• <code>-ss [n]</code> Screenshots · <code>-sv [len:clip]</code> Sample Video · <code>-ca</code>/<code>-cv</code> Convert · <code>-meta</code> Metadata · <code>-hls</code> HLS→MP4"
+        )
+    elif cat == "ott":
+        text = (
+            "<b>📺 Crunchyroll, OTT &amp; Anime Commands</b>\n\n"
+            f"• <b>{_fmt_cmd('CrunchyrollCommand', '/cr')}</b> — Search or mirror Crunchyroll anime\n"
+            f"• <b>{_fmt_cmd('CrunchyrollLeechCommand', '/crl')}</b> — Search or leech Crunchyroll anime\n"
+            f"• <b>{_fmt_cmd('OttCommand', '/ott')}</b> / <b>{_fmt_cmd('OttLeechCommand', '/ottl')}</b> — JioHotstar, Prime Video, MX Player, Voot Kids\n"
+            f"• <b>{_fmt_cmd('TmvCommand', '/tmv')}</b> / <b>{_fmt_cmd('TstatusCommand', '/tstatus')}</b> — TamilMV search &amp; monitor\n"
+            f"• <b>{_fmt_cmd('AniListCommand', '/anilist')}</b> — Search anime details on AniList\n"
+            f"• <b>{_fmt_cmd('IMDBCommand', '/imdb')}</b> — Search movies &amp; TV shows on IMDb\n"
+            f"• <b>{_fmt_cmd('SetWvdCommand', '/setwvd')}</b> — Upload Widevine <code>.wvd</code> CDM (SUDO)"
+        )
+    elif cat == "utils":
+        text = (
+            "<b>🛠 Utilities, Search &amp; Task Control</b>\n\n"
+            f"• <b>{_fmt_cmd('MediaInfoCommand', '/mediainfo')}</b> — Full MediaInfo &amp; ffprobe stream report\n"
+            f"• <b>{_fmt_cmd('HashCommand', '/hash')}</b> — MD5, SHA1, SHA256 &amp; SHA512 file checksums\n"
+            f"• <b>{_fmt_cmd('InfoCommand', '/info')}</b> — Inspect Telegram user/chat details\n"
+            f"• <b>{_fmt_cmd('WayBackCommand', '/wayback')}</b> — Save/fetch Wayback Machine snapshot\n"
+            f"• <b>{_fmt_cmd('SpeedCommand', '/speedtest')}</b> — Server internet speed test (SUDO)\n"
+            f"• <b>{_fmt_cmd('StatusCommand', '/status')}</b> / <b>{_fmt_cmd('StatsCommand', '/stats')}</b> / <b>{_fmt_cmd('PingCommand', '/ping')}</b>\n"
+            f"• <b>{_fmt_cmd('CancelTaskCommand', '/cancel')}</b> / <b>{_fmt_cmd('CancelAllCommand', '/cancelall')}</b> / <b>{_fmt_cmd('ForceStartCommand', '/fs')}</b>\n"
+            f"• <b>{_fmt_cmd('ListCommand', '/list')}</b> / <b>{_fmt_cmd('SearchCommand', '/search')}</b> / <b>{_fmt_cmd('CountCommand', '/count')}</b> / <b>{_fmt_cmd('SelectCommand', '/sel')}</b> / <b>{_fmt_cmd('StreamCommand', '/stream')}</b>"
+        )
+    elif cat == "admin":
+        text = (
+            "<b>⚙️ Settings, Sessions &amp; Admin Commands</b>\n\n"
+            f"• <b>{_fmt_cmd('UserSetCommand', '/usetting')}</b> — Personal settings (dump, thumb, merge, split, cookies)\n"
+            f"• <b>{_fmt_cmd('CookieSettingsCommand', '/cookiesettings')}</b> — Social-media cookie manager\n"
+            f"• <b>{_fmt_cmd('BotSetCommand', '/bsetting')}</b> — Global bot settings (SUDO)\n"
+            f"• <b>{_fmt_cmd('GenSessionCommand', '/gensession')}</b> — Generate cbgram/Pyrogram session string (SUDO)\n"
+            f"• <b>{_fmt_cmd('JoinCommand', '/join')}</b> — Join channel/group with user session\n"
+            f"• <b>{_fmt_cmd('PurgeCommand', '/purge')}</b> — Bulk-delete messages up to replied message (SUDO)\n"
+            f"• <b>{_fmt_cmd('AuthorizeCommand', '/auth')}</b> / <b>{_fmt_cmd('UnAuthorizeCommand', '/unauth')}</b> / <b>{_fmt_cmd('AddSudoCommand', '/addsudo')}</b> / <b>{_fmt_cmd('BroadcastCommand', '/broadcast')}</b>\n"
+            f"• <b>{_fmt_cmd('RestartCommand', '/restart')}</b> / <b>{_fmt_cmd('LogCommand', '/log')}</b> / <b>{_fmt_cmd('MemoryCommand', '/memory')}</b> / <b>{_fmt_cmd('RssCommand', '/rss')}</b>"
+        )
+    else:
+        lines = []
+        for raw_line in get_help_string().splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("<blockquote>"):
+                continue
+            clean = re.sub(r"</?b>", "", line)
+            clean = re.sub(r"<[^>]+>", "", clean)
+            if ":" in clean and clean.startswith("/"):
+                command, description = clean.split(":", 1)
+                lines.append(f"• <b>{command.strip()}</b>:{description}")
+        text = "<b>📋 All LMB Commands</b>\n\n" + "\n".join(lines[:45])
+        if len(lines) > 45:
+            text += f"\n\n<i>…and {len(lines) - 45} more. Use category tabs for full details.</i>"
+
+    buttons.data_button("⬅️ Back", "help cat home")
+    buttons.data_button("❌ Close", "help close")
+    return text, buttons.build_menu(2)
 
 
 @new_task
@@ -26,6 +139,12 @@ async def arg_usage(_, query):
         return
     if data[1] == "close":
         return await delete_message(message, message.reply_to_message)
+    if data[1] == "cat" and len(data) >= 3:
+        if data[2] == "home":
+            text, markup = _build_help_home()
+        else:
+            text, markup = _build_help_category(data[2])
+        return await edit_message(message, text, markup)
     if len(data) < 4:
         return
     try:
@@ -65,36 +184,5 @@ async def arg_usage(_, query):
 
 @new_task
 async def bot_help(_, message):
-    lines = []
-    for raw_line in get_help_string().splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("<blockquote>"):
-            continue
-        clean = re.sub(r"</?b>", "", line)
-        clean = re.sub(r"<[^>]+>", "", clean)
-        if ":" in clean and clean.startswith("/"):
-            command, description = clean.split(":", 1)
-            lines.append(f"<b>{command.strip()}</b>:{description}")
-        elif clean:
-            lines.append(clean)
-
-    header = (
-        "<b>🚀 LMB Help Center</b>\n\n"
-        "<i>⚡ Ultra-fast command reference</i>\n\n"
-    )
-    footer = (
-        "\n\n<blockquote>💡 Run a command without arguments to open its detailed options.</blockquote>"
-    )
-
-    chunks = []
-    current = header
-    for line in lines:
-        entry = f"• {line}\n"
-        if len(current) + len(entry) + len(footer) > 3950 and current != header:
-            chunks.append(current.rstrip())
-            current = "<b>🚀 LMB Help Center (continued)</b>\n\n"
-        current += entry
-    chunks.append(current.rstrip() + footer)
-
-    for chunk in chunks:
-        await send_message(message, chunk)
+    text, markup = _build_help_home()
+    await send_message(message, text, markup)

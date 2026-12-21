@@ -100,6 +100,14 @@ class Clone(TaskListener):
             "-sync": False,
         }
 
+        _alias_map = {
+            "-name": "-n",
+            "-upload": "-up",
+            "-bulk": "-b",
+            "-c": "-gc",
+            "-category": "-gc",
+        }
+        input_list = [_alias_map.get(tok, tok) for tok in input_list]
         arg_parser(input_list[1:], args)
 
         try:
