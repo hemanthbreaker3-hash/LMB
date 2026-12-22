@@ -23,6 +23,7 @@ from ...core.config_manager import BinConfig, Config
 from ..telegram_helper.button_build import ButtonMaker
 from .bot_utils import new_task, sync_to_async
 from .media_utils import FFMpeg, FFProgress, get_document_type
+from .track_manager_utils import build_stream_map_args, selected_track_counts
 from ..mirror_leech_utils.status_utils.ffmpeg_status import FFmpegStatus
 from ..telegram_helper.message_utils import delete_message, edit_message, send_message, update_status_message
 
@@ -909,6 +910,7 @@ async def proceed_track_manager(listener, dl_path, gid):
                 "name": ospath.basename(fp),
                 "audio_tracks": audio_tracks,
                 "sub_tracks": sub_tracks,
+                "video_stream_count": sum(1 for stream in streams if stream.get("codec_type") == "video"),
                 "audio_order": list(range(len(audio_tracks))),
                 "sub_order": list(range(len(sub_tracks))),
                 "selected_audio": set(range(len(audio_tracks))),
@@ -997,6 +999,7 @@ async def proceed_track_manager(listener, dl_path, gid):
     status_obj = None
     previous_status = None
     status_registered = False
+    remux_failures = []
     try:
         async with task_dict_lock:
             previous_status = task_dict.get(mid)
@@ -1053,6 +1056,15 @@ async def proceed_track_manager(listener, dl_path, gid):
             )
 
             if not vid_modified and not aud_modified and not sub_modified:
+                continue
+
+            expected_audio, expected_subs = selected_track_counts(
+                aud_order, sel_aud, aud_tracks, sub_order, sel_sub, sub_tracks
+            )
+            if not int(f.get("video_stream_count", 0) or 0) and not expected_audio and not expected_subs:
+                remux_failures.append(
+                    f"{ospath.basename(fp)}: cannot remove every stream from a media file"
+                )
                 continue
 
             out_path = f"{fp}.tm_out.mkv"
@@ -1138,37 +1150,32 @@ async def proceed_track_manager(listener, dl_path, gid):
                 cmd.extend(["-ss", f"{vid_cs / 1000.0:.3f}"])
             if vid_ce > 0:
                 cmd.extend(["-t", f"{(vid_ce - vid_cs) / 1000.0:.3f}"])
-            cmd.extend([
-                "-i", fp, *extra_inputs, "-map", "0:v?", "-map_metadata", "0", "-map_chapters", "0",
-            ])
+            cmd.extend(["-i", fp, *extra_inputs])
+            stream_map_args, audio_out_pos, subtitle_out_pos = build_stream_map_args(
+                aud_order, sel_aud, aud_input_map, aud_tracks,
+                sub_order, sel_sub, sub_input_map, sub_tracks,
+            )
+            cmd.extend(stream_map_args)
+            cmd.extend(["-map_metadata", "0", "-map_chapters", "0"])
 
-            # Map selected audio streams in requested order and apply edited metadata.
-            audio_out_pos = 0
+            # Apply metadata to the compacted output stream indexes.
+            out_audio_pos = 0
             for pos in aud_order:
                 if pos in sel_aud:
                     track = aud_tracks[pos]
-                    in_idx, stream_ref = aud_input_map.get(pos, (0, str(track["index"])))
-                    cmd.extend(["-map", f"{in_idx}:{stream_ref}"])
                     if track.get("metadata_changed"):
-                        cmd.extend([f"-metadata:s:a:{audio_out_pos}", f"language={track.get('full_lang') or 'und'}"])
-                        cmd.extend([f"-metadata:s:a:{audio_out_pos}", f"title={track.get('title', '')}"])
-                    audio_out_pos += 1
+                        cmd.extend([f"-metadata:s:a:{out_audio_pos}", f"language={track.get('full_lang') or 'und'}"])
+                        cmd.extend([f"-metadata:s:a:{out_audio_pos}", f"title={track.get('title', '')}"])
+                    out_audio_pos += 1
 
-            # Map selected subtitle streams in requested order and apply edited metadata.
-            subtitle_out_pos = 0
+            out_sub_pos = 0
             for pos in sub_order:
                 if pos in sel_sub:
                     track = sub_tracks[pos]
-                    in_idx, stream_ref = sub_input_map.get(pos, (0, str(track["index"])))
-                    cmd.extend(["-map", f"{in_idx}:{stream_ref}"])
                     if track.get("metadata_changed"):
-                        cmd.extend([f"-metadata:s:s:{subtitle_out_pos}", f"language={track.get('full_lang') or 'und'}"])
-                        cmd.extend([f"-metadata:s:s:{subtitle_out_pos}", f"title={track.get('title', '')}"])
-                    subtitle_out_pos += 1
-            if audio_out_pos == 0:
-                cmd.append("-an")
-            if subtitle_out_pos == 0:
-                cmd.append("-sn")
+                        cmd.extend([f"-metadata:s:s:{out_sub_pos}", f"language={track.get('full_lang') or 'und'}"])
+                        cmd.extend([f"-metadata:s:s:{out_sub_pos}", f"title={track.get('title', '')}"])
+                    out_sub_pos += 1
 
 
             if any(pos in sel_aud and aud_tracks[pos].get("disposition_changed") for pos in range(len(aud_tracks))):
@@ -1221,15 +1228,43 @@ async def proceed_track_manager(listener, dl_path, gid):
                 listener.subproc = None
             err = "\n".join(progress_obj.stderr_tail[-20:]).strip()
             try:
-                if code == 0 and await aiopath.exists(out_path):
-                    await move(out_path, fp)
-                    LOGGER.info(f"Track Manager successfully updated tracks for {fp}")
-                else:
-                    LOGGER.error(f"Track Manager FFmpeg error for {fp} (exit={code}): {err}")
+                if code != 0 or not await aiopath.exists(out_path):
+                    detail = err[-1200:] if err else f"FFmpeg exited with code {code}"
+                    LOGGER.error(f"Track Manager FFmpeg error for {fp} (exit={code}): {detail}")
+                    remux_failures.append(f"{ospath.basename(fp)}: FFmpeg remux failed")
                     if await aiopath.exists(out_path):
                         await remove(out_path)
+                    continue
+
+                # Never replace the source unless the produced file exactly
+                # matches the selected audio/subtitle counts and keeps video.
+                output_streams = await ffmpeg.get_streams(out_path)
+                actual_video = sum(1 for stream in output_streams if stream.get("codec_type") == "video")
+                actual_audio = sum(1 for stream in output_streams if stream.get("codec_type") == "audio")
+                actual_subs = sum(1 for stream in output_streams if stream.get("codec_type") == "subtitle")
+                expected_audio, expected_subs = selected_track_counts(
+                    aud_order, sel_aud, aud_tracks, sub_order, sel_sub, sub_tracks
+                )
+                expected_video = int(f.get("video_stream_count", 0) or 0)
+                if (actual_audio != expected_audio or actual_subs != expected_subs
+                        or actual_video != expected_video):
+                    detail = (
+                        f"stream verification failed: video {actual_video}/{expected_video}, "
+                        f"audio {actual_audio}/{expected_audio}, subtitles {actual_subs}/{expected_subs}"
+                    )
+                    LOGGER.error(f"Track Manager rejected output for {fp}: {detail}")
+                    remux_failures.append(f"{ospath.basename(fp)}: selected-track verification failed")
+                    await remove(out_path)
+                    continue
+
+                await move(out_path, fp)
+                LOGGER.info(
+                    f"Track Manager updated {fp}: video={actual_video}, "
+                    f"audio={actual_audio}, subtitles={actual_subs}"
+                )
             except Exception as e:
-                LOGGER.error(f"Track Manager could not commit remux output for {fp}: {e}", exc_info=True)
+                LOGGER.error(f"Track Manager could not validate/commit remux output for {fp}: {e}", exc_info=True)
+                remux_failures.append(f"{ospath.basename(fp)}: {type(e).__name__}")
                 with suppress(Exception):
                     if await aiopath.exists(out_path):
                         await remove(out_path)
@@ -1244,5 +1279,14 @@ async def proceed_track_manager(listener, dl_path, gid):
                     else:
                         task_dict.pop(mid, None)
         _cleanup_tm_sync_files(mid)
+
+    if remux_failures:
+        summary = "\n".join(f"• {escape(item)}" for item in remux_failures[:8])
+        with suppress(Exception):
+            await send_message(
+                listener.message,
+                "<b>Track Manager could not apply some changes.</b>\n"
+                "The original files were kept for those items.\n" + summary,
+            )
 
     return dl_path

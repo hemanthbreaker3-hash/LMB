@@ -4,7 +4,7 @@ from ast import literal_eval
 from asyncio import Event, wait_for, wrap_future, gather
 from functools import partial
 from html import escape
-from pyrogram.filters import regex, user
+from pyrogram.filters import regex, user, text, create
 from pyrogram.handlers import CallbackQueryHandler
 from pyrogram.types import CallbackQuery
 from time import time
@@ -29,7 +29,6 @@ async def deleteMessage(message):
     return await delete_message(message)
 from bot.helper.video_utils import executor as exc
 from pyrogram.handlers import MessageHandler
-from pyrogram.filters import text
 
 
 class ExtraSelect:
@@ -45,15 +44,44 @@ class ExtraSelect:
 
     @new_thread
     async def _event_handler(self):
+        """Listen only to the task owner or its assigned operator.
+
+        The main video-tool selector already permits an assigned operator.
+        Keeping this secondary stream selector owner-only made the workflow
+        appear to stall when an operator started/configured a task for a user.
+        Scope text replies to the task chat (or the owner's private chat) so
+        unrelated conversations cannot satisfy an active prompt.
+        """
         pfunc = partial(cb_extra, obj=self)
+        allowed_ids = {
+            uid for uid in (
+                getattr(self._listener, 'user_id', None),
+                getattr(self._listener, '_operator_id', None),
+            ) if uid is not None
+        }
         handler = self._listener.client.add_handler(
-            CallbackQueryHandler(pfunc, filters=regex('^extra') & user(self._listener.user_id)),
-            group=-1
+            CallbackQueryHandler(pfunc, filters=regex(r'^extra') & user(list(allowed_ids))),
+            group=-1,
         )
 
+        async def _extra_message_filter(_, __, message):
+            sender = message.from_user or message.sender_chat
+            if not sender or sender.id not in allowed_ids:
+                return False
+            allowed_chats = {
+                getattr(getattr(self._listener, 'message', None), 'chat', None).id
+                if getattr(getattr(self._listener, 'message', None), 'chat', None)
+                else None,
+                getattr(self._listener, 'user_id', None),
+            }
+            return message.chat.id in allowed_chats
+
         msg_handler = self._listener.client.add_handler(
-            MessageHandler(partial(extra_message_handler, obj=self), filters=text & user(self._listener.user_id)),
-            group=-2
+            MessageHandler(
+                partial(extra_message_handler, obj=self),
+                filters=text & create(_extra_message_filter),
+            ),
+            group=-2,
         )
 
         try:
