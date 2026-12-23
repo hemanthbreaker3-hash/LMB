@@ -34,12 +34,16 @@ fi
 chmod 600 "$APP_DIR/config.py"
 mkdir -p "$APP_DIR/accounts" "$APP_DIR/downloads"
 
-# Skip rebuild if image already exists (set FORCE_BUILD=1 to force rebuild).
-if [[ "${FORCE_BUILD:-0}" == "1" ]] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  echo "Building $IMAGE ..."
-  docker build -t "$IMAGE" "$APP_DIR"
+# Always rebuild so updated bot/ code is applied (cached layers keep it fast).
+# Set SKIP_BUILD=1 to skip rebuild, or REBUILD_NO_CACHE=1 for a full clean build.
+if [[ "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
+  echo "Building $IMAGE (--no-cache)..."
+  docker build --no-cache -t "$IMAGE" "$APP_DIR"
+elif [[ "${SKIP_BUILD:-0}" == "1" ]] && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "SKIP_BUILD=1 set — reusing existing $IMAGE (code changes will NOT be applied)."
 else
-  echo "Image $IMAGE already exists — skipping build (use FORCE_BUILD=1 to rebuild)."
+  echo "Building $IMAGE (cached layers reused)..."
+  docker build -t "$IMAGE" "$APP_DIR"
 fi
 
 # Replace only this named container. Other bots/containers are untouched.

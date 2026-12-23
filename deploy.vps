@@ -349,42 +349,34 @@ PY
 
 info "Validating Docker Compose configuration (project=${COMPOSE_PROJECT_NAME})..."
 "${COMPOSE[@]}" config --quiet || die "Compose configuration is invalid. Check .env and docker-compose.yml."
-# Skip rebuild if images already exist (fast redeploy).
-# Force a rebuild only when explicitly requested: FORCE_BUILD=1 ./deploy.vps (or REBUILD_NO_CACHE=1).
-NEED_BUILD="0"
-if [[ "${FORCE_BUILD:-0}" == "1" || "${REBUILD:-0}" == "1" || "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
-  NEED_BUILD="1"
-else
-  LMB_IMG_ID="$("${COMPOSE[@]}" images -q lmb 2>/dev/null | head -n 1 || true)"
-  TUNNEL_IMG_ID="$("${COMPOSE[@]}" images -q tunnel 2>/dev/null | head -n 1 || true)"
-  if [[ -z "$LMB_IMG_ID" ]]; then
-    LMB_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}-lmb" 2>/dev/null | head -n 1 || true)"
-  fi
-  if [[ -z "$LMB_IMG_ID" ]]; then
-    LMB_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}_lmb" 2>/dev/null | head -n 1 || true)"
-  fi
-  if [[ -z "$TUNNEL_IMG_ID" ]]; then
-    TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}-tunnel" 2>/dev/null | head -n 1 || true)"
-  fi
-  if [[ -z "$TUNNEL_IMG_ID" ]]; then
-    TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}_tunnel" 2>/dev/null | head -n 1 || true)"
-  fi
-  if [[ -z "$LMB_IMG_ID" || -z "$TUNNEL_IMG_ID" ]]; then
-    NEED_BUILD="1"
-  fi
+# Always rebuild the lmb image on redeploy so updated bot/ code is applied.
+# Heavy apt/pip layers stay cached so code-only rebuilds finish in seconds.
+# Opt out explicitly with SKIP_BUILD=1 ./deploy.vps, or do a clean build with REBUILD_NO_CACHE=1.
+TUNNEL_IMG_ID="$("${COMPOSE[@]}" images -q tunnel 2>/dev/null | head -n 1 || true)"
+if [[ -z "$TUNNEL_IMG_ID" ]]; then
+  TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}-tunnel" 2>/dev/null | head -n 1 || true)"
+fi
+if [[ -z "$TUNNEL_IMG_ID" ]]; then
+  TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}_tunnel" 2>/dev/null | head -n 1 || true)"
 fi
 
 UP_BUILD_FLAG=(--no-build)
-if [[ "$NEED_BUILD" == "1" ]]; then
-  if [[ "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
-    info "Building Docker images (--no-cache requested)..."
-    "${COMPOSE[@]}" build --no-cache
-  else
-    info "Building Docker images (first deploy or FORCE_BUILD=1)..."
-    "${COMPOSE[@]}" build
+if [[ "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
+  info "Building all Docker images with --no-cache..."
+  "${COMPOSE[@]}" build --no-cache
+elif [[ "${SKIP_BUILD:-0}" == "1" ]]; then
+  warn "SKIP_BUILD=1 set — skipping Docker rebuild; code changes in bot/ will NOT be applied."
+  if [[ -z "$TUNNEL_IMG_ID" ]]; then
+    info "Building missing tunnel image..."
+    "${COMPOSE[@]}" build tunnel
   fi
 else
-  info "Docker images already exist — skipping build (no rebuild). Use FORCE_BUILD=1 ./deploy.vps only if Dockerfile/requirements changed."
+  info "Rebuilding lmb image (cached layers reused so code updates are fast and always applied)..."
+  "${COMPOSE[@]}" build lmb
+  if [[ -z "$TUNNEL_IMG_ID" || "${FORCE_BUILD:-0}" == "1" || "${REBUILD:-0}" == "1" ]]; then
+    info "Building tunnel image..."
+    "${COMPOSE[@]}" build tunnel
+  fi
 fi
 # Start NZBHydra2 sidecar and auto-configure HYDRA_IP / HYDRA_API_KEY if not already set.
 "${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate nzbhydra2 2>/dev/null || true
@@ -490,6 +482,10 @@ for _ in $(seq 1 58); do
   fi
   if "${COMPOSE[@]}" logs --tail=150 lmb 2>/dev/null | grep -qE "LMB Client\(s\) & Services Started|WZ Client\(s\) & Services Started|Bot Started"; then
     info "LMB container and bot are online (project=${COMPOSE_PROJECT_NAME}, port=${PORT_VALUE})."
+    "${COMPOSE[@]}" exec -T lmb sh -c '
+      PY="$(command -v /wzvenv/bin/python || command -v python3)"
+      "$PY" -c "import inspect; from bot.helper.telegram_helper.bot_commands import BotCommands; print("[VERIFY] BotCommands.all_names:", hasattr(BotCommands, "all_names"), "| CMD_SUFFIX:", repr(__import__("bot.core.config_manager", fromlist=["Config"]).Config.CMD_SUFFIX))" 2>/dev/null || true
+    ' || true
     "${COMPOSE[@]}" ps
     info "Recent bot logs:"
     "${COMPOSE[@]}" logs --tail=20 lmb || true
