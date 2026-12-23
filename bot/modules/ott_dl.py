@@ -214,6 +214,14 @@ async def _run_ott_search_ui(message, query: str, platforms: list[str], user_id:
 
 @new_task
 async def ott_search_command(client, message):
+    try:
+        await _ott_search_command_impl(client, message)
+    except Exception as exc:
+        LOGGER.exception("OTT search command failed")
+        await send_message(message, f"⚠️ OTT search error: <code>{escape(str(exc)[:300])}</code>")
+
+
+async def _ott_search_command_impl(client, message):
     _cleanup_sessions()
     parts = (message.text or "").split(maxsplit=1)
     query = parts[1].strip() if len(parts) > 1 else ""
@@ -231,6 +239,14 @@ async def ott_search_command(client, message):
 
 @new_task
 async def fetch_command(client, message):
+    try:
+        await _fetch_command_impl(client, message)
+    except Exception as exc:
+        LOGGER.exception("Fetch command failed")
+        await send_message(message, f"⚠️ Fetch error: <code>{escape(str(exc)[:300])}</code>")
+
+
+async def _fetch_command_impl(client, message):
     _cleanup_sessions()
     parts = (message.text or "").split(maxsplit=1)
     query = parts[1].strip() if len(parts) > 1 else ""
@@ -466,8 +482,14 @@ class OttDownloader(TaskListener):
         self.multi_tag = multi_tag
         self.options = options
 
-    @new_task
     async def new_event(self):
+        try:
+            await self._run_event()
+        except Exception as exc:
+            LOGGER.exception("OTT command failed")
+            await send_message(self.message, f"⚠️ OTT command error: <code>{escape(str(exc)[:300])}</code>")
+
+    async def _run_event(self):
         _cleanup_sessions()
         raw_text = (self.message.text or "").strip()
         text = raw_text.split("\n")

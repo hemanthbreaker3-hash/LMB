@@ -369,18 +369,27 @@ async def add_handlers():
     TgClient.bot.add_handler(
         CallbackQueryHandler(crunchy_callback, filters=regex("^cr "))
     )
+    def _with_base(attr_name, static_key):
+        cur = getattr(BotCommands, attr_name, [])
+        base = BotCommands._static_commands.get(static_key, [])
+        out = []
+        for item in (cur if isinstance(cur, list) else [cur]) + (base if isinstance(base, list) else [base]):
+            if item and item not in out:
+                out.append(item)
+        return out
+
     TgClient.bot.add_handler(
         MessageHandler(
             ott_mirror,
-            filters=command(BotCommands.OttCommand, case_sensitive=False)
-            & CustomFilters.authorized,
+            filters=command(_with_base("OttCommand", "Ott"), case_sensitive=False)
+            & CustomFilters.authorized_uset,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             ott_leech,
-            filters=command(BotCommands.OttLeechCommand, case_sensitive=False)
-            & CustomFilters.authorized,
+            filters=command(_with_base("OttLeechCommand", "OttLeech"), case_sensitive=False)
+            & CustomFilters.authorized_uset,
         )
     )
     TgClient.bot.add_handler(
@@ -389,15 +398,15 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             ott_search_command,
-            filters=command(BotCommands.OttSearchCommand, case_sensitive=False)
-            & CustomFilters.authorized,
+            filters=command(_with_base("OttSearchCommand", "OttSearch"), case_sensitive=False)
+            & CustomFilters.authorized_uset,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             fetch_command,
-            filters=command(BotCommands.FetchCommand, case_sensitive=False)
-            & CustomFilters.authorized,
+            filters=command(_with_base("FetchCommand", "Fetch"), case_sensitive=False)
+            & CustomFilters.authorized_uset,
         )
     )
     TgClient.bot.add_handler(
