@@ -29,6 +29,7 @@ OTT_LABELS = {
     "primevideo": "Prime Video",
     "mxplayer": "MX Player OTT",
     "vootkids": "Voot Kids",
+    "netflix": "Netflix",
 }
 
 OTT_HEADERS = {

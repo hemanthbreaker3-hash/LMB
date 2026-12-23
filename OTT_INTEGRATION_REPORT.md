@@ -20,3 +20,21 @@ The add-on's Widevine licence-key extraction and DRM decryption workflow is inte
 
 ## Important
 The new search helper is included as a standalone module, but no `/otts` command is registered in this package. Existing `/ott` and `/ottl` functionality remains the integrated, registered OTT workflow.
+
+## OTT catalogue search update
+
+- `/ott <query>` and `/ottl <query>` search the configured OTT catalogues.
+- Provider aliases search the selected catalogue: `/jiohotstar`, `/hotstar`, `/prime`, `/primevideo`, `/mx`, `/mxplayer`, `/voot`, and `/vootkids`.
+- JioHotstar and MX Player use their public catalogue search endpoints when available.
+- Prime Video and Voot Kids provide official provider-search links because a stable public catalogue API is not configured.
+- Search results are catalogue links only. Open a result and submit its provider title URL to `/ott` or `/ottl` to start a download/leech task.
+- This update does not add DRM circumvention or licence-key extraction.
+
+# OTT integration update
+
+- Added `/netflix <query>` as a catalogue-search command.
+- Added Netflix to `/ott <query>` and `/ottl <query>` aggregate catalogue search.
+- Added `/netflixleech <query>` as a search-only alias; it does not download Netflix content.
+- Netflix search opens Netflix's official search page. Authentication/availability is controlled by Netflix.
+- Netflix URLs are intentionally not accepted by the OTT downloader. No DRM, licence-key, or protected-stream extraction is implemented.
+- Existing supported OTT downloader routes remain unchanged.

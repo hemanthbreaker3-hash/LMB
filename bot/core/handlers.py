@@ -387,6 +387,16 @@ async def add_handlers():
     )
     TgClient.bot.add_handler(
         MessageHandler(
+            fetch_command,
+            filters=command(BotCommands.FetchCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        CallbackQueryHandler(fetch_callback, filters=regex("^fetch "))
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
             socialdl,
             filters=command(BotCommands.SocialdlCommand, case_sensitive=False)
             & CustomFilters.authorized,

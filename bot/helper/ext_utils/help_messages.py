@@ -547,9 +547,9 @@ def get_help_string():
         elif key == "CrunchyrollLeech":
             help_lines.append(f"<b>{cmd_str}</b>: Search or leech Crunchyroll anime to Telegram.")
         elif key == "Ott":
-            help_lines.append(f"<b>{cmd_str}</b>: Mirror JioHotstar, Prime Video, MX Player OTT, or Voot Kids.")
+            help_lines.append(f"<b>{cmd_str}</b>: Mirror JioHotstar, Prime Video, MX Player OTT, or Voot Kids. Netflix is search-only.")
         elif key == "OttLeech":
-            help_lines.append(f"<b>{cmd_str}</b>: Leech JioHotstar, Prime Video, MX Player OTT, or Voot Kids to Telegram.")
+            help_lines.append(f"<b>{cmd_str}</b>: Leech supported OTT sources to Telegram. Netflix is search-only.")
         elif key == "SetWvd":
             help_lines.append(f"<b>{cmd_str}</b>: Upload a Widevine .wvd device file (jiohotstar/vootkids/crunchyroll/generic).")
         elif key == "Clone":
@@ -736,3 +736,5 @@ GDL_HELP_DICT = {
     "main": gdl_main,
     "Options": gdl_opt,
 }
+
+# OTT catalogue availability: /fetch <title>\n

@@ -80,7 +80,7 @@ def _build_help_category(cat: str):
             "<b>📺 Crunchyroll, OTT &amp; Anime Commands</b>\n\n"
             f"• <b>{_fmt_cmd('CrunchyrollCommand', '/cr')}</b> — Search or mirror Crunchyroll anime\n"
             f"• <b>{_fmt_cmd('CrunchyrollLeechCommand', '/crl')}</b> — Search or leech Crunchyroll anime\n"
-            f"• <b>{_fmt_cmd('OttCommand', '/ott')}</b> / <b>{_fmt_cmd('OttLeechCommand', '/ottl')}</b> — JioHotstar, Prime Video, MX Player, Voot Kids\n"
+            f"• <b>{_fmt_cmd('OttCommand', '/ott')}</b> / <b>{_fmt_cmd('OttLeechCommand', '/ottl')}</b> — JioHotstar, Prime Video, MX Player, Voot Kids; Netflix catalogue search\n"
             f"• <b>{_fmt_cmd('TmvCommand', '/tmv')}</b> / <b>{_fmt_cmd('TstatusCommand', '/tstatus')}</b> — TamilMV search &amp; monitor\n"
             f"• <b>{_fmt_cmd('AniListCommand', '/anilist')}</b> — Search anime details on AniList\n"
             f"• <b>{_fmt_cmd('IMDBCommand', '/imdb')}</b> — Search movies &amp; TV shows on IMDb\n"
