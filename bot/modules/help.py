@@ -32,7 +32,7 @@ def _build_help_home():
     text = (
         "<b>🚀 LMB Command &amp; Feature Center</b>\n\n"
         "<i>Select a category below to explore commands, flags, video tools, and settings.</i>\n\n"
-        "<blockquote>💡 Tip: Run any command (like <code>/m</code>, <code>/l</code>, <code>/yt</code>, <code>/cr</code>, <code>/ott</code>, <code>/fetch</code>) "
+        f"<blockquote>💡 Tip: Run any command (like <code>{_fmt_cmd('MirrorCommand', '/m', 1)}</code>, <code>{_fmt_cmd('LeechCommand', '/l', 1)}</code>, <code>{_fmt_cmd('YtdlCommand', '/y', 1)}</code>, <code>{_fmt_cmd('CrunchyrollCommand', '/cr', 1)}</code>, <code>{_fmt_cmd('OttCommand', '/ott', 1)}</code>, <code>{_fmt_cmd('FetchCommand', '/fetch', 1)}</code>) "
         "without arguments to open its interactive guide.</blockquote>"
     )
     buttons = ButtonMaker()
@@ -77,12 +77,14 @@ def _build_help_category(cat: str, page: int = 0):
             "• <code>-ss [n]</code> Screenshots · <code>-sv [len:clip]</code> Sample Video · <code>-ca</code>/<code>-cv</code> Convert · <code>-meta</code> Metadata · <code>-hls</code> HLS→MP4"
         )
     elif cat == "ott":
+        from ..core.config_manager import Config
+        _sfx = str(getattr(Config, "CMD_SUFFIX", "") or "").strip()
         text = (
             "<b>📺 Crunchyroll, OTT, Search &amp; Artwork Commands</b>\n\n"
             f"• <b>{_fmt_cmd('FetchCommand', '/fetch')}</b> [title] — Browse OTT availability &amp; fetch posters/backdrops\n"
             f"• <b>{_fmt_cmd('OttSearchCommand', '/otts')}</b> [title] — Search JioHotstar, Prime Video, MX Player, Voot Kids &amp; Netflix\n"
             f"• <b>{_fmt_cmd('OttCommand', '/ott', 1)}</b> / <b>{_fmt_cmd('OttLeechCommand', '/ottl', 2)}</b> [url/query] — Search or download OTT streams\n"
-            "  └ Provider aliases: <code>/jiohotstar</code>, <code>/prime</code>, <code>/mxplayer</code>, <code>/vootkids</code>, <code>/netflix</code> (plus <code>*leech</code>)\n"
+            f"  └ Provider aliases: <code>/jiohotstar{_sfx}</code>, <code>/prime{_sfx}</code>, <code>/mxplayer{_sfx}</code>, <code>/vootkids{_sfx}</code>, <code>/netflix{_sfx}</code> (plus <code>*leech{_sfx}</code>)\n"
             f"• <b>{_fmt_cmd('CrunchyrollCommand', '/cr')}</b> / <b>{_fmt_cmd('CrunchyrollLeechCommand', '/crl')}</b> — Search or download Crunchyroll anime\n"
             f"• <b>{_fmt_cmd('TmvCommand', '/tmv')}</b> / <b>{_fmt_cmd('TstatusCommand', '/tstatus')}</b> — TamilMV search &amp; monitor\n"
             f"• <b>{_fmt_cmd('AniListCommand', '/anilist')}</b> / <b>{_fmt_cmd('IMDBCommand', '/imdb')}</b> — Anime, Movie &amp; TV info\n"

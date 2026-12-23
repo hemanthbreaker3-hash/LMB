@@ -107,7 +107,8 @@ async def fsub_input(_, message):
     if uid not in _PENDING or not _admin(uid):
         raise ContinuePropagation
     raw = (message.text or "").strip()
-    if raw.lower().split("@", 1)[0] == "/cancel":
+    _cancel_sfx = str(Config.CMD_SUFFIX or "").strip().lower()
+    if raw.lower().split("@", 1)[0] in {"/cancel", f"/cancel{_cancel_sfx}"}:
         _PENDING.pop(uid, None)
         return await message.reply_text("❎ Force-sub setup cancelled.")
     if not raw or raw.startswith("/"):
@@ -260,9 +261,8 @@ def register_fsub_handlers(bot):
     bot.add_handler(MessageHandler(fsub_guard, create(lambda _, __, u: bool(getattr(u, 'id', None) and hasattr(u, 'chat')))), group=-3)
     bot.add_handler(CallbackQueryHandler(fsub_guard, regex(r"^(?!fsub:check$).+")), group=-3)
     bot.add_handler(CallbackQueryHandler(fsub_check_callback, regex(r"^fsub:check$")))
-    raw_suffix = str(Config.CMD_SUFFIX or "").strip()
-    names = {"fsub", f"fsub{raw_suffix}"} if raw_suffix else {"fsub"}
-    alts = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-    bot.add_handler(MessageHandler(fsub_command, regex(rf"^/(?:{alts})(?:@[A-Za-z0-9_]+)?(?:\s|$)", re.IGNORECASE)))
+    from ..helper.telegram_helper.bot_commands import BotCommands
+    from pyrogram.filters import command
+    bot.add_handler(MessageHandler(fsub_command, command(BotCommands.FsubCommand, case_sensitive=False)))
     bot.add_handler(CallbackQueryHandler(fsub_callback, regex(r"^fsub:(?:menu|add|del:\d+|rep:\d+)$")))
     bot.add_handler(MessageHandler(fsub_input, create(lambda _, __, m: bool(getattr(getattr(m, 'from_user', None), 'id', None) in _PENDING and getattr(m, 'text', None)))))

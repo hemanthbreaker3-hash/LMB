@@ -729,24 +729,21 @@ async def _runtime_reload():
     except Exception as e:
         LOGGER.error(f"Reload failed for bot.core.handlers: {e}")
 
-    try:
-        before = {g: len(hs) for g, hs in TgClient.bot.dispatcher.handlers.items()}
-    except Exception:
-        before = {}
+    from bot.core.handlers import add_handlers, get_dispatcher_groups
+
+    _groups = get_dispatcher_groups(TgClient.bot)
+    before = {g: len(hs) for g, hs in _groups.items()}
 
     try:
-        from bot.core.handlers import add_handlers
-
         await add_handlers()
     except Exception as e:
         LOGGER.error(f"Handler re-registration failed: {e}")
         return
 
+    _groups = get_dispatcher_groups(TgClient.bot)
     for group, old_count in before.items():
-        if group in TgClient.bot.dispatcher.handlers:
-            TgClient.bot.dispatcher.handlers[group] = TgClient.bot.dispatcher.handlers[
-                group
-            ][old_count:]
+        if group in _groups:
+            _groups[group] = _groups[group][old_count:]
 
     # Re-attach restart_sessions_confirm so /restartses buttons keep working after soft reload.
     try:

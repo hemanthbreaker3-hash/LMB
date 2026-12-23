@@ -512,11 +512,12 @@ class OttDownloader(TaskListener):
             otts_cmd = _primary_cmd("OttSearchCommand", "otts")
             fetch_cmd = _primary_cmd("FetchCommand", "fetch")
             cookie_cmd = _primary_cmd("CookieSettingsCommand", "cookiesettings")
+            _sfx = str(getattr(Config, "CMD_SUFFIX", "") or "").strip()
             usage = (
                 "<b>📺 OTT Downloader, Search &amp; Artwork</b>\n"
                 "<i>JioHotstar • Prime Video • MX Player • Voot Kids • Netflix (search/fetch)</i>\n\n"
                 f"<b>🔎 Search:</b> <code>/{otts_cmd} title</code>, <code>/{ott_cmd} title</code>, or <code>/{ottl_cmd} title</code>\n"
-                "Provider aliases: <code>/jiohotstar</code>, <code>/prime</code>, <code>/mxplayer</code>, <code>/vootkids</code>, <code>/netflix</code>\n\n"
+                f"Provider aliases: <code>/jiohotstar{_sfx}</code>, <code>/prime{_sfx}</code>, <code>/mxplayer{_sfx}</code>, <code>/vootkids{_sfx}</code>, <code>/netflix{_sfx}</code>\n\n"
                 f"<b>🖼 Posters &amp; Backdrops:</b> <code>/{fetch_cmd} title</code>\n\n"
                 f"<b>⬇️ Download:</b> <code>/{ott_cmd} &lt;url&gt;</code> or <code>/{ottl_cmd} &lt;url&gt;</code>\n"
                 "• <code>-q 1080|720|480|best</code> — Set quality\n"

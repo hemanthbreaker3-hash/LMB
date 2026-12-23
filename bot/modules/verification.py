@@ -559,7 +559,7 @@ async def verification_guard(_, update):
             base_name = command_name[:-len(suffix)]
         else:
             base_name = command_name
-        if base_name in {"start", "cancelall", "call", "status", "s", "statusall", "help", "h", "verify", "usersettings", "usettings", "settings", "usetting", "us"}:
+        if base_name in {"start", "cancelall", "call", "status", "s", "statusall", "help", "h", "verify", "usersettings", "usettings", "settings", "usetting", "us", "fetch", "ottfetch", "otts", "ottsearch"}:
             raise ContinuePropagation
         if base_name not in task_commands:
             raise ContinuePropagation

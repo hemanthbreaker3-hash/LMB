@@ -768,8 +768,9 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             auto_task_handler,
-            filters=CustomFilters.authorized,
-        )
+            filters=CustomFilters.authorized & ~regex(r"^/"),
+        ),
+        group=10,
     )
     TgClient.bot.add_handler(
         CallbackQueryHandler(reqff_callback, filters=regex("^reqff"))
@@ -857,21 +858,29 @@ async def register_bot_commands():
         LOGGER.warning(f"Failed to register bot commands: {e}")
 
 
+def get_dispatcher_groups(bot):
+    disp = getattr(bot, "dispatcher", None)
+    if disp is None:
+        return {}
+    groups = getattr(disp, "groups", None)
+    if isinstance(groups, dict):
+        return groups
+    handlers = getattr(disp, "handlers", None)
+    return handlers if isinstance(handlers, dict) else {}
+
+
 async def reload_handlers():
     """Re-register all bot handlers and BotFather commands after CMD_SUFFIX changes."""
     if TgClient.bot is None:
         return
     BotCommands.refresh_commands()
-    try:
-        before = {g: len(hs) for g, hs in TgClient.bot.dispatcher.handlers.items()}
-    except Exception:
-        before = {}
+    groups = get_dispatcher_groups(TgClient.bot)
+    before = {g: len(hs) for g, hs in groups.items()}
     await add_handlers()
+    groups = get_dispatcher_groups(TgClient.bot)
     for group, old_count in before.items():
-        if group in TgClient.bot.dispatcher.handlers:
-            TgClient.bot.dispatcher.handlers[group] = TgClient.bot.dispatcher.handlers[
-                group
-            ][old_count:]
+        if group in groups:
+            groups[group] = groups[group][old_count:]
     try:
         from ..core.plugin_manager import get_plugin_manager
         from ..modules.plugin_manager import register_plugin_commands

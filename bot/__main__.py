@@ -221,16 +221,14 @@ async def restart_sessions_confirm(_, query):
         await delete_message(message)
         try:
             await TgClient.reload()
-            try:
-                before = {g: len(hs) for g, hs in TgClient.bot.dispatcher.handlers.items()}
-            except Exception:
-                before = {}
+            from .core.handlers import get_dispatcher_groups
+            _groups = get_dispatcher_groups(TgClient.bot)
+            before = {g: len(hs) for g, hs in _groups.items()}
             await add_handlers()
+            _groups = get_dispatcher_groups(TgClient.bot)
             for group, old_count in before.items():
-                if group in TgClient.bot.dispatcher.handlers:
-                    TgClient.bot.dispatcher.handlers[group] = TgClient.bot.dispatcher.handlers[
-                        group
-                    ][old_count:]
+                if group in _groups:
+                    _groups[group] = _groups[group][old_count:]
             TgClient.bot.add_handler(
                 CallbackQueryHandler(
                     restart_sessions_confirm,

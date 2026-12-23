@@ -171,14 +171,9 @@ async def api_input(_, message):
     await message.reply_text("✅ API saved permanently.\n<code>"+value+"</code>", reply_markup=_menu(uid), disable_web_page_preview=True)
 
 def register_api_handlers(bot):
-    # The project's CMD_SUFFIX is appended to every command (e.g. CMD_SUFFIX="h"
-    # means /apih). Support the configured command and the unsuffixed alias.
-    # Telegram's bot mention follows the command: /apih@BotUsername.
-    suffix = str(getattr(Config, "CMD_SUFFIX", "") or "")
-    names = {"api", f"api{suffix}"}
-    alternatives = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-    api_filter = filters.regex(rf"(?i)^/(?:{alternatives})(?:@[A-Za-z0-9_]+)?(?:\s|$)")
-    bot.add_handler(MessageHandler(api_command, api_filter), group=-1)
+    from ..helper.telegram_helper.bot_commands import BotCommands
+    api_filter = filters.command(BotCommands.ApiCommand, case_sensitive=False)
+    bot.add_handler(MessageHandler(api_command, api_filter), group=0)
     bot.add_handler(CallbackQueryHandler(api_callback, filters.regex(r"^api:(?:add|replace|delete|global):")))
     bot.add_handler(CallbackQueryHandler(api_delete_index, filters.regex(r"^api:delidx:")))
     bot.add_handler(MessageHandler(api_input, filters.private & filters.text & ~api_filter), group=5)
