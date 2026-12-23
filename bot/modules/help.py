@@ -18,10 +18,11 @@ from ..helper.telegram_helper.message_utils import (
 )
 
 
-def _fmt_cmd(attr_name: str, fallback: str) -> str:
+def _fmt_cmd(attr_name: str, fallback: str, max_aliases: int = 0) -> str:
     val = getattr(BotCommands, attr_name, None)
     if isinstance(val, list) and val:
-        return " / ".join(f"/{c}" for c in val)
+        shown = val[:max_aliases] if max_aliases > 0 else val
+        return " / ".join(f"/{c}" for c in shown)
     if isinstance(val, str) and val:
         return f"/{val}"
     return fallback
@@ -31,8 +32,8 @@ def _build_help_home():
     text = (
         "<b>🚀 LMB Command &amp; Feature Center</b>\n\n"
         "<i>Select a category below to explore commands, flags, video tools, and settings.</i>\n\n"
-        "<blockquote>💡 Tip: Run any command (like <code>/m</code>, <code>/l</code>, <code>/yt</code>, <code>/cr</code>) "
-        "without arguments to open its interactive flag guide.</blockquote>"
+        "<blockquote>💡 Tip: Run any command (like <code>/m</code>, <code>/l</code>, <code>/yt</code>, <code>/cr</code>, <code>/ott</code>, <code>/fetch</code>) "
+        "without arguments to open its interactive guide.</blockquote>"
     )
     buttons = ButtonMaker()
     buttons.data_button("📥 Mirror & Leech", "help cat mirror")
@@ -40,12 +41,12 @@ def _build_help_home():
     buttons.data_button("📺 OTT & Anime", "help cat ott")
     buttons.data_button("🛠 Utilities & Media", "help cat utils")
     buttons.data_button("⚙️ Settings & Admin", "help cat admin")
-    buttons.data_button("📋 All Commands", "help cat all")
+    buttons.data_button("📋 All Commands", "help cat all 0")
     buttons.data_button("❌ Close", "help close", "footer")
     return text, buttons.build_menu(2)
 
 
-def _build_help_category(cat: str):
+def _build_help_category(cat: str, page: int = 0):
     buttons = ButtonMaker()
     if cat == "mirror":
         text = (
@@ -54,10 +55,10 @@ def _build_help_category(cat: str):
             f"• <b>{_fmt_cmd('LeechCommand', '/l')}</b> — Leech link/file to Telegram\n"
             f"• <b>{_fmt_cmd('QbMirrorCommand', '/qm')}</b> / <b>{_fmt_cmd('QbLeechCommand', '/ql')}</b> — qBittorrent Mirror/Leech\n"
             f"• <b>{_fmt_cmd('YtdlCommand', '/y')}</b> / <b>{_fmt_cmd('YtdlLeechCommand', '/yl')}</b> — yt-dlp Mirror/Leech\n"
-            f"• <b>{_fmt_cmd('SocialdlCommand', '/sdl')}</b> / <b>{_fmt_cmd('SocialdlTelegramCommand', '/sdlt')}</b> — Social Media DL\n"
-            f"• <b>{_fmt_cmd('GallerydlCommand', '/gdl')}</b> / <b>{_fmt_cmd('GallerydlLeechCommand', '/gdll')}</b> — gallery-dl\n"
+            f"• <b>{_fmt_cmd('SocialdlCommand', '/sdl')}</b> / <b>{_fmt_cmd('SocialdlTelegramCommand', '/sdt')}</b> — Social Media DL\n"
+            f"• <b>{_fmt_cmd('GallerydlCommand', '/gdl')}</b> / <b>{_fmt_cmd('GallerydlLeechCommand', '/gdlleech')}</b> — gallery-dl\n"
             f"• <b>{_fmt_cmd('CloneCommand', '/clone')}</b> — Clone Drive/Rclone link\n"
-            f"• <b>{_fmt_cmd('UpHosterCommand', '/uh')}</b> — Upload to DDL hosters (GoFile, BuzzHeavier, etc.)\n\n"
+            f"• <b>{_fmt_cmd('UpHosterCommand', '/up')}</b> — Upload to DDL hosters (GoFile, BuzzHeavier, etc.)\n\n"
             "<b>⚡ Key Flags:</b>\n"
             "<code>-n</code>/<code>-name</code> Rename · <code>-z</code>/<code>-zip</code> Zip · <code>-e</code>/<code>-extract</code> Unzip · "
             "<code>-i N</code> Multi · <code>-b</code> Bulk · <code>-m</code>/<code>-sd</code> Same Folder · "
@@ -77,13 +78,14 @@ def _build_help_category(cat: str):
         )
     elif cat == "ott":
         text = (
-            "<b>📺 Crunchyroll, OTT &amp; Anime Commands</b>\n\n"
-            f"• <b>{_fmt_cmd('CrunchyrollCommand', '/cr')}</b> — Search or mirror Crunchyroll anime\n"
-            f"• <b>{_fmt_cmd('CrunchyrollLeechCommand', '/crl')}</b> — Search or leech Crunchyroll anime\n"
-            f"• <b>{_fmt_cmd('OttCommand', '/ott')}</b> / <b>{_fmt_cmd('OttLeechCommand', '/ottl')}</b> — JioHotstar, Prime Video, MX Player, Voot Kids; Netflix catalogue search\n"
+            "<b>📺 Crunchyroll, OTT, Search &amp; Artwork Commands</b>\n\n"
+            f"• <b>{_fmt_cmd('FetchCommand', '/fetch')}</b> [title] — Browse OTT availability &amp; fetch posters/backdrops\n"
+            f"• <b>{_fmt_cmd('OttSearchCommand', '/otts')}</b> [title] — Search JioHotstar, Prime Video, MX Player, Voot Kids &amp; Netflix\n"
+            f"• <b>{_fmt_cmd('OttCommand', '/ott', 1)}</b> / <b>{_fmt_cmd('OttLeechCommand', '/ottl', 2)}</b> [url/query] — Search or download OTT streams\n"
+            "  └ Provider aliases: <code>/jiohotstar</code>, <code>/prime</code>, <code>/mxplayer</code>, <code>/vootkids</code>, <code>/netflix</code> (plus <code>*leech</code>)\n"
+            f"• <b>{_fmt_cmd('CrunchyrollCommand', '/cr')}</b> / <b>{_fmt_cmd('CrunchyrollLeechCommand', '/crl')}</b> — Search or download Crunchyroll anime\n"
             f"• <b>{_fmt_cmd('TmvCommand', '/tmv')}</b> / <b>{_fmt_cmd('TstatusCommand', '/tstatus')}</b> — TamilMV search &amp; monitor\n"
-            f"• <b>{_fmt_cmd('AniListCommand', '/anilist')}</b> — Search anime details on AniList\n"
-            f"• <b>{_fmt_cmd('IMDBCommand', '/imdb')}</b> — Search movies &amp; TV shows on IMDb\n"
+            f"• <b>{_fmt_cmd('AniListCommand', '/anilist')}</b> / <b>{_fmt_cmd('IMDBCommand', '/imdb')}</b> — Anime, Movie &amp; TV info\n"
             f"• <b>{_fmt_cmd('SetWvdCommand', '/setwvd')}</b> — Upload Widevine <code>.wvd</code> CDM (SUDO)"
         )
     elif cat == "utils":
@@ -102,7 +104,7 @@ def _build_help_category(cat: str):
         text = (
             "<b>⚙️ Settings, Sessions &amp; Admin Commands</b>\n\n"
             f"• <b>{_fmt_cmd('UserSetCommand', '/usetting')}</b> — Personal settings (dump, thumb, merge, split, cookies)\n"
-            f"• <b>{_fmt_cmd('CookieSettingsCommand', '/cookiesettings')}</b> — Social-media cookie manager\n"
+            f"• <b>{_fmt_cmd('CookieSettingsCommand', '/cookiesettings')}</b> — Social &amp; OTT cookie manager\n"
             f"• <b>{_fmt_cmd('BotSetCommand', '/bsetting')}</b> — Global bot settings (SUDO)\n"
             f"• <b>{_fmt_cmd('GenSessionCommand', '/gensession')}</b> — Generate cbgram/Pyrogram session string (SUDO)\n"
             f"• <b>{_fmt_cmd('JoinCommand', '/join')}</b> — Join channel/group with user session\n"
@@ -121,12 +123,21 @@ def _build_help_category(cat: str):
             if ":" in clean and clean.startswith("/"):
                 command, description = clean.split(":", 1)
                 lines.append(f"• <b>{command.strip()}</b>:{description}")
-        text = "<b>📋 All LMB Commands</b>\n\n" + "\n".join(lines[:45])
-        if len(lines) > 45:
-            text += f"\n\n<i>…and {len(lines) - 45} more. Use category tabs for full details.</i>"
+        per_page = 30
+        total_pages = max(1, (len(lines) + per_page - 1) // per_page)
+        page = max(0, min(page, total_pages - 1))
+        chunk = lines[page * per_page : (page + 1) * per_page]
+        text = (
+            f"<b>📋 All LMB Commands ({page + 1}/{total_pages})</b>\n\n"
+            + "\n".join(chunk)
+        )
+        if page > 0:
+            buttons.data_button("‹ Prev", f"help cat all {page - 1}")
+        if page + 1 < total_pages:
+            buttons.data_button("Next ›", f"help cat all {page + 1}")
 
-    buttons.data_button("⬅️ Back", "help cat home")
-    buttons.data_button("❌ Close", "help close")
+    buttons.data_button("⬅️ Back", "help cat home", "footer")
+    buttons.data_button("❌ Close", "help close", "footer")
     return text, buttons.build_menu(2)
 
 
@@ -143,7 +154,13 @@ async def arg_usage(_, query):
         if data[2] == "home":
             text, markup = _build_help_home()
         else:
-            text, markup = _build_help_category(data[2])
+            page = 0
+            if len(data) >= 4:
+                try:
+                    page = max(0, int(data[3]))
+                except ValueError:
+                    page = 0
+            text, markup = _build_help_category(data[2], page=page)
         return await edit_message(message, text, markup)
     if len(data) < 4:
         return

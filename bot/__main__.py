@@ -93,6 +93,7 @@ async def main():
     # loader may restore the legacy 2 GB split size after premium migration.
     await load_configurations()
     await update_variables()
+    BotCommands.refresh_commands()
 
     await gather(
         update_qb_options(),

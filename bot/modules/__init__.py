@@ -72,7 +72,7 @@ from .users_settings import (
 from .ytdlp import ytdl, ytdl_leech
 from .gallery_dl import gallery_dl, gallery_dl_leech
 from .crunchyroll import crunchy_mirror, crunchy_leech, crunchy_callback
-from .ott_dl import ott_mirror, ott_leech, ott_callback, fetch_command, fetch_callback
+from .ott_dl import ott_mirror, ott_leech, ott_callback, ott_search_command, fetch_command, fetch_callback
 from .setwvd import set_wvd_handler
 from .nzb_search import hydra_search
 from .extra_tools import (
@@ -161,6 +161,7 @@ __all__ = [
     "ott_mirror",
     "ott_leech",
     "ott_callback",
+    "ott_search_command",
     "fetch_command",
     "fetch_callback",
     "set_wvd_handler",

@@ -172,13 +172,14 @@ def detect_ott_platform(url: str) -> str:
     u = str(url or "").strip()
     if not u:
         return ""
-    if re_match(r"https?://(?:www\.)?(?:jiohotstar\.com|hotstar\.com|jiocinema\.com)/", u):
+    low = u.lower()
+    if re_match(r"https?://(?:(?:www|m|app)\.)?(?:jiohotstar\.com|hotstar\.com|jiocinema\.com)/", low):
         return "jiohotstar"
-    if re_match(r"https?://(?:www\.)?(?:primevideo\.com|amazon\.(?:com|in|co\.uk)/gp/video)/", u):
+    if re_match(r"https?://(?:(?:www|m|app|watch)\.)?(?:primevideo\.com|amazon\.(?:com|in|co\.uk)/(?:gp/video|detail|dp))/", low):
         return "primevideo"
-    if re_match(r"https?://(?:www\.)?mxplayer\.in/", u):
+    if re_match(r"https?://(?:(?:www|m)\.)?mxplayer\.in/", low):
         return "mxplayer"
-    if re_match(r"https?://(?:www\.)?(?:vootkids\.com|voot\.com)/", u):
+    if re_match(r"https?://(?:(?:www|m)\.)?(?:vootkids\.com|voot\.com)/", low):
         return "vootkids"
     return ""
 

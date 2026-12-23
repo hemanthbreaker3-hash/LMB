@@ -314,7 +314,7 @@ gofile_help = """<b>☁️ GoFile Direct Upload (-gf):</b>
 
 <blockquote>Routes the finished download directly to GoFile hoster.</blockquote>"""
 
-audio_split_help = """<b>🔊 Audio Split (-as / -audosplit / -audiosplit):</b>
+audio_split_help = """<b>🔊 Audio Split (-as / -audiosplit / -audiosplit):</b>
 
 <code>/cmd link -as</code>
 <code>/cmd link -audiosplit</code>
@@ -458,8 +458,10 @@ def get_bot_commands():
         "SetWvd": "[SUDO] Upload Widevine .wvd device file",
         "Crunchyroll": "[link/query] Search or mirror Crunchyroll anime",
         "CrunchyrollLeech": "[link/query] Search or leech Crunchyroll anime",
-        "Ott": "[link] Mirror JioHotstar, Prime Video, MX Player, or Voot Kids",
-        "OttLeech": "[link] Leech OTT streams to Telegram",
+        "Fetch": "[title] Browse OTT availability and fetch posters & backdrops",
+        "OttSearch": "[title] Search JioHotstar, Prime Video, MX Player, Voot Kids & Netflix",
+        "Ott": "[link/query] Search or mirror JioHotstar, Prime Video, MX Player, Voot Kids",
+        "OttLeech": "[link/query] Search or leech OTT streams to Telegram",
         "MediaInfo": "[link/reply] Inspect full MediaInfo & stream details",
         "Speed": "[SUDO] Run server internet speed test",
         "Hash": "[reply] Compute MD5/SHA1/SHA256/SHA512 file hashes",
@@ -472,6 +474,28 @@ def get_bot_commands():
         "CategorySelect": "[gid/reply] Change upload category for an active task",
         "GDClean": "[SUDO] Clean Google Drive folder or trash",
         "TaskM": "[SUDO] Open Task Manager dashboard",
+        "TaskUser": "View your personal active tasks",
+        "CancelTask": "[gid/reply] Cancel a running task",
+        "CancelRangeLink": "Cancel an active range-link batch",
+        "SocialdlTelegram": "[link] Social-media yt-dlp leech to Telegram",
+        "AddBot": "Manage personal helper bot tokens",
+        "RequestFF": "Request custom FFmpeg processing",
+        "Plugins": "Manage installed bot plugins",
+        "AddImage": "[reply/url] Add image to wallpaper gallery",
+        "Images": "View and manage wallpaper gallery",
+        "Delete": "[SUDO] Delete file from Google Drive",
+        "LeechDel": "[SUDO] Delete leech replies for a message",
+        "Broadcast": "[SUDO] Broadcast a message to bot users",
+        "Authorize": "[SUDO] Authorize a user or chat",
+        "UnAuthorize": "[SUDO] Unauthorize a user or chat",
+        "Users": "[SUDO] View authorized users",
+        "AddSudo": "[OWNER] Add a sudo user",
+        "RmSudo": "[OWNER] Remove a sudo user",
+        "BlackList": "[SUDO] Blacklist a user or chat",
+        "RmBlackList": "[SUDO] Remove user or chat from blacklist",
+        "AddPremium": "[SUDO] Grant premium verification bypass",
+        "PremiumUsers": "[SUDO] List premium users",
+        "RemovePremium": "[SUDO] Revoke premium status",
     }
 
     commands = static_commands.copy()
@@ -546,10 +570,14 @@ def get_help_string():
             help_lines.append(f"<b>{cmd_str}</b>: Search or mirror Crunchyroll anime.")
         elif key == "CrunchyrollLeech":
             help_lines.append(f"<b>{cmd_str}</b>: Search or leech Crunchyroll anime to Telegram.")
+        elif key == "Fetch":
+            help_lines.append(f"<b>{cmd_str}</b> [title]: Browse OTT availability and fetch posters & backdrops.")
+        elif key == "OttSearch":
+            help_lines.append(f"<b>{cmd_str}</b> [title]: Search JioHotstar, Prime Video, MX Player, Voot Kids & Netflix catalogues.")
         elif key == "Ott":
-            help_lines.append(f"<b>{cmd_str}</b>: Mirror JioHotstar, Prime Video, MX Player OTT, or Voot Kids. Netflix is search-only.")
+            help_lines.append(f"<b>{cmd_str}</b> [url/query]: Search OTT catalogues or mirror JioHotstar, Prime Video, MX Player, Voot Kids.")
         elif key == "OttLeech":
-            help_lines.append(f"<b>{cmd_str}</b>: Leech supported OTT sources to Telegram. Netflix is search-only.")
+            help_lines.append(f"<b>{cmd_str}</b> [url/query]: Search OTT catalogues or leech supported OTT sources to Telegram.")
         elif key == "SetWvd":
             help_lines.append(f"<b>{cmd_str}</b>: Upload a Widevine .wvd device file (jiohotstar/vootkids/crunchyroll/generic).")
         elif key == "Clone":
@@ -658,7 +686,7 @@ yt = """<b>yt-dlp Supported Link Mirroring & Leeching</b>
 <code>/yl link</code>
 
 <b>Arguments:</b>
-• <code>-n new_name</code>: Custom output filename.\n• <code>-as</code> / <code>-audosplit</code>: Force Audio Split for this task, even when your saved Audio Split setting is OFF.
+• <code>-n new_name</code>: Custom output filename.\n• <code>-as</code> / <code>-audiosplit</code>: Force Audio Split for this task, even when your saved Audio Split setting is OFF.
 • <code>-s</code>: Quality & format selection buttons.
 • <code>-opt options</code>: Custom yt-dlp option dict or pipe-separated string.
 • <code>-sp split_size</code>: Leech split size.
@@ -737,4 +765,3 @@ GDL_HELP_DICT = {
     "Options": gdl_opt,
 }
 
-# OTT catalogue availability: /fetch <title>\n

@@ -17,6 +17,7 @@ from .tg_client import TgClient
 
 
 async def add_handlers():
+    BotCommands.refresh_commands()
     from ..modules.api_manager import register_api_handlers
     from ..modules.fsub import register_fsub_handlers
     register_fsub_handlers(TgClient.bot)
@@ -35,6 +36,12 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(shortener_input, filters=shortener_input_filter),
         group=-2,
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            black_listed,
+            filters=regex(r"^/") & CustomFilters.authorized & CustomFilters.blacklisted,
+        )
     )
     TgClient.bot.add_handler(
         MessageHandler(
@@ -133,12 +140,6 @@ async def add_handlers():
             remove_blacklist,
             filters=command(BotCommands.RmBlackListCommand, case_sensitive=False)
             & CustomFilters.sudo,
-        )
-    )
-    TgClient.bot.add_handler(
-        MessageHandler(
-            black_listed,
-            filters=regex(r"^/") & CustomFilters.authorized & CustomFilters.blacklisted,
         )
     )
     TgClient.bot.add_handler(
@@ -384,6 +385,13 @@ async def add_handlers():
     )
     TgClient.bot.add_handler(
         CallbackQueryHandler(ott_callback, filters=regex("^ott "))
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
+            ott_search_command,
+            filters=command(BotCommands.OttSearchCommand, case_sensitive=False)
+            & CustomFilters.authorized,
+        )
     )
     TgClient.bot.add_handler(
         MessageHandler(
@@ -847,3 +855,35 @@ async def register_bot_commands():
     except Exception as e:
         from .. import LOGGER
         LOGGER.warning(f"Failed to register bot commands: {e}")
+
+
+async def reload_handlers():
+    """Re-register all bot handlers and BotFather commands after CMD_SUFFIX changes."""
+    if TgClient.bot is None:
+        return
+    BotCommands.refresh_commands()
+    try:
+        before = {g: len(hs) for g, hs in TgClient.bot.dispatcher.handlers.items()}
+    except Exception:
+        before = {}
+    await add_handlers()
+    for group, old_count in before.items():
+        if group in TgClient.bot.dispatcher.handlers:
+            TgClient.bot.dispatcher.handlers[group] = TgClient.bot.dispatcher.handlers[
+                group
+            ][old_count:]
+    try:
+        from ..core.plugin_manager import get_plugin_manager
+        from ..modules.plugin_manager import register_plugin_commands
+
+        _pm = get_plugin_manager()
+        _pm.bot = TgClient.bot
+        register_plugin_commands()
+        for _rec in _pm.list_plugins():
+            _rec.handlers = []
+            _rec.registered = False
+            if _rec.enabled:
+                _pm._attach(_rec)
+    except Exception as exc:
+        from .. import LOGGER
+        LOGGER.warning(f"Plugin re-registration during reload_handlers failed: {exc}")

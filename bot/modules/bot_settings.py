@@ -1001,12 +1001,11 @@ async def edit_variable(_, message, pre_message, key):
     Config.set(key, value)
     if key == "CMD_SUFFIX":
         BotCommands.refresh_commands()
-        if Config.SET_COMMANDS:
-            try:
-                from ..core.handlers import register_bot_commands
-                await register_bot_commands()
-            except Exception as e:
-                LOGGER.warning(f"Failed to refresh bot commands menu: {e}")
+        try:
+            from ..core.handlers import reload_handlers
+            await reload_handlers()
+        except Exception as e:
+            LOGGER.warning(f"Failed to reload command handlers after CMD_SUFFIX change: {e}")
     extra_db_updates = {}
     if key == "USER_SESSION_STRING":
         await TgClient.start_user()

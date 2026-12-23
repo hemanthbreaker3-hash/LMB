@@ -260,7 +260,9 @@ def register_fsub_handlers(bot):
     bot.add_handler(MessageHandler(fsub_guard, create(lambda _, __, u: bool(getattr(u, 'id', None) and hasattr(u, 'chat')))), group=-3)
     bot.add_handler(CallbackQueryHandler(fsub_guard, regex(r"^(?!fsub:check$).+")), group=-3)
     bot.add_handler(CallbackQueryHandler(fsub_check_callback, regex(r"^fsub:check$")))
-    suffix = re.escape(str(Config.CMD_SUFFIX or "").strip())
-    bot.add_handler(MessageHandler(fsub_command, regex(rf"^/fsub{suffix}(?:@[A-Za-z0-9_]+)?(?:\s|$)", re.IGNORECASE)))
+    raw_suffix = str(Config.CMD_SUFFIX or "").strip()
+    names = {"fsub", f"fsub{raw_suffix}"} if raw_suffix else {"fsub"}
+    alts = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    bot.add_handler(MessageHandler(fsub_command, regex(rf"^/(?:{alts})(?:@[A-Za-z0-9_]+)?(?:\s|$)", re.IGNORECASE)))
     bot.add_handler(CallbackQueryHandler(fsub_callback, regex(r"^fsub:(?:menu|add|del:\d+|rep:\d+)$")))
     bot.add_handler(MessageHandler(fsub_input, create(lambda _, __, m: bool(getattr(getattr(m, 'from_user', None), 'id', None) in _PENDING and getattr(m, 'text', None)))))
