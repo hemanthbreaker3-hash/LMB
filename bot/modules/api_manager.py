@@ -172,7 +172,7 @@ async def api_input(_, message):
 
 def register_api_handlers(bot):
     from ..helper.telegram_helper.bot_commands import BotCommands
-    api_filter = filters.command(BotCommands.ApiCommand, case_sensitive=False)
+    api_filter = filters.command(BotCommands.all_names("Api"), case_sensitive=False)
     bot.add_handler(MessageHandler(api_command, api_filter), group=0)
     bot.add_handler(CallbackQueryHandler(api_callback, filters.regex(r"^api:(?:add|replace|delete|global):")))
     bot.add_handler(CallbackQueryHandler(api_delete_index, filters.regex(r"^api:delidx:")))

@@ -46,7 +46,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             tmv_command,
-            filters=command(BotCommands.TmvCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Tmv"), case_sensitive=False)
             & CustomFilters.authorized_uset,
         )
     )
@@ -59,38 +59,38 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             set_wvd_handler,
-            filters=command(BotCommands.SetWvdCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("SetWvd"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             gen_session_cmd,
-            filters=command(BotCommands.GenSessionCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("GenSession"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             mention_all,
-            filters=command(BotCommands.MentionCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Mention"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             verification_command,
-            filters=command(BotCommands.VerifyCommand, case_sensitive=False),
+            filters=command(BotCommands.all_names("Verify"), case_sensitive=False),
         )
     )
-    TgClient.bot.add_handler(MessageHandler(addpremium_command, filters=command(BotCommands.AddPremiumCommand, case_sensitive=False) & CustomFilters.sudo))
-    TgClient.bot.add_handler(MessageHandler(premium_users_command, filters=command(BotCommands.PremiumUsersCommand, case_sensitive=False) & CustomFilters.sudo))
-    TgClient.bot.add_handler(MessageHandler(removepremium_command, filters=command(BotCommands.RemovePremiumCommand, case_sensitive=False) & CustomFilters.sudo))
+    TgClient.bot.add_handler(MessageHandler(addpremium_command, filters=command(BotCommands.all_names("AddPremium"), case_sensitive=False) & CustomFilters.sudo))
+    TgClient.bot.add_handler(MessageHandler(premium_users_command, filters=command(BotCommands.all_names("PremiumUsers"), case_sensitive=False) & CustomFilters.sudo))
+    TgClient.bot.add_handler(MessageHandler(removepremium_command, filters=command(BotCommands.all_names("RemovePremium"), case_sensitive=False) & CustomFilters.sudo))
     TgClient.bot.add_handler(CallbackQueryHandler(premium_users_callback, filters=regex(r"^premiumusers:\d+$") & CustomFilters.sudo))
     TgClient.bot.add_handler(
         MessageHandler(
             shorteners_command,
-            filters=command(BotCommands.ShortenersCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Shorteners"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
@@ -103,56 +103,56 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             authorize,
-            filters=command(BotCommands.AuthorizeCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Authorize"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             unauthorize,
-            filters=command(BotCommands.UnAuthorizeCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("UnAuthorize"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             add_sudo,
-            filters=command(BotCommands.AddSudoCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("AddSudo"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             remove_sudo,
-            filters=command(BotCommands.RmSudoCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("RmSudo"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             add_blacklist,
-            filters=command(BotCommands.BlackListCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("BlackList"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             remove_blacklist,
-            filters=command(BotCommands.RmBlackListCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("RmBlackList"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             send_bot_settings,
-            filters=command(BotCommands.BotSetCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("BotSet"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             broadcast,
-            filters=command(BotCommands.BroadcastCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Broadcast"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
@@ -164,7 +164,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             memory_stats,
-            filters=command(BotCommands.MemoryCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Memory"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
@@ -177,8 +177,8 @@ async def add_handlers():
         MessageHandler(
             cancel,
             filters=(
-                command(BotCommands.CancelTaskCommand, case_sensitive=False)
-                | regex(rf"(?i)^/{re_escape(BotCommands.CancelTaskCommand[1])}_(?:\w+).*$")
+                command(BotCommands.all_names("CancelTask"), case_sensitive=False)
+                | regex(r"(?i)^/(?:" + "|".join(re_escape(x) for x in BotCommands.all_names("CancelTask")) + r")_(?:\w+).*$")
             )
             & CustomFilters.authorized,
         )
@@ -186,7 +186,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             cancel_range_link,
-            filters=command(BotCommands.CancelRangeLinkCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("CancelRangeLink"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -196,7 +196,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             cancel_all_buttons,
-            filters=command(BotCommands.CancelAllCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("CancelAll"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -212,28 +212,28 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             clone_node,
-            filters=command(BotCommands.CloneCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Clone"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             aioexecute,
-            filters=command(BotCommands.AExecCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("AExec"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             execute,
-            filters=command(BotCommands.ExecCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Exec"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             clear,
-            filters=command(BotCommands.ClearLocalsCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("ClearLocals"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
@@ -241,8 +241,8 @@ async def add_handlers():
         MessageHandler(
             select,
             filters=(
-                command(BotCommands.SelectCommand, case_sensitive=False)
-                | regex(rf"(?i)^/{re_escape(BotCommands.SelectCommand[1])}_(?:\w+).*$")
+                command(BotCommands.all_names("Select"), case_sensitive=False)
+                | regex(r"(?i)^/(?:" + "|".join(re_escape(x) for x in BotCommands.all_names("Select")) + r")_(?:\w+).*$")
             )
             & CustomFilters.authorized,
         )
@@ -253,35 +253,35 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             remove_from_queue,
-            filters=command(BotCommands.ForceStartCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("ForceStart"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             count_node,
-            filters=command(BotCommands.CountCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Count"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             delete_file,
-            filters=command(BotCommands.DeleteCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Delete"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             delete_leech,
-            filters=command(BotCommands.LeechDelCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("LeechDel"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             gdrive_search,
-            filters=command(BotCommands.ListCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("List"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -292,103 +292,94 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             mirror,
-            filters=command(BotCommands.MirrorCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Mirror"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             qb_mirror,
-            filters=command(BotCommands.QbMirrorCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("QbMirror"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             jd_mirror,
-            filters=command(BotCommands.JdMirrorCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("JdMirror"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             nzb_mirror,
-            filters=command(BotCommands.NzbMirrorCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("NzbMirror"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             ytdl,
-            filters=command(BotCommands.YtdlCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Ytdl"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             leech,
-            filters=command(BotCommands.LeechCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Leech"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             ytdl_leech,
-            filters=command(BotCommands.YtdlLeechCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("YtdlLeech"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             gallery_dl,
-            filters=command(BotCommands.GallerydlCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Gallerydl"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             gallery_dl_leech,
-            filters=command(BotCommands.GallerydlLeechCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("GallerydlLeech"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             crunchy_mirror,
-            filters=command(BotCommands.CrunchyrollCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Crunchyroll"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             crunchy_leech,
-            filters=command(BotCommands.CrunchyrollLeechCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("CrunchyrollLeech"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         CallbackQueryHandler(crunchy_callback, filters=regex("^cr "))
     )
-    def _with_base(attr_name, static_key):
-        cur = getattr(BotCommands, attr_name, [])
-        base = BotCommands._static_commands.get(static_key, [])
-        out = []
-        for item in (cur if isinstance(cur, list) else [cur]) + (base if isinstance(base, list) else [base]):
-            if item and item not in out:
-                out.append(item)
-        return out
-
     TgClient.bot.add_handler(
         MessageHandler(
             ott_mirror,
-            filters=command(_with_base("OttCommand", "Ott"), case_sensitive=False)
+            filters=command(BotCommands.all_names("Ott"), case_sensitive=False)
             & CustomFilters.authorized_uset,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             ott_leech,
-            filters=command(_with_base("OttLeechCommand", "OttLeech"), case_sensitive=False)
+            filters=command(BotCommands.all_names("OttLeech"), case_sensitive=False)
             & CustomFilters.authorized_uset,
         )
     )
@@ -398,14 +389,14 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             ott_search_command,
-            filters=command(_with_base("OttSearchCommand", "OttSearch"), case_sensitive=False)
+            filters=command(BotCommands.all_names("OttSearch"), case_sensitive=False)
             & CustomFilters.authorized_uset,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             fetch_command,
-            filters=command(_with_base("FetchCommand", "Fetch"), case_sensitive=False)
+            filters=command(BotCommands.all_names("Fetch"), case_sensitive=False)
             & CustomFilters.authorized_uset,
         )
     )
@@ -415,21 +406,21 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             socialdl,
-            filters=command(BotCommands.SocialdlCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Socialdl"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             socialdl_leech,
-            filters=command(BotCommands.SocialdlTelegramCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("SocialdlTelegram"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             cookiesettings,
-            filters=command(BotCommands.CookieSettingsCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("CookieSettings"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -439,42 +430,42 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             qb_leech,
-            filters=command(BotCommands.QbLeechCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("QbLeech"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             jd_leech,
-            filters=command(BotCommands.JdLeechCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("JdLeech"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             nzb_leech,
-            filters=command(BotCommands.NzbLeechCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("NzbLeech"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             seedr_link,
-            filters=command(BotCommands.SeedrLinkCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("SeedrLink"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             uphoster,
-            filters=command(BotCommands.UpHosterCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("UpHoster"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             get_rss_menu,
-            filters=command(BotCommands.RssCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Rss"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -482,14 +473,14 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             run_shell,
-            filters=command(BotCommands.ShellCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Shell"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         EditedMessageHandler(
             run_shell,
-            filters=command(BotCommands.ShellCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Shell"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
@@ -497,27 +488,27 @@ async def add_handlers():
         MessageHandler(
             start,
             filters=(
-                command(BotCommands.StartCommand, case_sensitive=False)
+                command(BotCommands.all_names("Start"), case_sensitive=False)
                 | regex(r"^/start(?:@[A-Za-z0-9_]+)?\s+verify(?:\s|$)")
             ),
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
-            login, filters=command(BotCommands.LoginCommand, case_sensitive=False)
+            login, filters=command(BotCommands.all_names("Login"), case_sensitive=False)
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             log,
-            filters=command(BotCommands.LogCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Log"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             restart_bot,
-            filters=command(BotCommands.RestartCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Restart"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
@@ -529,35 +520,35 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             restart_sessions,
-            filters=command(BotCommands.RestartSessionsCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("RestartSessions"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             ping,
-            filters=command(BotCommands.PingCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Ping"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             bot_help,
-            filters=command(BotCommands.HelpCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Help"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             stream_links,
-            filters=command(BotCommands.StreamCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Stream"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             join_chat,
-            filters=command(BotCommands.JoinCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Join"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -574,70 +565,70 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             mediainfo_cmd,
-            filters=command(BotCommands.MediaInfoCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("MediaInfo"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             speedtest_cmd,
-            filters=command(BotCommands.SpeedCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Speed"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             hash_cmd,
-            filters=command(BotCommands.HashCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Hash"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             info_cmd,
-            filters=command(BotCommands.InfoCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Info"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             purge_cmd,
-            filters=command(BotCommands.PurgeCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Purge"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             wayback_cmd,
-            filters=command(BotCommands.WayBackCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("WayBack"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             anilist_cmd,
-            filters=command(BotCommands.AniListCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("AniList"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             imdb_cmd,
-            filters=command(BotCommands.IMDBCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("IMDB"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             picture_add,
-            filters=command(BotCommands.AddImageCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("AddImage"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             pictures,
-            filters=command(BotCommands.ImagesCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Images"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -648,21 +639,21 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             bot_stats,
-            filters=command(BotCommands.StatsCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Stats"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             task_status,
-            filters=command(BotCommands.StatusCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Status"), case_sensitive=False)
             & (CustomFilters.authorized | private),
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             tmv_task_status,
-            filters=command(BotCommands.TstatusCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Tstatus"), case_sensitive=False)
             & (CustomFilters.authorized | private),
         )
     )
@@ -675,7 +666,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             torrent_search,
-            filters=command(BotCommands.SearchCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Search"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -685,14 +676,14 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             get_users_settings,
-            filters=command(BotCommands.UsersCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Users"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
     TgClient.bot.add_handler(
         MessageHandler(
             send_user_settings,
-            filters=command(BotCommands.UserSetCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("UserSet"), case_sensitive=False)
             & CustomFilters.authorized_uset,
         )
     )
@@ -703,7 +694,7 @@ async def add_handlers():
         MessageHandler(
             add_bot_command,
             # Each user manages their own added-bot requirement and tokens.
-            filters=command(BotCommands.AddBotCommand, case_sensitive=False),
+            filters=command(BotCommands.all_names("AddBot"), case_sensitive=False),
         )
     )
     TgClient.bot.add_handler(
@@ -727,7 +718,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             taskm_command,
-            filters=command(BotCommands.TaskMCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("TaskM"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )
@@ -737,7 +728,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             taskuser_command,
-            filters=command(BotCommands.TaskUserCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("TaskUser"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -747,7 +738,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             change_category,
-            filters=command(BotCommands.CategorySelectCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("CategorySelect"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -760,7 +751,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             drive_clean,
-            filters=command(BotCommands.GDCleanCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("GDClean"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )
@@ -770,7 +761,7 @@ async def add_handlers():
     TgClient.bot.add_handler(
         MessageHandler(
             request_ff,
-            filters=command(BotCommands.RequestFFCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("RequestFF"), case_sensitive=False)
             & CustomFilters.authorized,
         )
     )

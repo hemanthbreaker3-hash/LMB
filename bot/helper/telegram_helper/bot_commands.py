@@ -148,6 +148,22 @@ class BotCommands:
                 setattr(cls, f"{key}Command", expanded[0])
 
     @classmethod
+    def all_names(cls, key):
+        """Return deduplicated list of both suffixed (primary first) and unsuffixed names."""
+        cur = getattr(cls, f"{key}Command", None)
+        base = cls._static_commands.get(key, [])
+        out = []
+        for src in (cur, base):
+            if not src:
+                continue
+            items = src if isinstance(src, list) else [src]
+            for item in items:
+                s = str(item).strip()
+                if s and s not in out:
+                    out.append(s)
+        return out
+
+    @classmethod
     def refresh_commands(cls):
         cls._build_command_vars()
 

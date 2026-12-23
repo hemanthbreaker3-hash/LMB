@@ -921,7 +921,7 @@ def register_plugin_commands():
     TgClient.bot.add_handler(
         MessageHandler(
             plugins_command,
-            filters=command(BotCommands.PluginsCommand, case_sensitive=False)
+            filters=command(BotCommands.all_names("Plugins"), case_sensitive=False)
             & CustomFilters.sudo,
         )
     )

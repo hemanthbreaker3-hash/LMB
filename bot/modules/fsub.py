@@ -263,6 +263,6 @@ def register_fsub_handlers(bot):
     bot.add_handler(CallbackQueryHandler(fsub_check_callback, regex(r"^fsub:check$")))
     from ..helper.telegram_helper.bot_commands import BotCommands
     from pyrogram.filters import command
-    bot.add_handler(MessageHandler(fsub_command, command(BotCommands.FsubCommand, case_sensitive=False)))
+    bot.add_handler(MessageHandler(fsub_command, command(BotCommands.all_names("Fsub"), case_sensitive=False)))
     bot.add_handler(CallbackQueryHandler(fsub_callback, regex(r"^fsub:(?:menu|add|del:\d+|rep:\d+)$")))
     bot.add_handler(MessageHandler(fsub_input, create(lambda _, __, m: bool(getattr(getattr(m, 'from_user', None), 'id', None) in _PENDING and getattr(m, 'text', None)))))
