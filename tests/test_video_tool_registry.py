@@ -493,6 +493,11 @@ def test_docker_deps_and_1dm_browser_proxy():
     assert 'id="browserFrame"' in hls_html
     assert 'id="chromiumCanvas"' in hls_html
     assert Path("bot/helper/ext_utils/hls_browser.py").is_file()
+    assert "combineUrlWithReferer" in hls_html
+    assert "pasteToReferer" in hls_html
+    hb_src = Path("bot/helper/ext_utils/hls_browser.py").read_text(encoding="utf-8")
+    assert "set_extra_http_headers" in hb_src
+    assert 'goto_kwargs["referer"] = norm_ref' in hb_src
     assert "lmb_hls_sniff" in hls_html
     hls_dl_src = Path("bot/modules/hls_dl.py").read_text(encoding="utf-8")
     assert "check_msg, check_button = await pre_task_check(message)" in hls_dl_src

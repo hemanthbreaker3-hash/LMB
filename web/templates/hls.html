@@ -215,14 +215,22 @@
       <button class="icon-btn" title="Forward" onclick="navForward()">▶</button>
       <button class="icon-btn" title="Reload" onclick="navReload()">↻</button>
       <div class="addr-wrap">
-        <span style="color:#10b981;font-size:13px;">🔒</span>
-        <input id="urlInput" class="addr-input" type="text" placeholder="Enter website URL, .m3u8, or range ep[01-12]..." onkeydown="if(event.key==='Enter')openInBrowser()" />
+        <span style="color:#10b981;font-size:12px;font-weight:700;">URL</span>
+        <input id="urlInput" class="addr-input" type="text" placeholder="Paste link, .m3u8, or path..." onkeydown="if(event.key==='Enter')openInBrowser()" />
       </div>
       <button class="go-btn" onclick="openInBrowser()">Go</button>
       <button id="sniffBadge" class="sniff-badge" onclick="openMediaSheet()">⬇️ <span id="sniffCount">0</span></button>
     </div>
+    <div class="nav-row" style="padding-top:0;">
+      <div class="addr-wrap" style="height:30px;">
+        <span style="color:#38bdf8;font-size:11px;font-weight:700;">REF</span>
+        <input id="refererInput" class="addr-input" style="font-size:12px;" type="text" placeholder="Paste Referer domain (e.g. example.com)..." onkeydown="if(event.key==='Enter')openInBrowser()" />
+      </div>
+      <button class="mini-btn" title="Paste Referer" onclick="pasteToReferer()">📋 Ref</button>
+      <button class="mini-btn" title="Clear Referer" onclick="clearReferer()">✖</button>
+    </div>
     <div class="sub-bar">
-      <button class="mini-btn" onclick="pasteToBar()">📋 Paste</button>
+      <button class="mini-btn" onclick="pasteToBar()">📋 Paste URL</button>
       <button class="mini-btn" onclick="extractDirect()">🔍 Sniff Current</button>
       <button class="mini-btn" onclick="toggleKb()">⌨️ Type</button>
       <button class="mini-btn" onclick="toggleHeaders()">⚙️ Headers</button>
@@ -230,7 +238,6 @@
       <span id="pageStatus" style="margin-left:auto;">1DM+ Ready</span>
     </div>
     <div id="headersDrawer" class="headers-drawer">
-      <input id="refererInput" class="field-input" placeholder="Referer (auto)" />
       <input id="cookieInput" class="field-input" placeholder="Cookie (optional)" />
       <input id="uaInput" class="field-input" placeholder="User-Agent (optional)" />
     </div>
@@ -372,7 +379,8 @@
       const v = document.getElementById("hlsPreviewVideo");
       stopPreview();
       v.style.display = "block";
-      const proxied = `/api/hls/proxy?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&url=${encodeURIComponent(srcUrl)}`;
+      const previewRef = normalizeReferer(document.getElementById("refererInput").value.trim() || (st.headers && st.headers.Referer) || st.source_page || "");
+      const proxied = `/api/hls/proxy?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&referer=${encodeURIComponent(previewRef)}&url=${encodeURIComponent(srcUrl)}`;
       if (window.Hls && window.Hls.isSupported() && srcUrl.toLowerCase().includes(".m3u8")) {
         _hlsPreviewInst = new window.Hls();
         _hlsPreviewInst.loadSource(proxied);
@@ -388,6 +396,7 @@
     let chromiumAvailable = false;
     let browserWs = null;
     let pendingGotoUrl = "";
+    let pendingGotoReferer = "";
     let canvasImg = new Image();
     let touchStartY = null;
 
@@ -412,15 +421,16 @@
     }
     function sendKbKey(k) { wsSend({ action: "key", key: k }); }
 
-    function ensureChromiumWs(initialUrl = "") {
+    function ensureChromiumWs(initialUrl = "", initialReferer = "") {
       if (browserWs && (browserWs.readyState === WebSocket.OPEN || browserWs.readyState === WebSocket.CONNECTING)) {
         if (initialUrl) {
-          if (browserWs.readyState === WebSocket.OPEN) wsSend({ action: "goto", url: initialUrl });
-          else pendingGotoUrl = initialUrl;
+          if (browserWs.readyState === WebSocket.OPEN) wsSend({ action: "goto", url: initialUrl, referer: initialReferer || "" });
+          else { pendingGotoUrl = initialUrl; pendingGotoReferer = initialReferer || ""; }
         }
         return;
       }
       pendingGotoUrl = initialUrl || "";
+      pendingGotoReferer = initialReferer || "";
       const vp = document.getElementById("viewportWrap");
       const w = Math.max(420, Math.min(1280, Math.round(vp.clientWidth || 1024)));
       const h = Math.max(540, Math.min(900, Math.round(vp.clientHeight || 680)));
@@ -433,8 +443,9 @@
       browserWs.onopen = () => {
         document.getElementById("pageStatus").textContent = "🟢 Chromium Connected";
         if (pendingGotoUrl) {
-          wsSend({ action: "goto", url: pendingGotoUrl });
+          wsSend({ action: "goto", url: pendingGotoUrl, referer: pendingGotoReferer });
           pendingGotoUrl = "";
+          pendingGotoReferer = "";
         }
       };
       browserWs.onmessage = (ev) => {
@@ -459,7 +470,7 @@
         } else if (msg.type === "unavailable") {
           chromiumAvailable = false;
           showToast("Falling back to lightweight proxy mode", "err");
-          if (pendingGotoUrl) openInIframeProxy(pendingGotoUrl);
+          if (pendingGotoUrl) openInIframeProxy(pendingGotoUrl, pendingGotoReferer);
         } else if (msg.type === "sniff" && msg.url) {
           if (!seenStreamUrls.has(msg.url)) {
             showToast("🔴 1DM Chromium sniffed live stream!", "ok");
@@ -513,10 +524,19 @@
       });
     })();
 
-    fetch("/api/hls/engine").then(r => r.json()).then(d => {
-      chromiumAvailable = !!(d && d.chromium);
-      document.getElementById("pageStatus").textContent = chromiumAvailable ? "🟢 Chromium 1DM+ Ready" : "1DM+ Proxy Ready";
-    }).catch(() => {});
+    const engineReadyPromise = fetch("/api/hls/engine")
+      .then(r => r.json())
+      .then(d => {
+        chromiumAvailable = !!(d && d.chromium);
+        document.getElementById("pageStatus").textContent = chromiumAvailable
+          ? "🟢 Chromium 1DM+ Ready"
+          : "⚠️ Proxy Mode (Rebuild Docker for Chromium)";
+        return chromiumAvailable;
+      })
+      .catch(() => {
+        chromiumAvailable = false;
+        return false;
+      });
 
     function showHome() {
       document.getElementById("browserFrame").style.display = "none";
@@ -535,12 +555,60 @@
       } catch (e) { showToast("Tap the address bar and paste manually", "err"); }
     }
 
+    function normalizeReferer(raw) {
+      let r = String(raw || "").trim();
+      if (!r) return "";
+      if (!/^https?:\/\//i.test(r)) r = "https://" + r;
+      try {
+        const u = new URL(r);
+        if (!u.pathname || u.pathname === "") return u.origin + "/";
+        return u.href;
+      } catch (e) {
+        return r;
+      }
+    }
+
+    function combineUrlWithReferer(rawUrl, rawRef) {
+      const ref = normalizeReferer(rawRef);
+      let u = String(rawUrl || "").trim();
+      if (!u && ref) return { url: ref, referer: ref };
+      if (!u) return { url: "", referer: ref };
+      if (u.startsWith("/") && ref) {
+        try { u = new URL(u, ref).href; } catch (e) {}
+      } else if (!/^https?:\/\//i.test(u)) {
+        if (ref && !u.split("/")[0].includes(".")) {
+          try { u = new URL(u, ref).href; } catch (e) { u = "https://" + u; }
+        } else {
+          u = "https://" + u;
+        }
+      }
+      return { url: u, referer: ref };
+    }
+
+    async function pasteToReferer() {
+      try {
+        const txt = await navigator.clipboard.readText();
+        if (txt) {
+          document.getElementById("refererInput").value = txt.trim();
+          showToast("Pasted domain into Referer bar", "ok");
+        }
+      } catch (e) { showToast("Tap the Referer bar and paste manually", "err"); }
+    }
+
+    function clearReferer() {
+      document.getElementById("refererInput").value = "";
+      showToast("Cleared Referer", "ok");
+    }
+
     function getCustomHeaders(extraRef = "") {
       const h = {};
-      const ref = document.getElementById("refererInput").value.trim() || extraRef;
+      const ref = normalizeReferer(document.getElementById("refererInput").value.trim() || extraRef);
       const ck = document.getElementById("cookieInput").value.trim();
       const ua = document.getElementById("uaInput").value.trim();
-      if (ref) h["Referer"] = ref;
+      if (ref) {
+        h["Referer"] = ref;
+        try { h["Origin"] = new URL(ref).origin; } catch (e) {}
+      }
       if (ck) h["Cookie"] = ck;
       if (ua) h["User-Agent"] = ua;
       return h;
@@ -564,38 +632,46 @@
       runExtract(raw, true);
     }
 
-    function openInIframeProxy(raw) {
+    function openInIframeProxy(raw, ref = "") {
       document.getElementById("homeScreen").style.display = "none";
       document.getElementById("chromiumCanvas").style.display = "none";
       const frame = document.getElementById("browserFrame");
       frame.style.display = "block";
-      document.getElementById("pageStatus").textContent = "Loading page...";
-      frame.src = `/api/hls/proxy?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&url=${encodeURIComponent(raw)}`;
+      document.getElementById("pageStatus").textContent = ref ? "Loading with Referer..." : "Loading page...";
+      frame.src = `/api/hls/proxy?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&referer=${encodeURIComponent(ref || "")}&url=${encodeURIComponent(raw)}`;
     }
 
-    function openInBrowser() {
-      let raw = document.getElementById("urlInput").value.trim();
-      if (!raw) return showToast("Enter a URL in the address bar", "err");
-      if (!/^https?:\/\//i.test(raw)) raw = "https://" + raw;
+    async function openInBrowser() {
+      const rawIn = document.getElementById("urlInput").value.trim();
+      const refIn = document.getElementById("refererInput").value.trim();
+      if (!rawIn && !refIn) return showToast("Enter a URL or Referer domain", "err");
+
+      const combined = combineUrlWithReferer(rawIn, refIn);
+      const raw = combined.url;
+      const normRef = combined.referer;
       document.getElementById("urlInput").value = raw;
+      if (normRef) document.getElementById("refererInput").value = normRef;
 
       if (isDirectOrRange(raw)) {
-        runExtract(raw, true);
+        runExtract(raw, true, normRef);
         return;
       }
+
+      document.getElementById("pageStatus").textContent = "Starting Chromium...";
+      await engineReadyPromise;
 
       navHistory.push(raw);
       if (chromiumAvailable) {
         document.getElementById("homeScreen").style.display = "none";
         document.getElementById("browserFrame").style.display = "none";
         document.getElementById("chromiumCanvas").style.display = "block";
-        document.getElementById("pageStatus").textContent = "🟢 Opening in Chromium...";
-        ensureChromiumWs(raw);
+        document.getElementById("pageStatus").textContent = normRef ? "🟢 Opening with Referer..." : "🟢 Opening in Chromium...";
+        ensureChromiumWs(raw, normRef);
       } else {
-        openInIframeProxy(raw);
+        openInIframeProxy(raw, normRef);
       }
-      // Also run server-side background sniff right away
-      runExtract(raw, false);
+      // Also run server-side background sniff right away with Referer
+      runExtract(raw, false, normRef);
     }
 
     function navBack() {

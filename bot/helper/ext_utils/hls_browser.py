@@ -6,7 +6,7 @@ import asyncio
 import base64
 import time
 from typing import Any, Callable, Coroutine
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from ... import LOGGER
 from .hls_extractor import DEFAULT_HLS_UA
@@ -91,6 +91,7 @@ class ChromiumHlsSession:
         self.closed = False
         self.current_url = ""
         self.current_title = ""
+        self.custom_referer = ""
         self._seen_urls: set[str] = set()
         self.sniffed: list[dict] = []
         self._send_cb: Callable[[dict], Coroutine[Any, Any, None]] | None = None
@@ -165,7 +166,15 @@ class ChromiumHlsSession:
                 kl = str(k).lower()
                 if kl in ("referer", "origin", "user-agent", "cookie", "authorization"):
                     hdrs[k.title() if kl != "user-agent" else "User-Agent"] = str(v)
-            if "Referer" not in hdrs and self.current_url.startswith(("http://", "https://")):
+            if self.custom_referer:
+                hdrs["Referer"] = self.custom_referer
+                try:
+                    _rp = urlparse(self.custom_referer)
+                    if _rp.scheme and _rp.netloc:
+                        hdrs.setdefault("Origin", f"{_rp.scheme}://{_rp.netloc}")
+                except Exception:
+                    pass
+            elif "Referer" not in hdrs and self.current_url.startswith(("http://", "https://")):
                 hdrs["Referer"] = self.current_url
             if "User-Agent" not in hdrs:
                 hdrs["User-Agent"] = DEFAULT_HLS_UA
@@ -259,17 +268,47 @@ class ChromiumHlsSession:
         except Exception:
             pass
 
-    async def goto(self, url: str):
+    @staticmethod
+    def _normalize_referer(ref: str) -> str:
+        r = str(ref or "").strip()
+        if not r:
+            return ""
+        if not r.startswith(("http://", "https://")):
+            r = "https://" + r
+        p = urlparse(r)
+        if not p.path:
+            r = r.rstrip("/") + "/"
+        return r
+
+    async def goto(self, url: str, referer: str = ""):
         self.last_active = time.monotonic()
         target = str(url or "").strip()
+        norm_ref = self._normalize_referer(referer)
+        self.custom_referer = norm_ref
+        if not target and norm_ref:
+            target = norm_ref
         if not target:
             return
-        if not target.startswith(("http://", "https://")):
-            target = "https://" + target
+        if target.startswith("/") and norm_ref:
+            target = urljoin(norm_ref, target)
+        elif not target.startswith(("http://", "https://")):
+            if norm_ref and "." not in target.split("/")[0]:
+                target = urljoin(norm_ref, target)
+            else:
+                target = "https://" + target
         self.current_url = target
+        if self.context:
+            try:
+                # Set Referer only (never inject Origin onto GET document navigations)
+                await self.context.set_extra_http_headers({"Referer": norm_ref} if norm_ref else {})
+            except Exception:
+                pass
         await self._emit({"type": "status", "text": "Loading page in Chromium..."})
         try:
-            await self.page.goto(target, wait_until="domcontentloaded", timeout=25000)
+            goto_kwargs = {"wait_until": "domcontentloaded", "timeout": 25000}
+            if norm_ref:
+                goto_kwargs["referer"] = norm_ref
+            await self.page.goto(target, **goto_kwargs)
             self.current_url = self.page.url or target
             try:
                 self.current_title = await self.page.title()
@@ -292,7 +331,7 @@ class ChromiumHlsSession:
         act = msg.get("action")
         try:
             if act == "goto":
-                await self.goto(msg.get("url", ""))
+                await self.goto(msg.get("url", ""), msg.get("referer", ""))
             elif act == "back":
                 await self.page.go_back(wait_until="domcontentloaded", timeout=15000)
                 await self.send_snapshot()
