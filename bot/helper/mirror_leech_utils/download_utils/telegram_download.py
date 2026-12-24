@@ -3,7 +3,7 @@ import re
 from collections import deque
 from asyncio import Lock, sleep
 from os import path as ospath
-from time import time
+from time import monotonic, time
 from secrets import token_hex
 from aiofiles.os import makedirs
 from pyrogram.errors import FloodWait, PeerIdInvalid, ChannelInvalid
@@ -82,7 +82,7 @@ class TelegramDownloadHelper:
         self._processed_bytes = 0
         self._start_time = 0.0
         self._transfer_start = 0.0
-        self._speed_samples = deque(maxlen=24)
+        self._speed_samples = deque(maxlen=256)
         self._listener = listener
         self._id = ""
         self.session = ""
@@ -108,7 +108,7 @@ class TelegramDownloadHelper:
         self._active_helper_client = None
 
     def _record_bytes(self, delta: int):
-        now = time()
+        now = monotonic()
         if self._transfer_start <= 0 and delta > 0:
             self._transfer_start = now
             self._speed_samples.clear()
@@ -121,9 +121,8 @@ class TelegramDownloadHelper:
     def speed(self):
         if self._processed_bytes <= 0 or self._transfer_start <= 0:
             return 0
-        now = time()
-        # Keep a ~3s sliding window so the very first tick shows real burst speed
-        # without being dragged down by pre-transfer auth/session setup time.
+        now = monotonic()
+        # Clean 3.0s monotonic sliding window so live speed never decays artificially
         while len(self._speed_samples) > 2 and (now - self._speed_samples[0][0]) > 3.0:
             self._speed_samples.popleft()
         if len(self._speed_samples) >= 2:
@@ -131,7 +130,7 @@ class TelegramDownloadHelper:
             dt = now - t0
             if dt >= 0.15 and self._processed_bytes > b0:
                 return (self._processed_bytes - b0) / dt
-        return self._processed_bytes / max(0.05, now - self._transfer_start)
+        return self._processed_bytes / max(0.15, now - self._transfer_start)
 
     @property
     def processed_bytes(self):

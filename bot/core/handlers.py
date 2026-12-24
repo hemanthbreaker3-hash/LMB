@@ -340,6 +340,16 @@ async def add_handlers():
     )
     TgClient.bot.add_handler(
         MessageHandler(
+            hls_leech,
+            filters=command(BotCommands.all_names("Hls"), case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        CallbackQueryHandler(hls_callback, filters=regex("^hls "))
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
             gallery_dl,
             filters=command(BotCommands.all_names("Gallerydl"), case_sensitive=False)
             & CustomFilters.authorized,

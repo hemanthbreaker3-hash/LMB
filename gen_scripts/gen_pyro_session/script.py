@@ -13,7 +13,7 @@ try:
 except Exception:
     print("\n[ERROR] Pyrogram not installed!")
     print("\nInstall required dependencies:")
-    print('  pip install "cbgram[fast]" cbcrypto')
+    print('  pip install "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a"')
     sys.exit(1)
 
 

@@ -32,10 +32,12 @@ except OSError:
 # CBGRAM_UVLOOP=1 enables uvloop on Linux and macOS.
 os.environ.setdefault("CBGRAM_RUST_CORE", "1")
 os.environ.setdefault("CBGRAM_UVLOOP", "1")
-# High-scale defaults for 10k+ concurrent users (cbgram.pages.dev + cbcrypto Rust core).
-# Override via env if the VPS is small: lower CBGRAM_MAX_CONCURRENT / CBGRAM_WORKERS.
-os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "2048")
-os.environ.setdefault("CBGRAM_WORKERS", "512")
+# Telegram DC-optimal defaults for cbgram + cbcrypto Rust core:
+# Keeps full MTProto throughput without server-side DC throttling or bufferbloat.
+os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "32")
+os.environ.setdefault("CBGRAM_WORKERS", "64")
+os.environ.setdefault("CBGRAM_UPLOAD_WORKERS", "16")
+os.environ.setdefault("CBGRAM_DOWNLOAD_WORKERS", "16")
 
 _DB_PARTITION_SALT = b"wzmlx_v3_db_partition_salt"
 
@@ -271,14 +273,39 @@ class TgClient:
 
     @staticmethod
     def _install_fast_upload(client):
-        """Enable cbgram native cbcrypto Rust upload engine (no pure-Python save_file override)."""
+        """Enable cbgram native cbcrypto Rust upload engine and pre-warm home DC media session."""
         if client is None or getattr(client, "_cb_fast_upload_installed", False):
             return client
 
         async def warm_fast_upload_sessions(pool_size=None):
-            return None
+            try:
+                storage = getattr(client, "storage", None)
+                media_sessions = getattr(client, "media_sessions", None)
+                if storage is None or not isinstance(media_sessions, dict):
+                    return None
+                dc_id = await storage.dc_id()
+                existing = media_sessions.get(dc_id)
+                if existing is not None and getattr(existing, "is_started", None) and existing.is_started.is_set():
+                    return existing
+                from pyrogram.session import Session
+                ak = await storage.auth_key()
+                tm = await storage.test_mode()
+                sess = Session(client, dc_id, ak, tm, is_media=True)
+                await sess.start()
+                media_sessions[dc_id] = sess
+                return sess
+            except Exception:
+                return None
 
         async def _close_media_sessions():
+            media_sessions = getattr(client, "media_sessions", None)
+            if isinstance(media_sessions, dict):
+                for s in list(media_sessions.values()):
+                    try:
+                        await s.stop()
+                    except Exception:
+                        pass
+                media_sessions.clear()
             return None
 
         client.warm_fast_upload_sessions = warm_fast_upload_sessions
@@ -291,12 +318,14 @@ class TgClient:
             _cb_backend = "unavailable"
         LOGGER.info(
             "LMB cbgram engine ready "
-            "(cbcrypto Rust core=%s backend=%s, uvloop=%s, max_concurrent=%s, workers=%s)",
+            "(cbcrypto Rust core=%s backend=%s, uvloop=%s, max_concurrent=%s, workers=%s, ul_workers=%s, dl_workers=%s)",
             os.environ.get("CBGRAM_RUST_CORE", "1"),
             _cb_backend,
             os.environ.get("CBGRAM_UVLOOP", "1"),
-            os.environ.get("CBGRAM_MAX_CONCURRENT", "2048"),
-            os.environ.get("CBGRAM_WORKERS", "512"),
+            os.environ.get("CBGRAM_MAX_CONCURRENT", "32"),
+            os.environ.get("CBGRAM_WORKERS", "64"),
+            os.environ.get("CBGRAM_UPLOAD_WORKERS", "16"),
+            os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "16"),
         )
         return client
 
@@ -313,17 +342,20 @@ class TgClient:
         kwargs["in_memory"] = bool(kwargs.get("session_string"))
         kwargs.setdefault("no_updates", True)
         # Auto-sleep only for very short waits; longer FloodWaits are handled by the
-        # global coordinator so the whole bot stays responsive under 10k+ users.
+        # per-account coordinator so healthy clients keep transferring at full speed.
         kwargs.setdefault("sleep_threshold", 30)
-        # High concurrency for simultaneous bulk tasks via cbgram + cbcrypto Rust core.
-        # https://cbgram.pages.dev/ — Rust engine for AES + file transfer path.
+        no_updates = bool(kwargs.get("no_updates", True))
+        cfg_workers = max(8, int(os.environ.get("CBGRAM_WORKERS", "64")))
+        # Helper / transfer-only clients (no_updates=True) don't need 64 update dispatcher tasks.
+        eff_workers = min(16, cfg_workers) if no_updates else cfg_workers
+        # DC-optimal concurrency via cbgram + cbcrypto Rust core.
         for param, value in {
             "max_concurrent_transmissions": max(
-                1, int(os.environ.get("CBGRAM_MAX_CONCURRENT", "2048"))
+                1, min(64, int(os.environ.get("CBGRAM_MAX_CONCURRENT", "32")))
             ),
-            "workers": max(16, int(os.environ.get("CBGRAM_WORKERS", "512"))),
-            "upload_workers": max(16, int(os.environ.get("CBGRAM_UPLOAD_WORKERS", "128"))),
-            "download_workers": max(16, int(os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "128"))),
+            "workers": eff_workers,
+            "upload_workers": max(4, min(32, int(os.environ.get("CBGRAM_UPLOAD_WORKERS", "16")))),
+            "download_workers": max(4, min(32, int(os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "16")))),
             "sleep_threshold": kwargs.get("sleep_threshold", 30),
             "skip_updates": False,
             "auto_no_updates": True,

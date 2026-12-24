@@ -5,7 +5,7 @@ COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 COPY --from=cloudflare/cloudflared:latest /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 
 WORKDIR /usr/src/app
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/root/.cargo/bin:${PATH}"
 RUN test -x /wzvenv/bin/python || (echo "ERROR: base image does not provide /wzvenv/bin/python" >&2; exit 1)
 
 COPY requirements.txt .
@@ -26,9 +26,10 @@ RUN apt-get update -qq && apt-get install -y --reinstall \
     true
 
 ARG CACHE_BUST=1
-RUN PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip uninstall --python /wzvenv/bin/python -y pyrogram kurigram pyrofork wzgram wzxpyro || true && \
+RUN (command -v cargo >/dev/null 2>&1 || (curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal)) && \
+    PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip uninstall --python /wzvenv/bin/python -y pyrogram kurigram pyrofork wzgram wzxpyro || true && \
     PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir -U -r requirements.txt && \
-    PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir -U "cbgram[fast]" cbcrypto && \
+    PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir -U "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a" && \
     uv pip install --python /wzvenv/bin/python --no-cache-dir -U --pre "yt-dlp[default,curl-cffi]" yt-dlp-ejs || true && \
     (/wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python -y mega mega.py || true) && \
     (command -v mp4decrypt >/dev/null 2>&1 || ( \

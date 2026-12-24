@@ -9,8 +9,8 @@ from ...core.config_manager import Config
 from .bot_lock import get_system_resources_cached
 
 MB = 1024 * 1024
-_MIN_BUDGET = 48 * MB
-_MAX_BUDGET = 512 * MB
+_MIN_BUDGET = 96 * MB
+_MAX_BUDGET = 1024 * MB
 _SAMPLE_SECONDS = 20
 _HISTORY = 90
 
@@ -61,7 +61,7 @@ class Budget:
             if configured > 0:
                 self._limit = configured
             else:
-                share = int(limit_bytes() * 0.15)
+                share = int(limit_bytes() * 0.25)
                 self._limit = max(_MIN_BUDGET, min(_MAX_BUDGET, share))
         return self._limit
 

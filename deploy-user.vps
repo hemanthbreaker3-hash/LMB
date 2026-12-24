@@ -121,7 +121,7 @@ fi
 venv/bin/python -m pip install --upgrade pip setuptools wheel
 venv/bin/python -m pip install -r requirements.txt
 venv/bin/python -m pip uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro >/dev/null 2>&1 || true
-PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 venv/bin/python -m pip install --upgrade 'cbgram[fast]' cbcrypto imdbinfo pycountry aiofiles pyyaml 'numpy>=1.26,<3'
+PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 venv/bin/python -m pip install --upgrade 'cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582' 'cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a' imdbinfo pycountry aiofiles pyyaml 'numpy>=1.26,<3'
 venv/bin/python -m pip install --upgrade --pre 'yt-dlp[default,curl-cffi]' yt-dlp-ejs
 venv/bin/python -m pip install --upgrade 'bgutil-ytdlp-pot-provider==2.0.2' || warn 'Optional PO-token plugin could not be installed.'
 

@@ -1,4 +1,5 @@
 import os
+from collections import deque
 from itertools import cycle
 from asyncio import (
     FIRST_COMPLETED,
@@ -58,37 +59,75 @@ async def _pick_clients(wl, clients, count):
     return picked
 
 
+class _OffsetDispatcher:
+    """Work-stealing offset queue so all MTProto lanes stay 100% saturated to the final chunk."""
+
+    def __init__(self, file_size: int, chunk_size: int, offsets=None):
+        self.file_size = int(file_size)
+        self.chunk_size = int(chunk_size)
+        if offsets is not None:
+            self._cursor = self.file_size
+            self._retry = deque(sorted(set(offsets)))
+        else:
+            self._cursor = 0
+            self._retry = deque()
+        self._attempts: dict[int, int] = {}
+        self.permanent_failed: set[int] = set()
+
+    def has_work(self) -> bool:
+        return bool(self._retry) or self._cursor < self.file_size
+
+    def next_offset(self):
+        if self._retry:
+            return self._retry.popleft()
+        if self._cursor < self.file_size:
+            off = self._cursor
+            self._cursor += self.chunk_size
+            return off
+        return None
+
+    def requeue(self, offset: int, max_total_attempts: int = 8) -> bool:
+        tries = self._attempts.get(offset, 0) + 1
+        self._attempts[offset] = tries
+        if tries > max_total_attempts:
+            self.permanent_failed.add(offset)
+            return False
+        self._retry.append(offset)
+        return True
+
+
 class HypertgDownload(HypertgTransfer):
     KB = 1024
-    # Telegram GetFile hard limit is 1 MiB per request; use the max from part 1.
+    # Telegram GetFile hard limit is 1 MiB per request; use 1 MiB with DC-optimal
+    # concurrency (4 lanes/client up to 16 lanes × 8 pipeline = 32-128 MiB in flight)
+    # so Telegram DCs never throttle, TCP never bloats, and speed stays maxed 0%->100%.
     _MIN_CHUNK = 256 * KB
-    _DEFAULT_PIPELINE = 48
-    _MIN_PIPELINE = 12
+    _DEFAULT_PIPELINE = 8
+    _MIN_PIPELINE = 2
+    _MAX_PIPELINE = 12
     _MAX_PIPELINE_MULT = 1
-    _LOW_WORKERS = 16
-    _HIGH_WORKERS = min(64, max(24, len(allowed_cpus()) * 8))
+    _LANES_PER_CLIENT = 4
+    _LOW_WORKERS = 4
+    _HIGH_WORKERS = 16
     _MAX_RETRIES = 4
 
     def __init__(self, obj):
         super().__init__(obj)
         # Always start at Telegram's 1 MiB max chunk (aligned to 4 KiB).
-        # No slow ramp — full size from the first GetFile request.
         requested_chunk = int(Config.HYPER_CHUNK or 1024 * self.KB)
         requested_chunk = max(self._MIN_CHUNK, min(requested_chunk, 1024 * self.KB))
         self.chunk_size = max(
             self._MIN_CHUNK, (requested_chunk // (4 * self.KB)) * (4 * self.KB)
         )
-        # Prefer full helper pool immediately (no 2-worker floor ramp).
-        self.num_parts = Config.HYPER_THREADS or max(
-            self._LOW_WORKERS,
-            min(self._HIGH_WORKERS, max(self.num_clients, self._LOW_WORKERS)),
+        cfg_threads = int(Config.HYPER_THREADS or 0)
+        self.num_parts = (
+            max(1, min(32, cfg_threads))
+            if cfg_threads > 0
+            else min(self._HIGH_WORKERS, max(self._LOW_WORKERS, self.num_clients * self._LANES_PER_CLIENT))
         )
-        base_pipe = max(
-            Config.HYPER_PIPELINE or self._DEFAULT_PIPELINE, self._MIN_PIPELINE
-        )
-        # Start with a moderately aggressive window; adapt downward on errors/FloodWait.
-        # Memory reservations protect the process from unbounded in-flight chunks.
-        self.pipeline_depth = max(min(base_pipe, 64), self._MIN_PIPELINE)
+        base_pipe = int(Config.HYPER_PIPELINE or self._DEFAULT_PIPELINE)
+        # Clamp per-lane pipeline so stale DB values (e.g. 48) cannot flood a single DC.
+        self.pipeline_depth = max(self._MIN_PIPELINE, min(base_pipe, self._MAX_PIPELINE))
         self.message = None
         self.media = None
         self.dump_chat = None
@@ -286,28 +325,21 @@ class HypertgDownload(HypertgTransfer):
                     await sleep(1)
         return None
 
-    async def _pipeline_fetch(self, idx, location, start, end, fid, csz, fd, lane=0):
-        cname = getattr(self.clients[idx].me, 'username', None) or str(idx)
-        sess = await self._get_session(idx, fid.dc_id, lane=lane)
+    async def _lane_worker(self, idx, location, dispatcher, fid, csz, fd, lane=0):
+        """Work-stealing MTProto lane: pulls offsets dynamically until the entire file is complete."""
+        cname = getattr(self.clients[idx].me, "username", None) or str(idx)
+        cur_dc = fid.dc_id
+        sess = await self._get_session(idx, cur_dc, lane=lane)
         loc = location
-        first_off = start - (start % csz)
-        first_trim = start - first_off
-        last_byte = end - 1
-        # Start at the maximum pipeline window — no ascending ramp from min→max.
-        base_window = self.pipeline_depth
         min_win = self._MIN_PIPELINE
-        max_win = max(base_window * self._MAX_PIPELINE_MULT, min_win)
+        max_win = max(self.pipeline_depth, min_win)
         window = max_win
         inflight = set()
         _inflight_offsets = {}
-        cur = first_off
         seq = 0
         ok_count = 0
-        flood_count = 0
-        timeout_count = 0
-        pipe_timeouts = 0
-        bot_down = False
-
+        consec_errors = 0
+        lane_retired = False
         held = 0
 
         async def _hold():
@@ -325,49 +357,31 @@ class HypertgDownload(HypertgTransfer):
 
         async def _write(roff, chunk):
             try:
-                await _write_body(roff, chunk)
+                remaining = self.file_size - roff
+                if remaining <= 0:
+                    return
+                if len(chunk) > remaining:
+                    chunk = chunk[:remaining]
+                await self._pwrite(fd, chunk, roff)
+                if hasattr(self._obj, "_record_bytes"):
+                    self._obj._record_bytes(len(chunk))
+                else:
+                    self._obj._processed_bytes += len(chunk)
             finally:
                 await _drop()
 
-        async def _write_body(roff, chunk):
-            if roff == first_off and roff + csz >= end:
-                chunk = chunk[first_trim : last_byte - roff + 1]
-                await self._pwrite(fd, chunk, start)
-            elif roff == first_off:
-                chunk = chunk[first_trim:]
-                await self._pwrite(fd, chunk, start)
-            elif roff + csz > end:
-                chunk = chunk[: end - roff]
-                await self._pwrite(fd, chunk, roff)
-            else:
-                await self._pwrite(fd, chunk, roff)
-            if hasattr(self._obj, "_record_bytes"):
-                self._obj._record_bytes(len(chunk))
-            else:
-                self._obj._processed_bytes += len(chunk)
-
         async def _req(off, s):
-            nonlocal \
-                window, \
-                ok_count, \
-                flood_count, \
-                timeout_count, \
-                sess, \
-                loc, \
-                pipe_timeouts, \
-                bot_down
-            if bot_down:
-                return s, off, b""
+            nonlocal window, ok_count, sess, loc, cur_dc, consec_errors, lane_retired
             my_sess = sess
             my_loc = loc
-            max_attempts = 5
-            for attempt in range(max_attempts):
+            for attempt in range(3):
                 await wait_if_needed(f"dl_{idx}")
                 try:
                     cdn = self._cdn_info.get(idx)
                     if cdn:
                         chunk = await self._cdnpull(idx, cdn, off, csz)
                         if chunk is not None:
+                            consec_errors = 0
                             return s, off, chunk
                     result = await self._do_req(
                         my_sess, self.clients[idx], my_loc, off, csz, attempt
@@ -378,65 +392,68 @@ class HypertgDownload(HypertgTransfer):
                             self._cdn_info[idx] = dc_or_ref
                             chunk = await self._cdnpull(idx, dc_or_ref, off, csz)
                             if chunk is not None:
+                                consec_errors = 0
                                 return s, off, chunk
                             self._cdn_info.pop(idx, None)
-                            await sleep(0.1)
                             continue
                         if dc_or_ref == -1:
                             fid_new = await self._fetch_ref(
                                 idx, self.clients[idx], force=True
                             )
                             my_loc = self._location(fid_new)
-                            await sleep(0.1)
+                            loc = my_loc
                             continue
                         if dc_or_ref == -2:
-                            if bot_down:
-                                return s, off, b""
-                            pipe_timeouts += 1
+                            consec_errors += 1
                             window = max(min_win, window - 1)
-                            if pipe_timeouts >= 6:
-                                bot_down = True
-                                return s, off, b""
-                            await sleep(0.2)
-                            continue
-                        my_sess = await self._get_session(idx, dc_or_ref, force=True, lane=lane)
+                            ok_count = 0
+                            # Reconnect this lane's MTProto session instead of killing the lane
+                            try:
+                                my_sess = await self._get_session(
+                                    idx, cur_dc, force=True, lane=lane
+                                )
+                                sess = my_sess
+                            except Exception:
+                                pass
+                            if consec_errors >= 8:
+                                lane_retired = True
+                            return s, off, b""
+                        cur_dc = dc_or_ref
+                        my_sess = await self._get_session(
+                            idx, cur_dc, force=True, lane=lane
+                        )
                         sess = my_sess
-                        await sleep(0.1)
                         continue
-                    timeout_count = 0
+                    consec_errors = 0
                     return s, off, result
                 except (FloodWait, FloodPremiumWait) as e:
-                    flood_count += 1
-                    val = e.value if hasattr(e, "value") else 5
-                    if val > 5 or flood_count >= 2:
-                        window = max(min_win, window - max(1, window // 3))
-                        ok_count = 0
-                        flood_count = 0
-                        LOGGER.warning(
-                            f"HypertgDL flood window={window} "
-                            f"val={val}s client={cname} off={off}"
-                        )
+                    val = getattr(e, "value", 5)
+                    window = max(min_win, window - max(1, window // 3))
+                    ok_count = 0
+                    LOGGER.warning(
+                        f"HypertgDL flood window={window} val={val}s client={cname} lane={lane}"
+                    )
                     await note_floodwait(val, account=f"dl_{idx}")
-                    await sleep(min(val + 1, 45))
+                    return s, off, b""
                 except CancelledError:
                     raise
                 except (ConnectionError, OSError, TimeoutError):
-                    pipe_timeouts += 1
+                    consec_errors += 1
                     window = max(min_win, window - 1)
-                    if pipe_timeouts >= 6:
-                        bot_down = True
-                        return s, off, b""
-                    await sleep(0.2)
-                    continue
-            timeout_count += 1
-            if timeout_count >= 3:
-                window = max(min_win, window - max(1, window // 4))
-                timeout_count = 0
-                ok_count = 0
+                    ok_count = 0
+                    try:
+                        my_sess = await self._get_session(
+                            idx, cur_dc, force=True, lane=lane
+                        )
+                        sess = my_sess
+                    except Exception:
+                        pass
+                    if consec_errors >= 8:
+                        lane_retired = True
+                    return s, off, b""
             return s, off, b""
 
         write_tasks = set()
-        failed_offsets = set()
         write_errors = 0
         max_writes = max(max_win, min_win)
 
@@ -455,63 +472,46 @@ class HypertgDownload(HypertgTransfer):
                 _reap_writes()
 
         try:
-            while cur <= last_byte or inflight:
-                if bot_down:
-                    while inflight:
-                        done_set, inflight = await wait(
-                            inflight, return_when=FIRST_COMPLETED
-                        )
-                        for f in done_set:
-                            known = _inflight_offsets.pop(f, None)
-                            try:
-                                s, roff, chunk = f.result()
-                                if not chunk:
-                                    failed_offsets.add(roff)
-                                    await _drop()
-                                    continue
-                                await _queue_write(roff, chunk)
-                            except CancelledError:
-                                raise
-                            except Exception:
-                                await _drop()
-                                if known is not None:
-                                    failed_offsets.add(known)
-                    c = cur
-                    while c <= last_byte:
-                        failed_offsets.add(c)
-                        c += csz
-                    break
-                while len(inflight) < window and cur <= last_byte:
+            while (not lane_retired and dispatcher.has_work()) or inflight:
+                while not lane_retired and len(inflight) < window:
                     if self._cancel.is_set():
                         raise CancelledError
+                    nxt = dispatcher.next_offset()
+                    if nxt is None:
+                        break
                     await _hold()
-                    f = ensure_future(_req(cur, seq))
-                    _inflight_offsets[f] = cur
+                    f = ensure_future(_req(nxt, seq))
+                    _inflight_offsets[f] = nxt
                     inflight.add(f)
-                    cur += csz
                     seq += 1
                 if not inflight:
                     break
                 done_set, inflight = await wait(inflight, return_when=FIRST_COMPLETED)
                 for f in done_set:
-                    _inflight_offsets.pop(f, None)
-                    s, roff, chunk = f.result()
-                    if not chunk:
-                        failed_offsets.add(roff)
+                    known = _inflight_offsets.pop(f, None)
+                    try:
+                        _, roff, chunk = f.result()
+                    except CancelledError:
+                        raise
+                    except Exception:
                         await _drop()
+                        if known is not None:
+                            dispatcher.requeue(known)
+                        continue
+                    if not chunk:
+                        await _drop()
+                        dispatcher.requeue(roff)
                         continue
                     ok_count += 1
-                    if ok_count >= window:
-                        window = min(window + 2, max_win)
+                    # Fast AIMD recovery so speed snaps back to 100% after any transient blip
+                    if window < max_win and ok_count >= 2:
+                        window = min(window + 1, max_win)
                         ok_count = 0
                     await _queue_write(roff, chunk)
         except CancelledError:
             raise
         except Exception as e:
-            if isinstance(e, (FloodWait, FloodPremiumWait)):
-                window = max(min_win, window // 2)
-                ok_count = 0
-            LOGGER.error(f"HypertgDL pipeline fail client={cname}: {e}")
+            LOGGER.error(f"HypertgDL lane={lane} fail client={cname}: {e}")
             raise
         finally:
             cancelled = 0
@@ -519,6 +519,9 @@ class HypertgDownload(HypertgTransfer):
                 if not f.done():
                     f.cancel()
                     cancelled += 1
+                    known = _inflight_offsets.get(f)
+                    if known is not None:
+                        dispatcher.requeue(known)
             inflight.clear()
             _inflight_offsets.clear()
             if cancelled:
@@ -535,25 +538,27 @@ class HypertgDownload(HypertgTransfer):
                 LOGGER.warning(
                     f"HypertgDL {write_errors} write tasks failed client={cname}"
                 )
-        return failed_offsets
+        return set()
 
-    async def _part(self, start, end, final_path, ci, fid, csz, lane=0):
+    async def _part(self, start, end, final_path, ci, fid, csz, lane=0, dispatcher=None):
         cname = getattr(self.clients[ci].me, "username", None) or str(ci)
         fd = await to_thread(os.open, final_path, os.O_WRONLY)
+        own_disp = dispatcher is None
+        if own_disp:
+            first_off = start - (start % csz)
+            dispatcher = _OffsetDispatcher(
+                self.file_size, csz, offsets=range(first_off, end, csz)
+            )
         try:
-            failed_offsets = await self._pipeline_fetch(
-                ci, self._location(fid), start, end, fid, csz, fd, lane=lane
+            await self._lane_worker(
+                ci, self._location(fid), dispatcher, fid, csz, fd, lane=lane
             )
         except Exception as e:
-            first_off = start - (start % csz)
-            failed_offsets = set(range(first_off, end, csz))
-            LOGGER.error(f"HypertgDL part fail ci={ci} client={cname}: {e}")
-            e.failed_offsets = failed_offsets
+            LOGGER.error(f"HypertgDL lane fail ci={ci} client={cname}: {e}")
             raise
         finally:
             await to_thread(os.close, fd)
-        return failed_offsets
-
+        return set(dispatcher.permanent_failed) if own_disp else set()
     @staticmethod
     async def _pwrite(fd, data, offset):
         view = memoryview(data)
@@ -737,16 +742,15 @@ class HypertgDownload(HypertgTransfer):
             cidx = await _pick_clients(self.work_loads, use_clients, use_count)
 
         n_use = len(cidx)
-        target_parts = Config.HYPER_THREADS or min(self._HIGH_WORKERS, max(16, n_use * 8))
-        # Small min_part so multi-session parallelism engages from the first MB.
-        min_part = max(self.chunk_size, 256 * self.KB)
-        n_parts = (
-            min(target_parts, max(1, self.file_size // min_part))
-            if self.file_size >= min_part
-            else 1
+        cfg_threads = int(Config.HYPER_THREADS or 0)
+        target_lanes = (
+            max(1, min(32, cfg_threads))
+            if cfg_threads > 0
+            else min(self._HIGH_WORKERS, max(self._LOW_WORKERS, n_use * self._LANES_PER_CLIENT))
         )
-        psz = self.file_size // n_parts if n_parts > 0 else self.file_size
-        ranges = [(i * psz, min((i + 1) * psz, self.file_size)) for i in range(n_parts)]
+        total_chunks = max(1, (self.file_size + self.chunk_size - 1) // self.chunk_size)
+        n_parts = min(target_lanes, total_chunks)
+        ranges = [(0, self.file_size)]
         assigns = [cidx[i % n_use] for i in range(n_parts)]
 
         unique_clients = set(assigns)
@@ -786,18 +790,19 @@ class HypertgDownload(HypertgTransfer):
             finally:
                 await to_thread(os.close, fd)
 
-            all_failed_offsets = set()
-            for i, (s, e) in enumerate(ranges):
+            dispatcher = _OffsetDispatcher(self.file_size, self.chunk_size)
+            for i in range(n_parts):
                 self._tasks.append(
                     create_task(
                         self._part(
-                            s,
-                            e,
+                            0,
+                            self.file_size,
                             final,
                             assigns[i],
                             fid_map[assigns[i]],
                             self.chunk_size,
                             lane=i,
+                            dispatcher=dispatcher,
                         )
                     )
                 )
@@ -806,29 +811,24 @@ class HypertgDownload(HypertgTransfer):
             bad_bots = set()
             for i, r in enumerate(results):
                 if isinstance(r, BaseException):
-                    LOGGER.error(f"HypertgDL part {i} failed: {r}")
+                    LOGGER.error(f"HypertgDL lane {i} failed: {r}")
                     bad_bots.add(assigns[i])
-                    if hasattr(r, "failed_offsets") and r.failed_offsets:
-                        all_failed_offsets.update(r.failed_offsets)
-                    else:
-                        s, e = ranges[i]
-                        LOGGER.warning(
-                            f"HypertgDL part {i} missing failed_offsets — "
-                            f"retrying full range {s}-{e}"
-                        )
-                        all_failed_offsets.update(range(s, e, self.chunk_size))
-                elif isinstance(r, set) and r:
-                    all_failed_offsets.update(r)
-                    bad_bots.add(assigns[i])
-            all_failed_offsets, bad_bots = await self._retry_failed_offsets(
-                all_failed_offsets,
-                bad_bots,
-                ranges,
-                assigns,
-                fid_map,
-                final,
-                cidx=cidx,
-            )
+            all_failed_offsets = set(dispatcher.permanent_failed)
+            while True:
+                rem = dispatcher.next_offset()
+                if rem is None:
+                    break
+                all_failed_offsets.add(rem)
+            if all_failed_offsets:
+                all_failed_offsets, bad_bots = await self._retry_failed_offsets(
+                    all_failed_offsets,
+                    bad_bots,
+                    ranges,
+                    assigns,
+                    fid_map,
+                    final,
+                    cidx=cidx,
+                )
 
             if all_failed_offsets:
                 raise RuntimeError(

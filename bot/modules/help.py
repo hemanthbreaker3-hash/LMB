@@ -55,6 +55,7 @@ def _build_help_category(cat: str, page: int = 0):
             f"• <b>{_fmt_cmd('LeechCommand', '/l')}</b> — Leech link/file to Telegram\n"
             f"• <b>{_fmt_cmd('QbMirrorCommand', '/qm')}</b> / <b>{_fmt_cmd('QbLeechCommand', '/ql')}</b> — qBittorrent Mirror/Leech\n"
             f"• <b>{_fmt_cmd('YtdlCommand', '/y')}</b> / <b>{_fmt_cmd('YtdlLeechCommand', '/yl')}</b> — yt-dlp Mirror/Leech\n"
+            f"• <b>{_fmt_cmd('HlsCommand', '/hls')}</b> — 1DM+ HLS Browser &amp; Sniffer (paste webpage/range link, preview quality &amp; languages, download &amp; upload)\n"
             f"• <b>{_fmt_cmd('SocialdlCommand', '/sdl')}</b> / <b>{_fmt_cmd('SocialdlTelegramCommand', '/sdt')}</b> — Social Media DL\n"
             f"• <b>{_fmt_cmd('GallerydlCommand', '/gdl')}</b> / <b>{_fmt_cmd('GallerydlLeechCommand', '/gdlleech')}</b> — gallery-dl\n"
             f"• <b>{_fmt_cmd('CloneCommand', '/clone')}</b> — Clone Drive/Rclone link\n"

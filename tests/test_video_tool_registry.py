@@ -317,3 +317,143 @@ def test_nodump_excludes_only_user_dumps_keeps_auth_dumps():
     assert nodump.is_excluded_user_dump(-100666) is True
     assert nodump.is_excluded_user_dump(-100111) is False
     assert nodump.is_excluded_user_dump(-100222) is False
+
+
+def test_cbcrypto_and_cbgram_git_pins():
+    for rel in ("requirements.txt", "Dockerfile", "deploy-user.vps", "update.py"):
+        txt = (ROOT / rel).read_text(encoding="utf-8")
+        assert "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" in txt, f"Missing cbcrypto git pin in {rel}"
+        assert "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a" in txt, f"Missing cbgram git pin in {rel}"
+
+
+def test_mtproto_cbgram_rust_speed_tuning():
+    """Verify DC-optimal cbgram/cbcrypto Rust defaults, work-stealing HyperDL, and non-decaying speed meters."""
+    init_src = Path("bot/__init__.py").read_text(encoding="utf-8")
+    assert '"CBGRAM_RUST_CORE", "1"' in init_src
+    assert '"CBGRAM_UVLOOP", "1"' in init_src
+    assert '"CBGRAM_MAX_CONCURRENT", "32"' in init_src
+    assert '"CBGRAM_UPLOAD_WORKERS", "16"' in init_src
+    assert '"CBGRAM_DOWNLOAD_WORKERS", "16"' in init_src
+
+    cfg_src = Path("bot/core/config_manager.py").read_text(encoding="utf-8")
+    assert "HYPER_PIPELINE = 8" in cfg_src
+
+    tg_src = Path("bot/core/tg_client.py").read_text(encoding="utf-8")
+    assert "media_sessions[dc_id] = sess" in tg_src
+    assert 'os.environ.get("CBGRAM_UPLOAD_WORKERS", "16")' in tg_src
+    assert 'os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "16")' in tg_src
+
+    fg_src = Path("bot/helper/ext_utils/flood_guard.py").read_text(encoding="utf-8")
+    assert "lock-free fast path" in fg_src
+    assert '_backoff_until["global"] = g_until' not in fg_src
+
+    hdl_src = Path("bot/helper/ext_utils/hyperdl_utils.py").read_text(encoding="utf-8")
+    assert "class _OffsetDispatcher:" in hdl_src
+    assert "_DEFAULT_PIPELINE = 8" in hdl_src
+    assert "_MAX_PIPELINE = 12" in hdl_src
+    assert "_LANES_PER_CLIENT = 4" in hdl_src
+    assert "dispatcher = _OffsetDispatcher(self.file_size, self.chunk_size)" in hdl_src
+
+    hul_src = Path("bot/helper/ext_utils/hyperul_utils.py").read_text(encoding="utf-8")
+    assert "self._speed_samples = deque(" in hul_src
+    assert "speed_map.pop(file_path, None)" in hul_src
+    assert 'acct_key = f"ul_{id(owner)}"' in hul_src
+
+    dl_src = Path("bot/helper/mirror_leech_utils/download_utils/telegram_download.py").read_text(encoding="utf-8")
+    assert "deque(maxlen=256)" in dl_src
+    assert "now = monotonic()" in dl_src
+
+
+def test_offset_dispatcher_work_stealing():
+    """Verify _OffsetDispatcher hands out every chunk once, requeues failures, and caps retries."""
+    import ast as _ast
+    from collections import deque as _deque
+
+    src = Path("bot/helper/ext_utils/hyperdl_utils.py").read_text(encoding="utf-8")
+    tree = _ast.parse(src)
+    cls_node = next(n for n in tree.body if isinstance(n, _ast.ClassDef) and n.name == "_OffsetDispatcher")
+    ns = {"deque": _deque}
+    exec(compile(_ast.Module(body=[cls_node], type_ignores=[]), "<hyperdl>", "exec"), ns)
+    Dispatcher = ns["_OffsetDispatcher"]
+
+    d = Dispatcher(file_size=5 * 1024 * 1024, chunk_size=1024 * 1024)
+    got = []
+    while (off := d.next_offset()) is not None:
+        got.append(off)
+    assert got == [0, 1048576, 2097152, 3145728, 4194304]
+    assert not d.has_work()
+
+    # Requeue simulates a transient lane failure stolen by another healthy lane
+    assert d.requeue(2097152, max_total_attempts=2) is True
+    assert d.next_offset() == 2097152
+    assert d.requeue(2097152, max_total_attempts=2) is True
+    assert d.next_offset() == 2097152
+    assert d.requeue(2097152, max_total_attempts=2) is False
+    assert 2097152 in d.permanent_failed
+
+
+def test_hls_command_suffix_and_routes_wired():
+    """Verify /hls command supports CMD_SUFFIX, authorized filter, web address bar, and API routes."""
+    bc_src = Path("bot/helper/telegram_helper/bot_commands.py").read_text(encoding="utf-8")
+    assert '"Hls": "hls"' in bc_src
+
+    h_src = Path("bot/core/handlers.py").read_text(encoding="utf-8")
+    assert 'BotCommands.all_names("Hls")' in h_src
+    assert "CustomFilters.authorized" in h_src
+    assert 'CallbackQueryHandler(hls_callback, filters=regex("^hls "))' in h_src
+
+    ws_src = Path("web/wserver.py").read_text(encoding="utf-8")
+    assert '@app.api_route("/app/hls"' in ws_src
+    assert '@app.get("/api/hls/session")' in ws_src
+    assert '@app.post("/api/hls/extract")' in ws_src
+    assert '@app.post("/api/hls/start")' in ws_src
+    assert '@app.post("/api/hls/cancel")' in ws_src
+
+    html_src = Path("web/templates/hls.html").read_text(encoding="utf-8")
+    assert 'id="urlInput"' in html_src
+    assert "/api/hls/extract" in html_src
+    assert "/api/hls/start" in html_src
+
+
+def test_hls_range_expansion_and_master_m3u8_details():
+    """Verify range URL expansion (ep[01-03], ep{1..3}) and 1DM-style master M3U8 parsing."""
+    import importlib.util, types, sys as _sys
+
+    # Load hls_extractor standalone without full bot runtime
+    pkg_stub = types.ModuleType("bot")
+    pkg_stub.LOGGER = type("L", (), {"debug": lambda *a, **k: None, "info": lambda *a, **k: None, "warning": lambda *a, **k: None, "error": lambda *a, **k: None})()
+    _sys.modules.setdefault("bot", pkg_stub)
+
+    src = Path("bot/helper/ext_utils/hls_extractor.py").read_text(encoding="utf-8")
+    ns = {}
+    exec(compile(src.replace("from ... import LOGGER", "LOGGER = type('L', (), {'debug': lambda *a, **k: None})()"), "<hls_extractor>", "exec"), ns)
+
+    expanded = ns["expand_url_ranges"]("https://cdn.example.com/ep[01-03]/master.m3u8")
+    assert expanded == [
+        "https://cdn.example.com/ep01/master.m3u8",
+        "https://cdn.example.com/ep02/master.m3u8",
+        "https://cdn.example.com/ep03/master.m3u8",
+    ]
+    expanded_brace = ns["expand_url_ranges"]("https://cdn.example.com/s{1..2}.m3u8")
+    assert expanded_brace == [
+        "https://cdn.example.com/s1.m3u8",
+        "https://cdn.example.com/s2.m3u8",
+    ]
+
+    sample_m3u8 = """#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Telugu",LANGUAGE="te",DEFAULT=YES,CHANNELS="2",URI="audio_te.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Hindi",LANGUAGE="hi",DEFAULT=NO,CHANNELS="2",URI="audio_hi.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="sub_en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,FRAME-RATE=23.976,CODECS="avc1.640028",AUDIO="aud",SUBTITLES="subs"
+video_1080.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720,CODECS="avc1.4d401f",AUDIO="aud",SUBTITLES="subs"
+video_720.m3u8
+"""
+    parsed = ns["parse_m3u8_master"](sample_m3u8, "https://cdn.example.com/show/master.m3u8")
+    assert parsed["is_master"] is True
+    assert [v["quality"] for v in parsed["variants"]] == ["1080p", "720p"]
+    assert parsed["variants"][0]["url"] == "https://cdn.example.com/show/video_1080.m3u8"
+    assert [a["language"] for a in parsed["audio_tracks"]] == ["te", "hi"]
+    assert parsed["audio_tracks"][0]["uri"] == "https://cdn.example.com/show/audio_te.m3u8"
+    assert parsed["subtitles"][0]["language"] == "en"
+    assert parsed["subtitles"][0]["uri"] == "https://cdn.example.com/show/sub_en.m3u8"

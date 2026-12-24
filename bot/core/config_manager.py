@@ -180,9 +180,9 @@ class Config:
     USE_PREMIUM_EMOJIS = True
     PREMIUM_EMOJI_PACK = ""
     PREMIUM_EMOJIS = {}
-    # 0 = auto (use full helper pool, high worker floor). Pipeline/chunk start at max.
+    # 0 = auto (DC-optimal 4 lanes/client up to 16). Pipeline=8 per lane avoids DC throttling.
     HYPER_THREADS = 0
-    HYPER_PIPELINE = 48
+    HYPER_PIPELINE = 8
     HYPER_CHUNK = 1024 * 1024  # Telegram GetFile max; clamped in HypertgDownload
     MEM_BUDGET = 0
     MEM_DEEP_STATS = False

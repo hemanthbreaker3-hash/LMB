@@ -20,6 +20,7 @@ class BotCommands:
         "QbLeech": ["qbleech", "ql"],
         "JdLeech": ["jdleech", "jl"],
         "YtdlLeech": ["ytdlleech", "yl"],
+        "Hls": "hls",
         "Gallerydl": ["gallerydl", "gdl"],
         "GallerydlLeech": ["gallerydlleech", "gdlleech"],
         "Crunchyroll": ["crunchy", "cr"],

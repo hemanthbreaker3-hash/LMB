@@ -1,4 +1,5 @@
 from asyncio import gather, sleep, wait_for
+from collections import deque
 
 from PIL import Image
 from pyrogram import StopTransmission
@@ -44,6 +45,7 @@ class HypertgUpload(HypertgTransfer):
         self._file_progress = {}
         self._done_flag = {"ok": False}
         self._meter = {"t": monotonic(), "b": 0, "speed": 0.0}
+        self._speed_samples = deque(maxlen=64)
         self._upload_begin_ts = 0.0
         self._last_edit = 0.0
 
@@ -81,29 +83,30 @@ class HypertgUpload(HypertgTransfer):
         now = monotonic()
         if current == 0:
             self._upload_begin_ts = now
+            self._speed_samples.clear()
+            self._speed_samples.append((now, 0))
             return
-        if not self._file_progress and current > 0:
-            base_t = getattr(self, "_upload_begin_ts", 0.0) or now
-            self._meter = {"t": base_t, "b": 0, "speed": 0.0}
+        if not self._speed_samples:
+            base_t = self._upload_begin_ts if self._upload_begin_ts > 0 else now
+            self._speed_samples.append((base_t, 0))
 
-        # Immediate speed tracking from the first tick — no slow-start ramp
-        delta_t = now - self._meter["t"]
-        delta_b = current - self._meter["b"]
-        if delta_b > 0 and (delta_t >= 0.2 or not self._meter["speed"]):
-            dt = max(delta_t, 0.01)
-            instant = delta_b / dt
-            self._meter["speed"] = (
-                instant
-                if not self._meter["speed"]
-                else (self._meter["speed"] * 0.35 + instant * 0.65)
-            )
+        self._speed_samples.append((now, current))
+        # Clean 3.0s sliding window prevents artificial first-tick spikes and descending decay
+        while len(self._speed_samples) > 2 and (now - self._speed_samples[0][0]) > 3.0:
+            self._speed_samples.popleft()
+        t0, b0 = self._speed_samples[0]
+        dt = now - t0
+        db = current - b0
+        if db > 0 and dt >= 0.1:
+            live_speed = db / dt
+            self._meter["speed"] = live_speed
             self._meter["t"], self._meter["b"] = now, current
             speed_map = getattr(self._obj, "_speed_map", None)
             if isinstance(speed_map, dict):
-                speed_map[file_path] = self._meter["speed"]
+                speed_map[file_path] = live_speed
                 self._obj._instant_speed = sum(speed_map.values())
             else:
-                self._obj._instant_speed = self._meter["speed"]
+                self._obj._instant_speed = live_speed
 
         # Update processed bytes immediately on first tick or every >= 0.1s
         self._last_edit = now
@@ -311,9 +314,11 @@ class HypertgUpload(HypertgTransfer):
                 and not part_needs_user
             )
 
+        now_ts = monotonic()
         self._done_flag = {"ok": False}
-        self._meter = {"t": monotonic(), "b": 0, "speed": 0.0}
-        self._upload_begin_ts = 0.0
+        self._meter = {"t": now_ts, "b": 0, "speed": 0.0}
+        self._speed_samples = deque([(now_ts, 0)], maxlen=64)
+        self._upload_begin_ts = now_ts
         self._last_edit = 0.0
         try:
             if use_hyper:
@@ -389,6 +394,10 @@ class HypertgUpload(HypertgTransfer):
             raise
         finally:
             self._done_flag["ok"] = True
+            speed_map = getattr(self._obj, "_speed_map", None)
+            if isinstance(speed_map, dict):
+                speed_map.pop(file_path, None)
+                self._obj._instant_speed = sum(speed_map.values()) if speed_map else 0.0
             if user_thumb is None and thumb is not None and "thumbnails/" not in str(thumb) and await aiopath.exists(thumb):
                 try:
                     await remove(thumb)
@@ -404,17 +413,19 @@ class HypertgUpload(HypertgTransfer):
     async def _send_with_retry(self, send_func, **kwargs):
         if kwargs.get("caption"):
             kwargs["caption"] = self._safe_caption(kwargs["caption"])
+        owner = getattr(send_func, "__self__", None)
+        acct_key = f"ul_{id(owner)}" if owner is not None else "ul"
         transient_attempts = 0
         while True:
             if self._listener.is_cancelled:
                 raise StopTransmission()
-            await wait_if_needed("ul")
+            await wait_if_needed(acct_key)
             try:
                 return await send_func(**kwargs)
             except (FloodWait, FloodPremiumWait) as f:
                 val = getattr(f, "value", 5)
                 LOGGER.warning(f"HypertgUL flood {val}s on {self._up_file}")
-                await note_floodwait(val, account="ul")
+                await note_floodwait(val, account=acct_key)
                 await sleep(min(val + 1, 45))
             except FileNotFoundError:
                 raise
@@ -608,12 +619,18 @@ class HypertgUpload(HypertgTransfer):
             candidates = {
                 k: self.work_loads.get(k, 0) for k in self.clients if k < 0
             }
-            if not candidates:
-                idx = self._pick_client()
-            else:
-                idx = min(candidates, key=candidates.get)
+            idx = min(candidates, key=candidates.get) if candidates else self._pick_client()
         else:
-            idx = self._pick_client()
+            # Prefer user/Premium sessions (k < 0) when load ties because Telegram gives
+            # user MTProto sessions higher sustained upload bandwidth than bot tokens.
+            bot_trans = bool(getattr(self._listener, "bot_trans", False))
+            if not bot_trans and self.client_ids:
+                idx = min(
+                    self.client_ids,
+                    key=lambda i: (self.work_loads.get(i, 0), 0 if i < 0 else 1, i),
+                )
+            else:
+                idx = self._pick_client()
         client = self.clients[idx]
         self.work_loads[idx] += 1
 

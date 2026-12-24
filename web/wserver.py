@@ -481,6 +481,113 @@ async def cancel_web_select_data(request: Request):
         return JSONResponse({"error": f"Failed cancelling: {e}"}, status_code=500)
 
 
+def _hls_session_file(mid: str, token: str) -> str:
+    s_mid = "".join(ch for ch in str(mid or "") if ch.isalnum() or ch in ("_", "-"))
+    s_tok = "".join(ch for ch in str(token or "") if ch.isalnum() or ch in ("_", "-"))
+    d = os.path.join("downloads", ".hls_sessions")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"{s_mid}_{s_tok}.json")
+
+
+@app.api_route("/app/hls", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def hls_browser_page(request: Request):
+    response = templates.TemplateResponse(request, "hls.html")
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
+@app.get("/api/hls/session")
+async def get_hls_session(mid: str, token: str):
+    p = _hls_session_file(mid, token)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "HLS session not found or expired"}, status_code=404)
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return JSONResponse(data)
+    except Exception as e:
+        return JSONResponse({"error": f"Failed reading HLS session: {e}"}, status_code=500)
+
+
+@app.post("/api/hls/extract")
+async def api_hls_extract(request: Request):
+    body = await request.json()
+    mid = str(body.get("mid") or "")
+    token = str(body.get("token") or "")
+    raw_url = str(body.get("url") or "").strip()
+    headers = body.get("headers") if isinstance(body.get("headers"), dict) else None
+    p = _hls_session_file(mid, token)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "HLS session not found or expired"}, status_code=404)
+    if not raw_url:
+        return JSONResponse({"error": "Please paste a webpage URL or .m3u8 link."}, status_code=400)
+    try:
+        from bot.helper.ext_utils.hls_extractor import extract_hls_batch
+        res = await extract_hls_batch(raw_url, extra_headers=headers)
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["initial_url"] = raw_url
+        data["streams"] = res.get("streams") or []
+        data["updated_at"] = time.time()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, p)
+        return JSONResponse(res)
+    except Exception as e:
+        return JSONResponse({"error": f"HLS extraction failed: {e}", "streams": []}, status_code=500)
+
+
+@app.post("/api/hls/start")
+async def api_hls_start(request: Request):
+    body = await request.json()
+    mid = str(body.get("mid") or "")
+    token = str(body.get("token") or "")
+    items = body.get("items") or []
+    p = _hls_session_file(mid, token)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "HLS session not found or expired"}, status_code=404)
+    if not isinstance(items, list) or not items:
+        return JSONResponse({"error": "Select at least 1 HLS stream to download."}, status_code=400)
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["selected_items"] = items
+        data["status"] = "start"
+        data["updated_at"] = time.time()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, p)
+        return JSONResponse({"success": True})
+    except Exception as e:
+        return JSONResponse({"error": f"Failed starting HLS download: {e}"}, status_code=500)
+
+
+@app.post("/api/hls/cancel")
+async def api_hls_cancel(request: Request):
+    body = await request.json()
+    mid = str(body.get("mid") or "")
+    token = str(body.get("token") or "")
+    p = _hls_session_file(mid, token)
+    if not os.path.isfile(p):
+        return JSONResponse({"success": True})
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["status"] = "cancelled"
+        data["updated_at"] = time.time()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, p)
+        return JSONResponse({"success": True})
+    except Exception as e:
+        return JSONResponse({"error": f"Failed cancelling HLS session: {e}"}, status_code=500)
+
+
 @app.get("/app/watermark", response_class=HTMLResponse)
 async def watermark_picker(request: Request):
     response = templates.TemplateResponse(request, "watermark.html")

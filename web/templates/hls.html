@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>LMB HLS Browser &amp; Sniffer (1DM+)</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #121826;
+      --card-2: #192235;
+      --border: #25314a;
+      --accent: #3b82f6;
+      --accent-2: #10b981;
+      --danger: #ef4444;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --pill-bg: #1e293b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 12px 12px 92px;
+    }
+    .container { max-width: 780px; margin: 0 auto; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 8px;
+      font-weight: 700; font-size: 16px; letter-spacing: 0.3px;
+    }
+    .badge {
+      font-size: 11px; padding: 3px 8px; border-radius: 999px;
+      background: rgba(59,130,246,0.18); color: #60a5fa; border: 1px solid rgba(59,130,246,0.35);
+    }
+    .address-bar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+      margin-bottom: 12px;
+    }
+    .addr-row {
+      display: flex; align-items: center; gap: 6px;
+      background: #0d1320; border: 1px solid var(--border);
+      border-radius: 10px; padding: 6px 8px;
+    }
+    .addr-icon { color: var(--accent-2); font-size: 15px; flex-shrink: 0; }
+    .addr-input {
+      width: 100%; background: transparent; border: none; outline: none;
+      color: var(--text); font-size: 14px; font-family: inherit; resize: none;
+      min-height: 36px; line-height: 1.35;
+    }
+    .addr-actions {
+      display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;
+    }
+    .btn {
+      border: none; border-radius: 10px; padding: 9px 14px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #fff; flex: 1; }
+    .btn-success { background: var(--accent-2); color: #052e16; font-weight: 700; flex: 1; }
+    .btn-ghost { background: var(--pill-bg); color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }
+    .hint {
+      font-size: 11px; color: var(--muted); margin-top: 7px; line-height: 1.4;
+    }
+    .headers-drawer {
+      margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);
+      display: none; gap: 8px; flex-direction: column;
+    }
+    .headers-drawer.open { display: flex; }
+    .field-input {
+      width: 100%; background: #0d1320; border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; color: var(--text); font-size: 13px; outline: none;
+    }
+    .status-box {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px; margin-bottom: 12px;
+      font-size: 13px; color: var(--muted); display: none;
+    }
+    .status-box.show { display: block; }
+    .status-box.err { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+    .status-box.ok { border-color: rgba(16,185,129,0.5); color: #6ee7b7; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px; margin-bottom: 12px;
+    }
+    .section-title {
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.7px;
+      color: var(--muted); margin-bottom: 8px; font-weight: 700;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .meta-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 8px; margin-top: 8px;
+    }
+    .meta-tile {
+      background: var(--card-2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 8px 10px;
+    }
+    .meta-label { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .meta-val { font-size: 13px; font-weight: 700; margin-top: 2px; word-break: break-word; }
+    .pill-list { display: flex; flex-wrap: wrap; gap: 7px; }
+    .pill {
+      background: var(--pill-bg); border: 1px solid var(--border);
+      color: var(--text); border-radius: 10px; padding: 7px 11px;
+      font-size: 12px; cursor: pointer; user-select: none;
+      display: inline-flex; flex-direction: column; gap: 2px;
+    }
+    .pill .sub { font-size: 10px; color: var(--muted); }
+    .pill.active {
+      background: rgba(59,130,246,0.22);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px rgba(59,130,246,0.4);
+    }
+    .stream-item {
+      display: flex; align-items: flex-start; gap: 10px;
+      background: var(--card-2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px; margin-bottom: 8px; cursor: pointer;
+    }
+    .stream-item.active { border-color: var(--accent); background: rgba(59,130,246,0.12); }
+    .stream-item input[type="checkbox"] { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); }
+    .stream-title { font-size: 13px; font-weight: 700; }
+    .stream-url { font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 2px; }
+    .footer-bar {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      background: rgba(11,15,25,0.95); backdrop-filter: blur(10px);
+      border-top: 1px solid var(--border); padding: 10px 12px;
+      display: flex; gap: 8px; max-width: 780px; margin: 0 auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div class="brand">🌐 LMB HLS Browser <span class="badge">1DM+ SNIFFER</span></div>
+      <span id="sessionBadge" class="badge">READY</span>
+    </div>
+
+    <div class="address-bar">
+      <div class="addr-row">
+        <span class="addr-icon">🔒</span>
+        <textarea id="urlInput" class="addr-input" rows="2" placeholder="Paste webpage URL, direct .m3u8 link, multiple URLs, or range (e.g. https://site.com/ep[01-12]/master.m3u8)"></textarea>
+      </div>
+      <div class="addr-actions">
+        <button class="btn btn-ghost" onclick="pasteFromClipboard()">📋 Paste</button>
+        <button class="btn btn-ghost" onclick="toggleHeaders()">⚙️ Headers</button>
+        <button id="extractBtn" class="btn btn-primary" onclick="extractLinks()">🔍 Extract HLS</button>
+      </div>
+      <div class="hint">
+        Supports single webpage, direct <code>.m3u8</code>, multiple links (one per line), or range syntax like <code>ep[1-12]</code> / <code>ep{1..12}</code>.
+      </div>
+      <div id="headersDrawer" class="headers-drawer">
+        <input id="refererInput" class="field-input" placeholder="Custom Referer (optional, auto-detected from webpage)" />
+        <input id="cookieInput" class="field-input" placeholder="Custom Cookie header (optional)" />
+        <input id="uaInput" class="field-input" placeholder="Custom User-Agent (optional)" />
+      </div>
+    </div>
+
+    <div id="statusBox" class="status-box"></div>
+
+    <div id="resultsWrap" style="display:none;">
+      <div id="streamListCard" class="card" style="display:none;">
+        <div class="section-title">
+          <span>📡 Extracted HLS Streams (<span id="streamCount">0</span>)</span>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="selectAllStreams(true)">All</button>
+            <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="selectAllStreams(false)">None</button>
+          </div>
+        </div>
+        <div id="streamList"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">
+          <span>🎬 Media Details (1DM Preview)</span>
+          <span id="encBadge" class="badge">NONE</span>
+        </div>
+        <input id="titleInput" class="field-input" placeholder="Output filename (without extension)" />
+        <div class="meta-grid">
+          <div class="meta-tile"><div class="meta-label">Duration</div><div id="metaDur" class="meta-val">—</div></div>
+          <div class="meta-tile"><div class="meta-label">Segments</div><div id="metaSeg" class="meta-val">—</div></div>
+          <div class="meta-tile"><div class="meta-label">Est. Size</div><div id="metaSize" class="meta-val">—</div></div>
+          <div class="meta-tile"><div class="meta-label">Container</div>
+            <select id="containerSelect" class="field-input" style="padding:3px 6px;margin-top:2px;">
+              <option value="mkv">MKV (Multi-Audio/Sub)</option>
+              <option value="mp4">MP4 (Universal)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title"><span>📺 Video Quality</span><span id="qualCount" class="badge">0</span></div>
+        <div id="qualityPills" class="pill-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">
+          <span>🔊 Audio Languages</span>
+          <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="toggleAllAudio()">Toggle All</button>
+        </div>
+        <div id="audioPills" class="pill-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">
+          <span>💬 Subtitles</span>
+          <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="toggleAllSubs()">Toggle All</button>
+        </div>
+        <div id="subPills" class="pill-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-bar">
+    <button class="btn btn-danger" onclick="cancelSession()">✖ Cancel</button>
+    <button id="startBtn" class="btn btn-success" disabled onclick="startDownload()">⬇️ Download &amp; Upload to Telegram</button>
+  </div>
+
+  <script>
+    const qs = new URLSearchParams(location.search);
+    const MID = qs.get("mid") || "";
+    const TOKEN = qs.get("token") || "";
+    let extractedStreams = [];
+    let activeIdx = 0;
+    let selectedStreamIdxs = new Set();
+    let selectedVariantIdx = 0;
+    let selectedAudioIdxs = new Set();
+    let selectedSubIdxs = new Set();
+
+    try {
+      if (window.Telegram && window.Telegram.WebApp) {
+        window.Telegram.WebApp.ready();
+        window.Telegram.WebApp.expand();
+      }
+    } catch (e) {}
+
+    function showStatus(msg, cls = "") {
+      const el = document.getElementById("statusBox");
+      el.textContent = msg;
+      el.className = "status-box show " + cls;
+    }
+
+    function toggleHeaders() {
+      document.getElementById("headersDrawer").classList.toggle("open");
+    }
+
+    async function pasteFromClipboard() {
+      try {
+        const txt = await navigator.clipboard.readText();
+        if (txt) {
+          document.getElementById("urlInput").value = txt;
+          showStatus("Pasted URL from clipboard. Click Extract HLS.", "ok");
+        }
+      } catch (e) {
+        showStatus("Clipboard permission denied — paste directly into the address bar.", "err");
+      }
+    }
+
+    async function initSession() {
+      if (!MID || !TOKEN) {
+        showStatus("Missing session parameters. Open this page from /hls in Telegram.", "err");
+        return;
+      }
+      try {
+        const res = await fetch(`/api/hls/session?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}`);
+        const data = await res.json();
+        if (!res.ok) {
+          showStatus(data.error || "Session expired.", "err");
+          return;
+        }
+        if (data.initial_url) {
+          document.getElementById("urlInput").value = data.initial_url;
+          if (data.streams && data.streams.length) {
+            loadStreams(data.streams);
+          } else {
+            extractLinks();
+          }
+        }
+      } catch (e) {
+        showStatus("Failed to connect to bot server: " + e.message, "err");
+      }
+    }
+
+    async function extractLinks() {
+      const raw = document.getElementById("urlInput").value.trim();
+      if (!raw) {
+        showStatus("Paste a webpage URL or .m3u8 link in the address bar first.", "err");
+        return;
+      }
+      const btn = document.getElementById("extractBtn");
+      btn.disabled = true;
+      btn.textContent = "⏳ Sniffing...";
+      showStatus("Scanning page, iframes, and HLS master playlists for qualities, languages & subtitles...");
+      const headers = {};
+      const ref = document.getElementById("refererInput").value.trim();
+      const ck = document.getElementById("cookieInput").value.trim();
+      const ua = document.getElementById("uaInput").value.trim();
+      if (ref) headers["Referer"] = ref;
+      if (ck) headers["Cookie"] = ck;
+      if (ua) headers["User-Agent"] = ua;
+      try {
+        const res = await fetch("/api/hls/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mid: MID, token: TOKEN, url: raw, headers }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.streams || !data.streams.length) {
+          showStatus(data.error || "No HLS streams found on this URL.", "err");
+          document.getElementById("resultsWrap").style.display = "none";
+          document.getElementById("startBtn").disabled = true;
+          return;
+        }
+        loadStreams(data.streams);
+        showStatus(`Found ${data.streams.length} HLS stream(s). Review quality & languages below, then start download.`, "ok");
+      } catch (e) {
+        showStatus("Extraction error: " + e.message, "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔍 Extract HLS";
+      }
+    }
+
+    function loadStreams(streams) {
+      extractedStreams = streams;
+      activeIdx = 0;
+      selectedStreamIdxs = new Set(streams.map((_, i) => i));
+      document.getElementById("resultsWrap").style.display = "block";
+      document.getElementById("startBtn").disabled = false;
+      renderStreamList();
+      selectActiveStream(0);
+    }
+
+    function renderStreamList() {
+      const card = document.getElementById("streamListCard");
+      const wrap = document.getElementById("streamList");
+      document.getElementById("streamCount").textContent = extractedStreams.length;
+      if (extractedStreams.length <= 1) {
+        card.style.display = "none";
+        return;
+      }
+      card.style.display = "block";
+      wrap.innerHTML = "";
+      extractedStreams.forEach((st, idx) => {
+        const row = document.createElement("div");
+        row.className = "stream-item" + (idx === activeIdx ? " active" : "");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = selectedStreamIdxs.has(idx);
+        cb.onclick = (e) => {
+          e.stopPropagation();
+          if (cb.checked) selectedStreamIdxs.add(idx); else selectedStreamIdxs.delete(idx);
+        };
+        const info = document.createElement("div");
+        info.innerHTML = `<div class="stream-title">#${idx + 1} · ${escapeHtml(st.title || "HLS Stream")} (${st.variants.length} qualities, ${st.audio_tracks.length} audio)</div><div class="stream-url">${escapeHtml(st.url)}</div>`;
+        row.onclick = () => selectActiveStream(idx);
+        row.appendChild(cb);
+        row.appendChild(info);
+        wrap.appendChild(row);
+      });
+    }
+
+    function selectAllStreams(flag) {
+      selectedStreamIdxs = flag ? new Set(extractedStreams.map((_, i) => i)) : new Set();
+      renderStreamList();
+    }
+
+    function selectActiveStream(idx) {
+      activeIdx = idx;
+      const st = extractedStreams[idx];
+      if (!st) return;
+      selectedVariantIdx = 0;
+      selectedAudioIdxs = new Set(st.audio_tracks.map((_, i) => i));
+      selectedSubIdxs = new Set(st.subtitles.map((_, i) => i));
+      document.getElementById("titleInput").value = st.title || "";
+      document.getElementById("metaDur").textContent = st.duration_text || "Unknown";
+      document.getElementById("metaSeg").textContent = st.segments ? String(st.segments) : (st.is_live ? "Live" : "Auto");
+      document.getElementById("encBadge").textContent = st.encryption || "NONE";
+      renderStreamList();
+      renderVariants(st);
+      renderAudios(st);
+      renderSubs(st);
+    }
+
+    function renderVariants(st) {
+      const wrap = document.getElementById("qualityPills");
+      wrap.innerHTML = "";
+      document.getElementById("qualCount").textContent = st.variants.length;
+      st.variants.forEach((v, idx) => {
+        const pill = document.createElement("div");
+        pill.className = "pill" + (idx === selectedVariantIdx ? " active" : "");
+        pill.innerHTML = `<strong>${escapeHtml(v.quality)}</strong><span class="sub">${escapeHtml(v.resolution)} · ${escapeHtml(v.bitrate_text)} · ${escapeHtml(v.est_size)}</span>`;
+        pill.onclick = () => {
+          selectedVariantIdx = idx;
+          document.getElementById("metaSize").textContent = v.est_size || "Unknown";
+          renderVariants(st);
+        };
+        wrap.appendChild(pill);
+      });
+      const cur = st.variants[selectedVariantIdx];
+      document.getElementById("metaSize").textContent = (cur && cur.est_size) || "Unknown";
+    }
+
+    function renderAudios(st) {
+      const wrap = document.getElementById("audioPills");
+      wrap.innerHTML = "";
+      if (!st.audio_tracks.length) {
+        wrap.innerHTML = '<div class="pill active"><strong>Embedded Default Audio</strong><span class="sub">Muxed inside video stream</span></div>';
+        return;
+      }
+      st.audio_tracks.forEach((a, idx) => {
+        const pill = document.createElement("div");
+        pill.className = "pill" + (selectedAudioIdxs.has(idx) ? " active" : "");
+        const ch = a.channels ? ` · ${a.channels}ch` : "";
+        pill.innerHTML = `<strong>${escapeHtml(a.label)}</strong><span class="sub">${a.default ? "Default" : "Track"}${escapeHtml(ch)}</span>`;
+        pill.onclick = () => {
+          if (selectedAudioIdxs.has(idx)) selectedAudioIdxs.delete(idx); else selectedAudioIdxs.add(idx);
+          renderAudios(st);
+        };
+        wrap.appendChild(pill);
+      });
+    }
+
+    function toggleAllAudio() {
+      const st = extractedStreams[activeIdx];
+      if (!st) return;
+      if (selectedAudioIdxs.size === st.audio_tracks.length) selectedAudioIdxs.clear();
+      else selectedAudioIdxs = new Set(st.audio_tracks.map((_, i) => i));
+      renderAudios(st);
+    }
+
+    function renderSubs(st) {
+      const wrap = document.getElementById("subPills");
+      wrap.innerHTML = "";
+      if (!st.subtitles.length) {
+        wrap.innerHTML = '<div class="pill"><strong>No External Subtitles</strong><span class="sub">None detected in manifest</span></div>';
+        return;
+      }
+      st.subtitles.forEach((s, idx) => {
+        const pill = document.createElement("div");
+        pill.className = "pill" + (selectedSubIdxs.has(idx) ? " active" : "");
+        pill.innerHTML = `<strong>${escapeHtml(s.label)}</strong><span class="sub">${escapeHtml(s.language)}</span>`;
+        pill.onclick = () => {
+          if (selectedSubIdxs.has(idx)) selectedSubIdxs.delete(idx); else selectedSubIdxs.add(idx);
+          renderSubs(st);
+        };
+        wrap.appendChild(pill);
+      });
+    }
+
+    function toggleAllSubs() {
+      const st = extractedStreams[activeIdx];
+      if (!st) return;
+      if (selectedSubIdxs.size === st.subtitles.length) selectedSubIdxs.clear();
+      else selectedSubIdxs = new Set(st.subtitles.map((_, i) => i));
+      renderSubs(st);
+    }
+
+    async function startDownload() {
+      const chosenIdxs = Array.from(selectedStreamIdxs).sort((a, b) => a - b);
+      if (!chosenIdxs.length) {
+        showStatus("Select at least 1 HLS stream to download.", "err");
+        return;
+      }
+      const btn = document.getElementById("startBtn");
+      btn.disabled = true;
+      btn.textContent = "🚀 Starting in Telegram...";
+      const container = document.getElementById("containerSelect").value;
+      const customTitle = document.getElementById("titleInput").value.trim();
+
+      const items = chosenIdxs.map((sIdx) => {
+        const st = extractedStreams[sIdx];
+        const vIdx = sIdx === activeIdx ? selectedVariantIdx : 0;
+        const variant = st.variants[vIdx] || st.variants[0];
+        const audios = sIdx === activeIdx
+          ? st.audio_tracks.filter((_, i) => selectedAudioIdxs.has(i))
+          : st.audio_tracks;
+        const subs = sIdx === activeIdx
+          ? st.subtitles.filter((_, i) => selectedSubIdxs.has(i))
+          : st.subtitles;
+        return {
+          title: (chosenIdxs.length === 1 && customTitle) ? customTitle : (st.title || `hls_${sIdx + 1}`),
+          url: st.url,
+          source_page: st.source_page || st.url,
+          via_ytdlp: Boolean(st.via_ytdlp),
+          variant,
+          audios,
+          subtitles: subs,
+          duration: st.duration || 0,
+          duration_text: st.duration_text || "Unknown",
+          segments: st.segments || 0,
+          encryption: st.encryption || "None",
+          headers: st.headers || {},
+          container,
+        };
+      });
+
+      try {
+        const res = await fetch("/api/hls/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mid: MID, token: TOKEN, items }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showStatus(data.error || "Failed to start download.", "err");
+          btn.disabled = false;
+          btn.textContent = "⬇️ Download & Upload to Telegram";
+          return;
+        }
+        document.getElementById("sessionBadge").textContent = "STARTED";
+        showStatus("✅ Download started in Telegram! You can close this window now.", "ok");
+        try { if (window.Telegram && window.Telegram.WebApp) setTimeout(() => window.Telegram.WebApp.close(), 900); } catch (e) {}
+      } catch (e) {
+        showStatus("Error: " + e.message, "err");
+        btn.disabled = false;
+        btn.textContent = "⬇️ Download & Upload to Telegram";
+      }
+    }
+
+    async function cancelSession() {
+      try {
+        await fetch("/api/hls/cancel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mid: MID, token: TOKEN }),
+        });
+      } catch (e) {}
+      showStatus("Session cancelled.", "err");
+      try { if (window.Telegram && window.Telegram.WebApp) window.Telegram.WebApp.close(); } catch (e) {}
+    }
+
+    function escapeHtml(str) {
+      return String(str || "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    initSession();
+  </script>
+</body>
+</html>

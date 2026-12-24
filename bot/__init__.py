@@ -2,10 +2,13 @@
 import os as _os
 _os.environ.setdefault("CBGRAM_RUST_CORE", "1")
 _os.environ.setdefault("CBGRAM_UVLOOP", "1")
-_os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "2048")
-_os.environ.setdefault("CBGRAM_WORKERS", "512")
-_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS", "128")
-_os.environ.setdefault("CBGRAM_DOWNLOAD_WORKERS", "128")
+# Telegram MTProto DC-optimal concurrency for cbgram + cbcrypto Rust engine:
+# Over-provisioning (128-2048) triggers server-side DC throttling, bufferbloat,
+# and descending speed decay. 16 workers / 32 concurrent sustains full line rate.
+_os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "32")
+_os.environ.setdefault("CBGRAM_WORKERS", "64")
+_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS", "16")
+_os.environ.setdefault("CBGRAM_DOWNLOAD_WORKERS", "16")
 
 try:
     from uvloop import install

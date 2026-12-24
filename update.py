@@ -277,7 +277,7 @@ def _update_packages():
     if path.exists("requirements.txt"):
         _pip_install("install -U -r requirements.txt")
     _pip_install("uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro")
-    _pip_install('install -U "cbgram[fast]" cbcrypto')
+    _pip_install('install -U "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a"')
     has_megasdk = srun([py_exe, "-c", "from mega import MegaApi"], capture_output=True).returncode == 0
     if not has_megasdk:
         _LOGGER.info("MegaSDK not detected in venv; keeping existing Mega configuration")

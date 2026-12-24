@@ -43,15 +43,10 @@ async def note_floodwait(seconds: float, account: Optional[str] = None) -> None:
     jitter = wait * random.uniform(0.05, 0.15)
     until = time.monotonic() + min(wait + jitter, MAX_SINGLE_SLEEP * 4)
     key = _key(account)
-    async with _lock:
-        # Only extend, never shorten an existing backoff
-        if until > _backoff_until[key]:
-            _backoff_until[key] = until
-        if wait >= SEVERE_THRESHOLD:
-            # Brief global soft-pause so the whole fleet cools down together
-            g_until = time.monotonic() + min(wait * 0.25, 20.0)
-            if g_until > _backoff_until["global"]:
-                _backoff_until["global"] = g_until
+    # Per-account isolation only (Telegram FloodWait is strictly per-account;
+    # never stall healthy accounts/clients with a global freeze).
+    if until > _backoff_until[key]:
+        _backoff_until[key] = until
     LOGGER.warning(
         "FloodWait noted account=%s wait=%.1fs (shared backoff until +%.1fs)",
         key,
@@ -62,12 +57,13 @@ async def note_floodwait(seconds: float, account: Optional[str] = None) -> None:
 
 async def wait_if_needed(account: Optional[str] = None) -> float:
     """
-    Await any active shared backoff for this account (and global).
+    Await any active shared backoff for this account (lock-free fast path).
     Returns the number of seconds actually slept (0 if none).
     """
     key = _key(account)
-    async with _lock:
-        until = max(_backoff_until.get(key, 0.0), _backoff_until.get("global", 0.0))
+    until = _backoff_until.get(key, 0.0)
+    if until <= 0.0:
+        return 0.0
     now = time.monotonic()
     if until <= now:
         return 0.0

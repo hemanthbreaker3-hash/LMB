@@ -998,7 +998,7 @@ class TelegramUploader:
                     + 1
                 )
                 _cfg_threads = int(getattr(Config, 'HYPER_THREADS', 0) or 0)
-                ul_sem = Semaphore(_cfg_threads if _cfg_threads > 0 else min(16, max(4, pool_sz * 2)))
+                ul_sem = Semaphore(_cfg_threads if _cfg_threads > 0 else min(8, max(2, pool_sz)))
 
                 async def _run_parallel_job(pos, dirpath, file_, f_path, part_user_session, s_idx):
                     async with ul_sem:

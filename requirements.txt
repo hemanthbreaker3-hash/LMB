@@ -1,6 +1,6 @@
 # Core Async & Telegram
-cbgram[fast]
-cbcrypto
+cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582
+cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a
 uvloop
 aiofiles
 aiohttp
