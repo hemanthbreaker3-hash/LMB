@@ -194,3 +194,66 @@ def test_ffmpeg_mp4_mov_text_and_attached_pic_removal(tmp_path):
     assert sum(1 for s in streams_mkv if is_primary_video_stream(s)) == 1
     assert sum(1 for s in streams_mkv if s.get("codec_type") == "audio") == audio_count2 == 1
     assert sum(1 for s in streams_mkv if s.get("codec_type") == "subtitle") == sub_count2 == 1
+
+
+def test_ffmpeg_audio_sync_positive_and_negative_delay(tmp_path):
+    import shutil, subprocess
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        return
+
+    src = tmp_path / "sync_src.mkv"
+    out = tmp_path / "sync_out.mkv"
+    subprocess.run(
+        [
+            ffmpeg, "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=160x90:d=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+            "-f", "lavfi", "-i", "sine=frequency=660:duration=3",
+            "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
+            "-c:v", "libx264", "-c:a", "aac", str(src),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    # Track 0: +500ms adelay; Track 1: -500ms (-ss 0.500 + asetpts=PTS-STARTPTS)
+    cmd = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(src),
+        "-ss", "0.500", "-i", str(src),
+        "-map", "0:V?",
+        "-map", "0:1",
+        "-map", "1:2",
+        "-dn",
+        "-c:v", "copy",
+        "-filter:a:0", "adelay=500:all=1", "-c:a:0", "aac", "-b:a:0", "192k",
+        "-filter:a:1", "asetpts=PTS-STARTPTS", "-c:a:1", "aac", "-b:a:1", "192k",
+        str(out),
+    ]
+    subprocess.run(cmd, check=True)
+    streams = _probe_streams(out)
+    audio = [s for s in streams if s.get("codec_type") == "audio"]
+    assert len(audio) == 2
+    assert sum(1 for s in streams if is_primary_video_stream(s)) == 1
+
+
+def test_track_manager_pagination_and_multi_arg_wiring():
+    root = Path(__file__).resolve().parents[1]
+    tm_src = (root / "bot/helper/ext_utils/track_manager.py").read_text(encoding="utf-8")
+    assert "tmcb tpage" in tm_src
+    assert "adelay=" in tm_src
+    assert "asetpts=PTS-STARTPTS" in tm_src
+    assert "track_page_size" in tm_src
+
+    ml_src = (root / "bot/modules/mirror_leech.py").read_text(encoding="utf-8")
+    assert "track_manager=self.track_manager" in ml_src
+    yt_src = (root / "bot/modules/ytdlp.py").read_text(encoding="utf-8")
+    assert 'kwargs.get("track_manager"' in yt_src
+    gd_src = (root / "bot/modules/gallery_dl.py").read_text(encoding="utf-8")
+    assert '"-tm": False' in gd_src
+
+    tl_src = (root / "bot/helper/listeners/task_listener.py").read_text(encoding="utf-8")
+    assert tl_src.index("proceed_track_manager") > tl_src.index("Merge after process")

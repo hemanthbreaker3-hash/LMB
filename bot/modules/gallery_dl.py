@@ -87,6 +87,7 @@ class GalleryDL(TaskListener):
             "-id": "",
             "-up": "",
             "-ud": "",
+            "-tm": False,
             "-trim": "",
             "-nodump": False,
             "-rcf": "",
@@ -117,6 +118,7 @@ class GalleryDL(TaskListener):
         self.name = args["-n"]
         self.up_dest = args["-up"]
         self.dump_dest = args["-ud"]
+        self.track_manager = bool(args.get("-tm", False))
         self.trim_arg = str(args.get("-trim", "") or "").strip()
         self.no_dump = bool(args.get("-nodump", False))
         self.rc_flags = args["-rcf"]

@@ -1028,6 +1028,7 @@ class Mirror(TaskListener):
                     en_requested=self.en_requested,
                     en_qualities=self.en_qualities,
                     en_target_size=self.en_target_size,
+                    track_manager=self.track_manager,
                     te_requested=self.te_requested,
                     te_extract_kinds=self.te_extract_kinds,
                     trim_arg=self.trim_arg,

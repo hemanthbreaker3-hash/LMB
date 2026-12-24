@@ -368,6 +368,7 @@ class TaskConfig:
         self.buzzheavier = False
         self.zip_images = False
         self.merge_videos = False
+        self.track_manager = False
         self.te_requested = False
         self.te_extract_kinds = []
         self.trim_arg = ""

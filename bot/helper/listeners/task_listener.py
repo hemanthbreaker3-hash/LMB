@@ -504,16 +504,6 @@ class TaskListener(TaskConfig):
             self.size = await get_path_size(up_dir)
             self.clear()
 
-        if getattr(self, "track_manager", False):
-            from ..ext_utils.track_manager import proceed_track_manager
-            up_path = await self._postprocess_or_keep("Track manager", proceed_track_manager(self, up_path, gid), up_path)
-            if self.is_cancelled or not up_path:
-                return
-            self.is_file = await aiopath.isfile(up_path)
-            await self._set_name_from_path(up_path, up_dir)
-            self.size = await get_path_size(up_dir)
-            self.clear()
-
         if getattr(self, "manual_reorder", False) or getattr(self, "manual_rm_stream", False) or getattr(self, "reorder_aud", None) or getattr(self, "reorder_sub", None):
             up_path = await self._postprocess_or_keep("Track reorder", self.proceed_reorder(up_path, gid), up_path)
             if self.is_cancelled or not up_path:
@@ -779,6 +769,16 @@ class TaskListener(TaskConfig):
                 else self.proceed_merge(up_path, gid, getattr(self, "merge_custom_name", ""))
             )
             up_path = await self._postprocess_or_keep("Merge", merge_coro, up_path)
+            if self.is_cancelled or not up_path:
+                return
+            self.is_file = await aiopath.isfile(up_path)
+            await self._set_name_from_path(up_path, up_dir)
+            self.size = await get_path_size(up_dir)
+            self.clear()
+
+        if getattr(self, "track_manager", False):
+            from ..ext_utils.track_manager import proceed_track_manager
+            up_path = await self._postprocess_or_keep("Track manager", proceed_track_manager(self, up_path, gid), up_path)
             if self.is_cancelled or not up_path:
                 return
             self.is_file = await aiopath.isfile(up_path)

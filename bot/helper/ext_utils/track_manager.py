@@ -224,12 +224,22 @@ def _sync_from_web_file(session):
                 fi = max(0, int(wt.get("fade_in_ms", 0) or 0))
                 fo = max(0, int(wt.get("fade_out_ms", 0) or 0))
                 if pos < len(f["audio_tracks"]):
-                    f["audio_tracks"][pos]["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
-                    f["audio_tracks"][pos]["cut_start_ms"] = cs
-                    f["audio_tracks"][pos]["cut_end_ms"] = ce
-                    f["audio_tracks"][pos]["volume_pct"] = vol
-                    f["audio_tracks"][pos]["fade_in_ms"] = fi
-                    f["audio_tracks"][pos]["fade_out_ms"] = fo
+                    t_cur = f["audio_tracks"][pos]
+                    t_cur["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
+                    t_cur["cut_start_ms"] = cs
+                    t_cur["cut_end_ms"] = ce
+                    t_cur["volume_pct"] = vol
+                    t_cur["fade_in_ms"] = fi
+                    t_cur["fade_out_ms"] = fo
+                    if "default" in wt and bool(wt["default"]) != bool(t_cur.get("default", False)):
+                        _set_track_flag(t_cur, "default", bool(wt["default"]))
+                    if "title" in wt and str(wt["title"]) != str(t_cur.get("title", "")):
+                        t_cur["title"] = str(wt["title"])
+                        t_cur["metadata_changed"] = True
+                    if "full_lang" in wt and str(wt["full_lang"]) != str(t_cur.get("full_lang", "und")):
+                        t_cur["full_lang"] = str(wt["full_lang"])
+                        t_cur["short_lang"] = wt.get("short_lang") or get_short_lang({"tags": {"language": t_cur["full_lang"], "title": t_cur.get("title", "")}})
+                        t_cur["metadata_changed"] = True
                 elif wt.get("external") and wt.get("ext_path"):
                     f["audio_tracks"].append({
                         "index": 0,
@@ -256,9 +266,21 @@ def _sync_from_web_file(session):
                 if ce > 0 and ce <= cs:
                     ce = 0
                 if pos < len(f["sub_tracks"]):
-                    f["sub_tracks"][pos]["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
-                    f["sub_tracks"][pos]["cut_start_ms"] = cs
-                    f["sub_tracks"][pos]["cut_end_ms"] = ce
+                    t_cur = f["sub_tracks"][pos]
+                    t_cur["delay_ms"] = int(wt.get("delay_ms", 0) or 0)
+                    t_cur["cut_start_ms"] = cs
+                    t_cur["cut_end_ms"] = ce
+                    if "default" in wt and bool(wt["default"]) != bool(t_cur.get("default", False)):
+                        _set_track_flag(t_cur, "default", bool(wt["default"]))
+                    if "forced" in wt and bool(wt["forced"]) != bool(t_cur.get("forced", False)):
+                        _set_track_flag(t_cur, "forced", bool(wt["forced"]))
+                    if "title" in wt and str(wt["title"]) != str(t_cur.get("title", "")):
+                        t_cur["title"] = str(wt["title"])
+                        t_cur["metadata_changed"] = True
+                    if "full_lang" in wt and str(wt["full_lang"]) != str(t_cur.get("full_lang", "und")):
+                        t_cur["full_lang"] = str(wt["full_lang"])
+                        t_cur["short_lang"] = wt.get("short_lang") or get_short_lang({"tags": {"language": t_cur["full_lang"], "title": t_cur.get("title", "")}})
+                        t_cur["metadata_changed"] = True
                 elif wt.get("external") and wt.get("ext_path"):
                     f["sub_tracks"].append({
                         "index": 0,
@@ -439,20 +461,31 @@ def format_tm_ui(session):
         order = cur_file["audio_order"] if is_aud else cur_file["sub_order"]
         selected = cur_file["selected_audio"] if is_aud else cur_file["selected_sub"]
 
+        track_page_size = int(session.get("track_page_size", 6) or 6)
+        total_tracks = len(order)
+        total_tpages = max(1, (total_tracks + track_page_size - 1) // track_page_size)
+        tpage = max(1, min(int(session.get("track_page", 1) or 1), total_tpages))
+        session["track_page"] = tpage
+        t_start = (tpage - 1) * track_page_size
+        t_end = min(t_start + track_page_size, total_tracks)
+        page_order = list(enumerate(order[t_start:t_end], start=t_start))
+
         mode_title = "🎵 Audio Track Selection" if is_aud else "💬 Subtitle Track Selection"
 
         lines = [
             f"<b>{mode_title}</b>",
             f"👤 <b>Planner:</b> {session.get('user_mention', 'User')}",
             "",
-            f"• <b>File:</b> <code>{escape(fname)}</code>\n",
+            f"• <b>File:</b> <code>{escape(fname)}</code>",
+            f"• <b>Tracks:</b> {len(selected)}/{total_tracks} selected" + (f" (Page {tpage}/{total_tpages})" if total_tpages > 1 else "") + "\n",
             "<b>Available Tracks:</b>",
         ]
 
         if not tracks:
             lines.append("<i>No tracks available</i>")
         else:
-            for display_pos, pos in enumerate(order, start=1):
+            for order_idx, pos in page_order:
+                display_pos = order_idx + 1
                 t = tracks[pos]
                 status = "✓" if pos in selected else "✗"
                 lang_disp = escape(str(t.get("short_lang") or "Und"))
@@ -464,13 +497,26 @@ def format_tm_ui(session):
                     flags.append("⭐ Default")
                 if not is_aud and t.get("forced"):
                     flags.append("🚩 Forced")
+                delay_ms = int(t.get("delay_ms", 0) or 0)
+                if delay_ms:
+                    flags.append(f"{delay_ms:+d}ms")
                 flag_text = f" · <b>{' / '.join(flags)}</b>" if flags else ""
                 lines.append(f"{display_pos}. <b>{lang_disp}</b> [{status}] · <code>{language_code}</code>{title_text}{flag_text}")
 
         caption = "\n".join(lines)
+        if len(caption) > 3900:
+            caption = caption[:3890] + "\n<i>…(more tracks on next page)</i>"
 
-        # First column: Available tracks with short language names (b_cols=1)
-        for display_pos, pos in enumerate(order, start=1):
+        if total_tpages > 1:
+            prev_tp = tpage - 1 if tpage > 1 else total_tpages
+            next_tp = tpage + 1 if tpage < total_tpages else 1
+            buttons.data_button("◀️ Prev", f"tmcb tpage {mid} {prev_tp}", position="header")
+            buttons.data_button(f"Tracks {tpage}/{total_tpages}", "tmcb dummy", position="header")
+            buttons.data_button("Next ▶️", f"tmcb tpage {mid} {next_tp}", position="header")
+
+        # First column: Available tracks on current page (keeps total buttons well under Telegram's 100-button limit)
+        for order_idx, pos in page_order:
+            display_pos = order_idx + 1
             t = tracks[pos]
             status = "✓" if pos in selected else "✗"
             btn_label = f"{display_pos}. {t['short_lang']} [{status}]"
@@ -485,14 +531,14 @@ def format_tm_ui(session):
                 forced_icon = "🚩" if t.get("forced") else "⚑"
                 buttons.data_button(f"{forced_icon} Forced #{display_pos}", f"tmcb toggle_forced_sub {mid} {pos}", position="f_body")
 
-        # Up and Down reorder buttons below track list in f_body (fb_cols=2)
+        # Up and Down reorder buttons for current page tracks in f_body (fb_cols=2)
         if len(order) > 1:
             reorder_action = "move_aud" if is_aud else "move_sub"
-            for display_pos in range(len(order)):
-                up_cb = f"tmcb {reorder_action} {mid} {display_pos} -1" if display_pos > 0 else "tmcb dummy"
-                dn_cb = f"tmcb {reorder_action} {mid} {display_pos} 1" if display_pos < len(order) - 1 else "tmcb dummy"
-                buttons.data_button(f"#{display_pos + 1} ⬆️", up_cb, position="f_body")
-                buttons.data_button(f"#{display_pos + 1} ⬇️", dn_cb, position="f_body")
+            for order_idx, _ in page_order:
+                up_cb = f"tmcb {reorder_action} {mid} {order_idx} -1" if order_idx > 0 else "tmcb dummy"
+                dn_cb = f"tmcb {reorder_action} {mid} {order_idx} 1" if order_idx < len(order) - 1 else "tmcb dummy"
+                buttons.data_button(f"#{order_idx + 1} ⬆️", up_cb, position="f_body")
+                buttons.data_button(f"#{order_idx + 1} ⬇️", dn_cb, position="f_body")
 
         # Footer controls: bulk selection, switch track type, and multi-file actions.
         bulk_all = "select_aud_all" if is_aud else "select_sub_all"
@@ -516,7 +562,7 @@ def format_tm_ui(session):
             buttons.data_button("🎛️ Web Sync", f"tmcb websync {mid}", position="footer")
 
         footer_cols = 3
-        return caption, buttons.build_menu(b_cols=1, fb_cols=2, f_cols=footer_cols)
+        return caption, buttons.build_menu(b_cols=1, h_cols=3, fb_cols=2, f_cols=footer_cols)
 
 
 @new_task
@@ -546,6 +592,13 @@ async def tm_callback(client, query: CallbackQuery):
         caption, markup = format_tm_ui(session)
         await edit_message(session["msg"], caption, markup)
 
+    elif cmd == "tpage":
+        target_tpage = int(data[3])
+        session["track_page"] = target_tpage
+        await query.answer(f"Tracks Page {target_tpage}")
+        caption, markup = format_tm_ui(session)
+        await edit_message(session["msg"], caption, markup)
+
     elif cmd == "select_file":
         session["view_mode"] = "select_file"
         await query.answer()
@@ -556,6 +609,7 @@ async def tm_callback(client, query: CallbackQuery):
         target_f_idx = int(data[3])
         session["current_file_idx"] = target_f_idx
         session["view_mode"] = "audio"
+        session["track_page"] = 1
         await query.answer(f"Editing file #{target_f_idx + 1}")
         caption, markup = format_tm_ui(session)
         await edit_message(session["msg"], caption, markup)
@@ -563,6 +617,7 @@ async def tm_callback(client, query: CallbackQuery):
     elif cmd == "view":
         target_view = data[3]
         session["view_mode"] = target_view
+        session["track_page"] = 1
         await query.answer()
         caption, markup = format_tm_ui(session)
         await edit_message(session["msg"], caption, markup)
@@ -723,6 +778,10 @@ async def tm_callback(client, query: CallbackQuery):
                         for flag in ("default", "forced"):
                             _set_track_flag(target_track, flag, bool(source_track.get(flag, False)))
 
+                    for sync_key in ("delay_ms", "cut_start_ms", "cut_end_ms", "volume_pct", "fade_in_ms", "fade_out_ms"):
+                        if sync_key in source_track:
+                            target_track[sync_key] = source_track[sync_key]
+
                 # Include unmatched tracks at the end so they are retained, but
                 # leave them unselected, matching the source selection rules.
                 for target_pos in range(len(target_tracks)):
@@ -858,6 +917,8 @@ async def proceed_track_manager(listener, dl_path, gid):
     if not all_files:
         LOGGER.info("Track Manager: No media files found to inspect.")
         return dl_path
+
+    all_files.sort(key=lambda x: [int(c) if c.isdigit() else c.lower() for c in re.split(r"(\d+)", ospath.basename(x))])
 
     ffmpeg = FFMpeg(listener)
     files_data = []
@@ -1107,22 +1168,21 @@ async def proceed_track_manager(listener, dl_path, gid):
                     if ce > 0 and ce <= cs:
                         ce = 0
                     has_cut = cs > 0 or ce > 0
+                    # Match Web Sync preview sample-accurately:
+                    # negative delay seeks forward (-ss cs + abs(dms)); positive delay uses adelay filter below.
+                    eff_ss = cs + (abs(dms) if dms < 0 else 0)
                     if track.get("external") and track.get("ext_path"):
-                        if dms != 0:
-                            extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}"])
-                        if cs > 0:
-                            extra_inputs.extend(["-ss", f"{cs / 1000.0:.3f}"])
-                        if ce > 0:
+                        if eff_ss > 0:
+                            extra_inputs.extend(["-ss", f"{eff_ss / 1000.0:.3f}"])
+                        if ce > cs:
                             extra_inputs.extend(["-t", f"{(ce - cs) / 1000.0:.3f}"])
                         extra_inputs.extend(["-i", track["ext_path"]])
                         aud_input_map[pos] = (next_in_idx, "a:0")
                         next_in_idx += 1
-                    elif dms != 0 or has_cut:
-                        if dms != 0:
-                            extra_inputs.extend(["-itsoffset", f"{dms / 1000.0:.3f}"])
-                        if cs > 0:
-                            extra_inputs.extend(["-ss", f"{cs / 1000.0:.3f}"])
-                        if ce > 0:
+                    elif dms < 0 or has_cut:
+                        if eff_ss > 0:
+                            extra_inputs.extend(["-ss", f"{eff_ss / 1000.0:.3f}"])
+                        if ce > cs:
                             extra_inputs.extend(["-t", f"{(ce - cs) / 1000.0:.3f}"])
                         extra_inputs.extend(["-i", fp])
                         aud_input_map[pos] = (next_in_idx, str(track["index"]))
@@ -1228,17 +1288,24 @@ async def proceed_track_manager(listener, dl_path, gid):
             for pos in aud_order:
                 if pos in sel_aud:
                     track = aud_tracks[pos]
+                    dms = int(track.get("delay_ms", 0) or 0)
+                    cs_ms = max(0, int(track.get("cut_start_ms", 0) or 0))
+                    ce_ms = max(0, int(track.get("cut_end_ms", 0) or 0))
+                    if ce_ms > 0 and ce_ms <= cs_ms:
+                        ce_ms = 0
                     vol_pct = max(0, min(300, int(track.get("volume_pct", 100) if track.get("volume_pct") is not None else 100)))
                     fi_ms = max(0, int(track.get("fade_in_ms", 0) or 0))
                     fo_ms = max(0, int(track.get("fade_out_ms", 0) or 0))
                     filters = []
+                    if dms < 0 or cs_ms > 0:
+                        filters.append("asetpts=PTS-STARTPTS")
+                    if dms > 0:
+                        filters.append(f"adelay={dms}:all=1")
                     if vol_pct != 100:
                         filters.append(f"volume={vol_pct / 100.0:.3f}")
                     if fi_ms > 0:
                         filters.append(f"afade=t=in:st=0:d={fi_ms / 1000.0:.3f}")
                     if fo_ms > 0:
-                        cs_ms = max(0, int(track.get("cut_start_ms", 0) or 0))
-                        ce_ms = max(0, int(track.get("cut_end_ms", 0) or 0))
                         if ce_ms > cs_ms:
                             fo_st = max(0.0, (ce_ms - cs_ms - fo_ms) / 1000.0)
                             filters.append(f"afade=t=out:st={fo_st:.3f}:d={fo_ms / 1000.0:.3f}")
@@ -1248,6 +1315,8 @@ async def proceed_track_manager(listener, dl_path, gid):
                     else:
                         cmd.extend([f"-c:a:{audio_out_pos}", "copy"])
                     audio_out_pos += 1
+            if vid_modified:
+                cmd.extend(["-avoid_negative_ts", "make_zero"])
             if use_mp4_out:
                 cmd.extend(["-movflags", "+faststart"])
             cmd.append(out_path)

@@ -297,6 +297,7 @@ class YtDlp(TaskListener):
         self.en_requested = bool(kwargs.get("en_requested", False))
         self.en_qualities = list(kwargs.get("en_qualities", None) or [])
         self.en_target_size = int(kwargs.get("en_target_size", 0) or 0)
+        self.track_manager = bool(kwargs.get("track_manager", False))
         self.te_requested = bool(kwargs.get("te_requested", False))
         self.te_extract_kinds = list(kwargs.get("te_extract_kinds") or [])
         self.trim_arg = str(kwargs.get("trim_arg", "") or "").strip()
@@ -530,11 +531,16 @@ class YtDlp(TaskListener):
                 from ..helper.ext_utils.bot_utils import get_size_bytes as _get_en_size_bytes
                 self.en_target_size = int(_get_en_size_bytes(_en_raw.strip()) or 0)
         self.track_manager = bool(
-            args["-trackmanager"]
+            getattr(self, "track_manager", False)
+            or args["-trackmanager"]
             or args["-tr"]
             or args["-track"]
             or args["-tm"]
             or args["-tc"]
+            or any(
+                f in self.options
+                for f in ("-trackmanager", "-tr", "-track", "-tm", "-tc")
+            )
         )
         self.thumb = args["-t"]
         self.thumb_url_override = isinstance(self.thumb, str) and self.thumb.lower().startswith(("http://", "https://"))
