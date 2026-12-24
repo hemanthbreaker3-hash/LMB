@@ -259,7 +259,7 @@ class TaskListener(TaskConfig):
             self.seed = False
             await self.on_upload_error(
                 f"{self.name} Downloaded!\n\nWaiting for other archives to finish, then extract"
-                + (" + merge..." if (getattr(self, "auto_merge", False) or getattr(self, "manual_merge", False)) else "...")
+                + (" + merge..." if (getattr(self, "auto_merge", False) or getattr(self, "manual_merge", False) or getattr(self, "merge_videos", False)) else "...")
             )
             return
         elif self.same_dir:
@@ -321,202 +321,27 @@ class TaskListener(TaskConfig):
             self.join = False
             self.is_file = await aiopath.isfile(dl_path)
 
-        # Video + Video must use the same merge pipeline as -ht (Normal/Advanced),
-        # not the standalone Vt2 executor. For archive inputs, extract first so
-        # the existing merge pipeline sees the videos rather than the ZIP file.
-        vt_mode = getattr(self, "vt_mode", None)
-        vid_mode = getattr(self, "vidMode", None)
-        selected_vt_mode = (vid_mode[0] if isinstance(vid_mode, (list, tuple)) and vid_mode else vt_mode)
-        # User-level Audio Split is evaluated in the shared completion path,
-        # so all downloader types receive the same opt-in behavior. An
-        # explicit -vt choice wins; selecting Audio Split there still uses
-        # the same saved Auto/Manual settings below.
+        # User-level or command-flag Audio Split (-as / -audiosplit / AUDIO_SPLIT_ENABLED).
+        # Deferred until after extraction, merge, metadata, and rename so all task types work.
         task_audio_split = bool(getattr(self, "force_audio_split", False))
         user_audio_split = bool(getattr(self, "user_dict", {}).get("AUDIO_SPLIT_ENABLED", False))
-        if (not getattr(self, "vt_requested", False)
-                and (task_audio_split or user_audio_split)):
-            self.vt_requested = True
-            self.vt_mode = "audio_split"
-            self.vidMode = ["audio_split", "Audio Split (One Video per Audio Track)",
-                            {"audio_split_mode": getattr(self, "user_dict", {}).get("AUDIO_SPLIT_MODE", "auto"), "audio_split_languages": getattr(self, "user_dict", {}).get("AUDIO_SPLIT_LANGUAGES", "")}]
-            vid_mode = self.vidMode
-            selected_vt_mode = "audio_split"
+        deferred_audio_split = None
+        if task_audio_split or user_audio_split:
+            deferred_audio_split = [
+                "audio_split",
+                "Audio Split (One Video per Audio Track)",
+                {
+                    "audio_split_mode": getattr(self, "user_dict", {}).get("AUDIO_SPLIT_MODE", "auto"),
+                    "audio_split_languages": getattr(self, "user_dict", {}).get("AUDIO_SPLIT_LANGUAGES", ""),
+                },
+            ]
             LOGGER.info(
                 "Audio Split enabled for completed task (source=%s, mode=%s, languages=%s)",
                 "command flag" if task_audio_split else "user setting",
                 getattr(self, "user_dict", {}).get("AUDIO_SPLIT_MODE", "auto"),
                 getattr(self, "user_dict", {}).get("AUDIO_SPLIT_LANGUAGES", ""),
             )
-        vt_options = vid_mode[2] if isinstance(vid_mode, (list, tuple)) and len(vid_mode) > 2 and isinstance(vid_mode[2], dict) else {}
-        if selected_vt_mode == "audio_split":
-            vt_options.setdefault("audio_split_mode", getattr(self, "user_dict", {}).get("AUDIO_SPLIT_MODE", "auto"))
-            vt_options.setdefault("audio_split_languages", getattr(self, "user_dict", {}).get("AUDIO_SPLIT_LANGUAGES", ""))
-            if isinstance(self.vidMode, list) and len(self.vidMode) > 2:
-                self.vidMode[2] = vt_options
-        vt_multi_step = bool(vt_options.get('_multi_vt'))
-        # The whole chain is selected up front in the -vt menu before the
-        # download starts; this is the queue of steps still to run after the
-        # current one, so the chain never needs to reopen the menu mid-task.
-        self.vt_queue = list(vt_options.get('_multi_queue') or [])
-        for idx_q, q_item in enumerate(self.vt_queue):
-            if isinstance(q_item, (list, tuple)) and len(q_item) >= 3 and q_item[0] == "audio_split":
-                q_kw = dict(q_item[2] or {})
-                q_kw.setdefault("audio_split_mode", getattr(self, "user_dict", {}).get("AUDIO_SPLIT_MODE", "auto"))
-                q_kw.setdefault("audio_split_languages", getattr(self, "user_dict", {}).get("AUDIO_SPLIT_LANGUAGES", ""))
-                self.vt_queue[idx_q] = (q_item[0], q_item[1], q_kw)
-        # Single-step Video + Video uses the same shared merge pipeline as -ht.
-        # In MULTI VT it runs through the executor so the next tool can consume
-        # the merged output instead of silently ending the chain after the merge.
-        defer_vt_video_merge = bool(
-            getattr(self, "vt_requested", False)
-            and selected_vt_mode == "vid_vid"
-            and not vt_multi_step
-        )
-        if defer_vt_video_merge:
-            merge_mode_label = (vt_options.get('merge_mode') or getattr(self, 'merge_mode', None)
-                                or self.user_dict.get('AUTO_MERGE_MODE', 'normal'))
-            self.merge_mode = 'advanced' if str(merge_mode_label).lower() == 'advanced' else 'normal'
-            self.vt_status_label = f"Video + Video ({self.merge_mode.title()})"
-            archive_exts = (".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2", ".001")
-            if ospath.splitext(dl_path)[1].lower() in archive_exts:
-                self.extract = True
-            self.auto_merge = True
-            self.manual_merge = False
-            self.vidMode = None
-            LOGGER.info(
-                "Video + Video delegated to existing -ht merge flow (mode=%s); extract=%s",
-                getattr(self, "merge_mode", None) or self.user_dict.get("AUTO_MERGE_MODE", "normal"),
-                bool(self.extract),
-            )
-        # If Audio Split is the sole/final VT operation, defer its execution until
-        # after archive extraction, symlinking (for seeding), excluded-file cleanup,
-        # video merging, metadata injection, and auto-rename/name-swap so that
-        # every task type (including unzip -e, zip -z, merge, metadata, rename) works.
-        deferred_vt_mux = None
-        archive_exts_vt = (".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2", ".001")
-        has_archive_for_vt = bool(self.extract or ospath.splitext(dl_path)[1].lower() in archive_exts_vt)
-        if (
-            getattr(self, "vt_requested", False)
-            and getattr(self, "vidMode", None)
-            and not defer_vt_video_merge
-            and not vt_multi_step
-            and has_archive_for_vt
-            and selected_vt_mode in ("vid_aud", "vid_vid_audio", "vid_sub", "merge_all")
-        ):
-            deferred_vt_mux = list(self.vidMode)
-            self.vidMode = None
 
-        deferred_audio_split = None
-        if getattr(self, "vt_requested", False) and getattr(self, "vidMode", None) and not defer_vt_video_merge:
-            if selected_vt_mode == "audio_split" and not self.vt_queue:
-                deferred_audio_split = list(self.vidMode)
-                self.vidMode = None
-            elif self.vt_queue and isinstance(self.vt_queue[-1], (list, tuple)) and self.vt_queue[-1][0] == "audio_split":
-                last_step = self.vt_queue.pop(-1)
-                deferred_audio_split = [last_step[0], last_step[1], dict(last_step[2] or {})]
-                if not self.vt_queue and isinstance(self.vidMode, list) and len(self.vidMode) > 2 and isinstance(self.vidMode[2], dict):
-                    self.vidMode[2]['_multi_vt'] = False
-
-        # Other LMBs operations use the Vt2 executor. MULTI VT is a
-        # sequential chain whose steps were all picked upfront in the -vt
-        # menu (self.vt_queue); each runs in order with no further menus.
-        if (getattr(self, "vt_requested", False) and getattr(self, "vidMode", None)
-                and not defer_vt_video_merge):
-            try:
-                from secrets import token_urlsafe
-                from ..video_utils.executor import VidEcxecutor
-                from ..telegram_helper.filters import CustomFilters
-                gid = token_urlsafe(12)
-                mode_name = getattr(self, "vt_mode", None) or self.vidMode[0]
-                media_modes = {
-                    "vid_vid", "vid_aud", "vid_vid_audio", "vid_sub", "merge_all",
-                    "extract", "trim", "screenshots", "convert", "remove_stream",
-                    "strip_meta", "chapters", "default_audio", "sub_shift", "translate_subs",
-                    "subsync", "compress", "watermark",
-                    "remove_ads_names", "audio_swap", "audio_track",
-                    "audio_split", "video_audio_sync", "audio_channel",
-                    "subtitle_swap", "subtitle_rename", "rmstream", "rename",
-                }
-                if mode_name in media_modes:
-                    try:
-                        extracted_path = await self.proceed_extract(dl_path, gid)
-                        if self.is_cancelled or not extracted_path:
-                            return
-                        if str(extracted_path) != str(dl_path) or self.extract:
-                            dl_path = str(extracted_path)
-                            self.extract = False
-                            self.is_file = await aiopath.isfile(dl_path)
-                            await self._set_name_from_path(dl_path, self.up_dir or self.dir)
-                            self.size = await get_path_size(dl_path)
-                            LOGGER.info("LMBs input prepared from archive/folder (mode=%s, path=%s)", mode_name, dl_path)
-                    except Exception:
-                        LOGGER.error("LMBs archive preparation failed for %s", mode_name, exc_info=True)
-                        await self.on_upload_error("LMBs could not extract the input archive. Check the archive and make sure extraction tools are installed.")
-                        return
-                privileged_vt_modes = {"compress", "watermark", "subsync", "video_audio_sync", "remove_ads_names"}
-                is_privileged = await CustomFilters.sudo("", self.message) or await CustomFilters.authorized("", self.message)
-                while self.vidMode:
-                    mode_name, selected_name, kwargs = self.vidMode
-                    # Keep the actual input basename for metadata-only Audio Track
-                    # edits. A selector/menu label must never become the upload name.
-                    source_basename = ospath.basename(dl_path) if mode_name == "audio_track" else None
-                    if mode_name in privileged_vt_modes and not is_privileged:
-                        LOGGER.warning(
-                            "Blocked restricted LMB '%s' for non-sudo user %s",
-                            mode_name, self.user_id,
-                        )
-                        await self.on_upload_error(
-                            f"{mode_name.title()} is available only to the bot owner or sudo users."
-                        )
-                        return
-                    kwargs = dict(kwargs or {})
-                    multi_vt = bool(kwargs.pop('_multi_vt', False))
-                    kwargs.pop('_multi_queue', None)
-                    self.vt_mode = mode_name
-                    self.vidMode = [mode_name, selected_name, kwargs]
-                    LOGGER.info("LMBs processing started: %s", mode_name or 'Rename')
-                    result_path = await VidEcxecutor(self, dl_path, gid, False).execute()
-                    if result_path and await aiopath.exists(str(result_path)):
-                        dl_path = str(result_path)
-                        if mode_name == "audio_track" and source_basename:
-                            # Audio Track only changes audio metadata; preserve the
-                            # source filename even if an old selector value leaked
-                            # into the executor's output name.
-                            result_dir = ospath.dirname(dl_path)
-                            expected_path = ospath.join(result_dir, source_basename)
-                            if ospath.basename(dl_path) != source_basename:
-                                try:
-                                    if not await aiopath.exists(expected_path):
-                                        await sync_to_async(os_replace, dl_path, expected_path)
-                                        dl_path = expected_path
-                                except Exception:
-                                    LOGGER.warning("Could not restore original Audio Track filename", exc_info=True)
-                        self.name = ospath.basename(dl_path)
-                    else:
-                        await self.on_upload_error(f"Video tool failed: {mode_name or 'Rename'}")
-                        return
-                    LOGGER.info("LMBs processing completed: %s", mode_name or 'Rename')
-                    if not multi_vt:
-                        break
-                    # Preserve the current output as the input to the next tool.
-                    self.link = dl_path
-                    self.name = ospath.basename(dl_path)
-                    if self.vt_queue:
-                        # The rest of the chain was already picked by the user
-                        # before the download started; consume the next step
-                        # without reopening the menu.
-                        next_mode, next_name, next_kwargs = self.vt_queue.pop(0)
-                        next_kwargs = dict(next_kwargs or {})
-                        next_kwargs['_multi_vt'] = bool(self.vt_queue)
-                        self.vidMode = [next_mode, next_name, next_kwargs]
-                        continue
-                    self.vidMode = None
-                    break
-                self.vidMode = None
-            except Exception as e:
-                LOGGER.error("LMBs processing failed", exc_info=True)
-                await self.on_upload_error(f"LMBs failed: {e}")
-                return
         self.size = await get_path_size(dl_path)
         self.is_file = await aiopath.isfile(dl_path)
 
@@ -545,7 +370,7 @@ class TaskListener(TaskConfig):
         #   4) merge ONLY IF merge is enabled
         multi_archive_folder = bool(getattr(self, "folder_name", "")) and not self.is_file
         merge_enabled = bool(
-            getattr(self, "auto_merge", False) or getattr(self, "manual_merge", False)
+            getattr(self, "auto_merge", False) or getattr(self, "manual_merge", False) or getattr(self, "merge_videos", False)
         )
 
         if multi_archive_folder and not self.is_nzb:
@@ -679,6 +504,33 @@ class TaskListener(TaskConfig):
             self.size = await get_path_size(up_dir)
             self.clear()
 
+        if getattr(self, "te_extract_kinds", None) or getattr(self, "te_requested", False):
+            try:
+                from secrets import token_urlsafe
+                from ..video_utils.executor import VidEcxecutor
+                te_gid = gid or token_urlsafe(12)
+                te_kinds = list(getattr(self, "te_extract_kinds", None) or [])
+                self.vidMode = ["extract", "", {"extract_kinds": te_kinds}] if te_kinds else ["extract", "", {}]
+                LOGGER.info("Track Extract (-te) started on path: %s (kinds=%s)", up_path, te_kinds or "interactive")
+                te_res = await VidEcxecutor(self, up_path, te_gid, False).execute()
+                self.vidMode = None
+                if self.is_cancelled:
+                    return
+                if te_res and await aiopath.exists(str(te_res)):
+                    up_path = str(te_res)
+                    self.is_file = await aiopath.isfile(up_path)
+                    await self._set_name_from_path(up_path, up_dir)
+                    self.size = await get_path_size(up_path)
+                    self.clear()
+                else:
+                    await self.on_upload_error("Track Extract (-te) failed: no output produced.")
+                    return
+            except Exception as e:
+                self.vidMode = None
+                LOGGER.error("Track Extract (-te) failed", exc_info=True)
+                await self.on_upload_error(f"Track Extract (-te) failed: {e}")
+                return
+
         if getattr(self, "track_manager", False):
             from ..ext_utils.track_manager import proceed_track_manager
             up_path = await self._postprocess_or_keep("Track manager", proceed_track_manager(self, up_path, gid), up_path)
@@ -773,30 +625,6 @@ class TaskListener(TaskConfig):
             await self._set_name_from_path(up_path, up_dir)
             self.size = await get_path_size(up_dir)
             self.clear()
-
-        if deferred_vt_mux is not None:
-            try:
-                from secrets import token_urlsafe
-                from ..video_utils.executor import VidEcxecutor
-                mux_gid = gid or token_urlsafe(12)
-                m_mode, m_name, m_kwargs = deferred_vt_mux
-                self.vt_mode = m_mode
-                self.vidMode = [m_mode, m_name, dict(m_kwargs or {})]
-                LOGGER.info("Deferred %s processing started on extracted path: %s", m_mode, up_path)
-                mux_res = await VidEcxecutor(self, up_path, mux_gid, False).execute()
-                self.vidMode = None
-                if self.is_cancelled:
-                    return
-                if mux_res and await aiopath.exists(str(mux_res)):
-                    up_path = str(mux_res)
-                    self.is_file = await aiopath.isfile(up_path)
-                    await self._set_name_from_path(up_path, up_dir)
-                    self.size = await get_path_size(up_path)
-                    self.clear()
-            except Exception as e:
-                LOGGER.error("Deferred VT mux failed", exc_info=True)
-                await self.on_upload_error(f"Video Tools mux failed: {e}")
-                return
 
         # Intro/Subtitle MUST run before metadata: apply_intro_subtitle overlays
         # the intro via a filter_complex ("[0:v:0][1:v:0]overlay=...[outv]"),
@@ -933,7 +761,6 @@ class TaskListener(TaskConfig):
                 as_kwargs.pop("_multi_queue", None)
                 as_kwargs.setdefault("audio_split_mode", getattr(self, "user_dict", {}).get("AUDIO_SPLIT_MODE", "auto"))
                 as_kwargs.setdefault("audio_split_languages", getattr(self, "user_dict", {}).get("AUDIO_SPLIT_LANGUAGES", ""))
-                self.vt_mode = as_mode
                 self.vidMode = [as_mode, as_name, as_kwargs]
                 LOGGER.info("Audio Split processing started on prepared path: %s", up_path)
                 as_result = await VidEcxecutor(self, up_path, as_gid, False).execute()

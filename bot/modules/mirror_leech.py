@@ -187,8 +187,8 @@ class Mirror(TaskListener):
             "-merge": False,
             "-ses": False,
             "-yt": False,
-            "-vt": False,
             "-en": False,
+            "-te": False,
             "-ea": False,
             "-gf": False,
             "-tmv": False,
@@ -282,12 +282,6 @@ class Mirror(TaskListener):
                 args[flag] = True
         input_list = [token for token in input_list if token not in ("-as", "-audosplit", "-audiosplit")]
 
-        # -vt is a standalone boolean flag. The generic parser otherwise treats
-        # the following URL as its value (e.g. `/lh -vt https://...`), which
-        # leaves args['link'] empty and prevents the menu from opening.
-        if "-vt" in input_list:
-            args["-vt"] = True
-            input_list = [token for token in input_list if token != "-vt"]
         if "-en" in input_list:
             from re import match as _en_re_match
             _new_input_list = []
@@ -308,6 +302,21 @@ class Mirror(TaskListener):
                 _new_input_list.append(input_list[_idx])
                 _idx += 1
             input_list = _new_input_list
+        if "-te" in input_list:
+            _te_new, _ti = [], 0
+            _te_kinds = {"audio", "subs", "video", "all"}
+            while _ti < len(input_list):
+                if input_list[_ti] == "-te":
+                    args["-te"] = True
+                    if _ti + 1 < len(input_list) and str(input_list[_ti + 1]).strip().lower() in _te_kinds:
+                        args["-te"] = str(input_list[_ti + 1]).strip().lower()
+                        _ti += 2
+                        continue
+                    _ti += 1
+                    continue
+                _te_new.append(input_list[_ti])
+                _ti += 1
+            input_list = _te_new
         if "-tmv" in input_list:
             args["-tmv"] = True
             input_list = [token for token in input_list if token != "-tmv"]
@@ -409,8 +418,6 @@ class Mirror(TaskListener):
         self.is_seedr = args["-seedr"] or self.is_seedr
         self.is_yt = args["-yt"]
         self.hls_requested = hls_requested
-        self.vt_requested = bool(args.get("-vt", False))
-        self.vt_mode = None
         self.extract_audio = args.get("-ea", False)
         if args.get("-gf", False) and not self.up_dest:
             self.up_dest = "gofile"
@@ -423,6 +430,12 @@ class Mirror(TaskListener):
         else:
             self.en_target_size = int(getattr(self, "en_target_size", 0) or 0)
         self.en_qualities = list(getattr(self, "en_qualities", None) or [])
+        _te_raw = args.get("-te", False)
+        self.te_requested = bool(_te_raw) or bool(getattr(self, "te_requested", False))
+        if isinstance(_te_raw, str) and _te_raw.strip().lower() in {"audio", "subs", "video", "all"}:
+            self.te_extract_kinds = [_te_raw.strip().lower()]
+        else:
+            self.te_extract_kinds = list(getattr(self, "te_extract_kinds", None) or [])
 
         user_auto_merge = self.user_dict.get("AUTO_MERGE", False) or (
             "AUTO_MERGE" not in self.user_dict and getattr(Config, "AUTO_MERGE", False)
@@ -430,7 +443,7 @@ class Mirror(TaskListener):
         if user_auto_merge:
             self.auto_merge = True
             self.merge_mode = self.user_dict.get("AUTO_MERGE_MODE", "normal")
-        # -i N -m FolderName: when merge is enabled (settings or later -vt/-ht),
+        # -i N -m FolderName: when merge is enabled (settings, -am/-mv, or -ht),
         # all multi downloads land in the same folder and the leader merges
         # before upload. Folder-only multi without merge still just collects files.
         if self.folder_name and user_auto_merge:
@@ -766,52 +779,52 @@ class Mirror(TaskListener):
                     ht_tasks.setdefault(self.multi_tag, {})["saved_en"] = list(self.en_qualities)
                     ht_tasks[self.multi_tag]["saved_en_size"] = self.en_target_size
 
-        # Process -vt BEFORE run_multi so sibling multi (-i) tasks inherit
-        # the selected Video Tools mode via same_dir["_vt_config"] without
-        # popping up duplicate menus or racing each other.
-        if self.vt_requested and not getattr(self, "vidMode", None):
-            saved_vt = None
-            if isinstance(getattr(self, "same_dir", None), dict) and "_vt_config" in self.same_dir:
-                saved_vt = self.same_dir["_vt_config"]
-            elif self.multi_tag and self.multi_tag in ht_tasks and "saved_vt" in ht_tasks[self.multi_tag]:
-                saved_vt = ht_tasks[self.multi_tag]["saved_vt"]
-            if saved_vt:
-                self.vidMode = [saved_vt[0], saved_vt[1], dict(saved_vt[2] or {})]
+        # Process -te BEFORE run_multi so sibling multi (-i) tasks inherit
+        # the selected Track Extract kinds via same_dir["_te_config"].
+        if self.te_requested and not getattr(self, "te_extract_kinds", None):
+            saved_te = None
+            if isinstance(getattr(self, "same_dir", None), dict) and "_te_config" in self.same_dir:
+                saved_te = self.same_dir["_te_config"]
+            elif self.multi_tag and self.multi_tag in ht_tasks and "saved_te" in ht_tasks[self.multi_tag]:
+                saved_te = ht_tasks[self.multi_tag]["saved_te"]
+            if saved_te:
+                self.te_extract_kinds = list(saved_te)
             else:
-                from ..helper.video_utils.selector import SelectMode
-                self.vidMode = await SelectMode(self, False).get_buttons()
-                if not self.vidMode or getattr(self, "is_cancelled", False):
-                    await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
+                from ..helper.video_utils.te_menu import choose_te_extract_kinds
+                self.te_extract_kinds = await choose_te_extract_kinds(
+                    self.client, self.message, self.user_id
+                )
+                if not self.te_extract_kinds or getattr(self, "is_cancelled", False):
+                    await send_message(self.message, "<blockquote>Track Extract (-te) cancelled or timed out; download was not started.</blockquote>")
                     await self.remove_from_same_dir()
                     await delete_links(self.message)
                     return
-                # Auto-group multi (-i N) tasks into a shared folder when the user
-                # selects a multi-file merge mode (Video + Audio / Video + Subtitle /
-                # Video + Video) even if they forgot to pass -m FolderName.
-                if (
-                    self.multi > 1
-                    and not self.folder_name
-                    and self.vidMode[0] in ("vid_aud", "vid_vid_audio", "vid_sub", "vid_vid", "merge_all")
-                ):
-                    auto_folder = f"vt_{self.mid}"
-                    self.folder_name = f"/{auto_folder}"
-                    async with task_dict_lock:
-                        self.same_dir[self.folder_name] = {
-                            "total": self.multi,
-                            "expected": self.multi,
-                            "tasks": {self.mid},
-                        }
-                    if isinstance(self.options, str):
-                        if "-m " not in f"{self.options} ":
-                            self.options = f"{self.options} -m {auto_folder}".strip()
-                    elif isinstance(self.options, list):
-                        if "-m" not in self.options:
-                            self.options.extend(["-m", auto_folder])
                 if isinstance(getattr(self, "same_dir", None), dict):
-                    self.same_dir["_vt_config"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
+                    self.same_dir["_te_config"] = list(self.te_extract_kinds)
                 if self.multi_tag:
-                    ht_tasks.setdefault(self.multi_tag, {})["saved_vt"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
-            self.vt_mode = self.vidMode[0]
+                    ht_tasks.setdefault(self.multi_tag, {})["saved_te"] = list(self.te_extract_kinds)
+
+        # Auto-group multi (-i N) tasks into a shared folder when -am / -mv / merge
+        # is requested even if the user did not explicitly pass -m FolderName.
+        if (
+            self.multi > 1
+            and not self.folder_name
+            and (self.merge_videos or self.auto_merge or self.manual_merge)
+        ):
+            auto_folder = f"merge_{self.mid}"
+            self.folder_name = f"/{auto_folder}"
+            async with task_dict_lock:
+                self.same_dir[self.folder_name] = {
+                    "total": self.multi,
+                    "expected": self.multi,
+                    "tasks": {self.mid},
+                }
+            if isinstance(self.options, str):
+                if "-m " not in f"{self.options} ":
+                    self.options = f"{self.options} -m {auto_folder}".strip()
+            elif isinstance(self.options, list):
+                if "-m" not in self.options:
+                    self.options.extend(["-m", auto_folder])
 
         await self.run_multi(input_list, Mirror)
 
@@ -908,9 +921,6 @@ class Mirror(TaskListener):
         if len(self.link) > 0:
             LOGGER.info(self.link)
 
-        # Ensure vt_mode is synced if vidMode was injected externally
-        if self.vt_requested and getattr(self, 'vidMode', None) and not getattr(self, 'vt_mode', None):
-            self.vt_mode = self.vidMode[0]
 
 
         try:
@@ -1034,12 +1044,11 @@ class Mirror(TaskListener):
                     bulk=self.bulk,
                     multi_tag=self.multi_tag,
                     options=self.options,
-                    vt_requested=self.vt_requested,
-                    vidMode=getattr(self, "vidMode", None),
-                    vt_mode=self.vt_mode,
                     en_requested=self.en_requested,
                     en_qualities=self.en_qualities,
                     en_target_size=self.en_target_size,
+                    te_requested=self.te_requested,
+                    te_extract_kinds=self.te_extract_kinds,
                 ).new_event()
             )
             return
@@ -1304,6 +1313,8 @@ class Mirror(TaskListener):
             "ffmpeg_cmds": self.ffmpeg_cmds,
             "ht_flag": self.ht_flag,
             "track_manager": getattr(self, "track_manager", False),
+            "te_requested": getattr(self, "te_requested", False),
+            "te_extract_kinds": list(getattr(self, "te_extract_kinds", None) or []),
             "manual_rm_stream": getattr(self, "manual_rm_stream", False),
             "manual_reorder": getattr(self, "manual_reorder", False),
             "reorder_aud": getattr(self, "reorder_aud", []),
@@ -1378,13 +1389,11 @@ class Mirror(TaskListener):
                     sub_task.buzzheavier = getattr(self, "buzzheavier", False)
                     sub_task.zip_images = getattr(self, "zip_images", False)
                     sub_task.merge_videos = getattr(self, "merge_videos", False)
-                    sub_task.vt_requested = getattr(self, "vt_requested", False)
-                    sub_task.vt_mode = getattr(self, "vt_mode", None)
                     sub_task.en_requested = getattr(self, "en_requested", False)
                     sub_task.en_qualities = list(getattr(self, "en_qualities", None) or [])
                     sub_task.en_target_size = int(getattr(self, "en_target_size", 0) or 0)
-                    if getattr(self, "vidMode", None):
-                        sub_task.vidMode = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
+                    sub_task.te_requested = getattr(self, "te_requested", False)
+                    sub_task.te_extract_kinds = list(getattr(self, "te_extract_kinds", None) or [])
                     sub_task.name = self.name
                     sub_task.custom_name = getattr(self, "custom_name", "")
                     sub_task.folder_name = self.folder_name

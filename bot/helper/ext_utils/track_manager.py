@@ -23,7 +23,7 @@ from ...core.config_manager import BinConfig, Config
 from ..telegram_helper.button_build import ButtonMaker
 from .bot_utils import new_task, sync_to_async
 from .media_utils import FFMpeg, FFProgress, get_document_type
-from .track_manager_utils import build_stream_map_args, selected_track_counts
+from .track_manager_utils import build_stream_map_args, is_primary_video_stream, selected_track_counts
 from ..mirror_leech_utils.status_utils.ffmpeg_status import FFmpegStatus
 from ..telegram_helper.message_utils import delete_message, edit_message, send_message, update_status_message
 
@@ -188,7 +188,7 @@ def _write_tm_sync_file(session):
             ],
         }
         sync_path = ospath.join(_TM_SYNC_DIR, f"{mid}.json")
-        tmp_path = f"{sync_path}.tmp"
+        tmp_path = f"{sync_path}.{token_urlsafe(4)}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
         from os import replace as _os_replace
@@ -910,7 +910,7 @@ async def proceed_track_manager(listener, dl_path, gid):
                 "name": ospath.basename(fp),
                 "audio_tracks": audio_tracks,
                 "sub_tracks": sub_tracks,
-                "video_stream_count": sum(1 for stream in streams if stream.get("codec_type") == "video"),
+                "video_stream_count": sum(1 for stream in streams if is_primary_video_stream(stream)),
                 "audio_order": list(range(len(audio_tracks))),
                 "sub_order": list(range(len(sub_tracks))),
                 "selected_audio": set(range(len(audio_tracks))),
@@ -1021,6 +1021,7 @@ async def proceed_track_manager(listener, dl_path, gid):
 
             aud_modified = (
                 len(sel_aud) != len(aud_tracks)
+                or sel_aud != set(range(len(aud_tracks)))
                 or aud_order != list(range(len(aud_tracks)))
                 or any(
                     pos in sel_aud
@@ -1040,6 +1041,7 @@ async def proceed_track_manager(listener, dl_path, gid):
             )
             sub_modified = (
                 len(sel_sub) != len(sub_tracks)
+                or sel_sub != set(range(len(sub_tracks)))
                 or sub_order != list(range(len(sub_tracks)))
                 or any(
                     pos in sel_sub
@@ -1067,14 +1069,28 @@ async def proceed_track_manager(listener, dl_path, gid):
                 )
                 continue
 
-            out_path = f"{fp}.tm_out.mkv"
+            src_ext = ospath.splitext(fp)[1].lower()
+            mp4_audio_ok = {"aac", "mp3", "ac3", "eac3", "alac", "mp2", "opus", ""}
+            mp4_sub_ok = {"mov_text", "tx3g", "srt", "subrip", "webvtt", ""}
+            use_mp4_out = False
+            if src_ext in (".mp4", ".m4v", ".mov"):
+                sel_aud_codecs = {str(aud_tracks[pos].get("codec") or "").lower() for pos in aud_order if pos in sel_aud and 0 <= pos < len(aud_tracks)}
+                sel_sub_codecs = {str(sub_tracks[pos].get("codec") or "").lower() for pos in sub_order if pos in sel_sub and 0 <= pos < len(sub_tracks)}
+                has_non_mp4_ext_sub = any(
+                    sub_tracks[pos].get("external") and ospath.splitext(str(sub_tracks[pos].get("ext_path") or ""))[1].lower() not in (".srt", ".vtt", "")
+                    for pos in sub_order if pos in sel_sub and 0 <= pos < len(sub_tracks)
+                )
+                if sel_aud_codecs.issubset(mp4_audio_ok) and sel_sub_codecs.issubset(mp4_sub_ok) and not has_non_mp4_ext_sub:
+                    use_mp4_out = True
+            out_ext = src_ext if use_mp4_out else ".mkv"
+            out_path = f"{fp}.tm_out{out_ext}"
             progress_obj = _TrackManagerProgress()
             progress_obj.listener = listener
             progress_obj.path = fp
             progress_obj.outfile = out_path
             status_obj = progress_obj
             async with task_dict_lock:
-                task_dict[mid] = FFmpegStatus(listener, progress_obj, gid, "VT:Track Manager (Remux)")
+                task_dict[mid] = FFmpegStatus(listener, progress_obj, gid, "Track Manager (Remux)")
                 status_registered = True
             with suppress(Exception):
                 await update_status_message(listener.message.chat.id)
@@ -1154,6 +1170,7 @@ async def proceed_track_manager(listener, dl_path, gid):
             stream_map_args, audio_out_pos, subtitle_out_pos = build_stream_map_args(
                 aud_order, sel_aud, aud_input_map, aud_tracks,
                 sub_order, sel_sub, sub_input_map, sub_tracks,
+                preserve_attachments=(out_ext == ".mkv" and src_ext == ".mkv"),
             )
             cmd.extend(stream_map_args)
             cmd.extend(["-map_metadata", "0", "-map_chapters", "0"])
@@ -1193,8 +1210,20 @@ async def proceed_track_manager(listener, dl_path, gid):
                         cmd.extend(["-disposition:s:" + str(subtitle_out_pos), "+".join(flags) if flags else "0"])
                         subtitle_out_pos += 1
 
-            # Per-stream codec/filter: copy video, subs, and untouched audio; re-encode only filtered audio tracks.
-            cmd.extend(["-c:v", "copy"] + (["-c:s", "copy"] if subtitle_out_pos > 0 else []))
+            # Per-stream codec/filter: copy video, compatible subs, and untouched audio;
+            # transcode incompatible subtitle codecs (e.g. mov_text -> srt in MKV) and filtered audio.
+            cmd.extend(["-c:v", "copy"])
+            sub_codec_idx = 0
+            for pos in sub_order:
+                if pos in sel_sub and 0 <= pos < len(sub_tracks):
+                    sc = str(sub_tracks[pos].get("codec") or "").lower()
+                    if out_ext == ".mkv" and sc in ("mov_text", "tx3g"):
+                        cmd.extend([f"-c:s:{sub_codec_idx}", "srt"])
+                    elif use_mp4_out and sc not in ("mov_text", "tx3g"):
+                        cmd.extend([f"-c:s:{sub_codec_idx}", "mov_text"])
+                    else:
+                        cmd.extend([f"-c:s:{sub_codec_idx}", "copy"])
+                    sub_codec_idx += 1
             audio_out_pos = 0
             for pos in aud_order:
                 if pos in sel_aud:
@@ -1219,6 +1248,8 @@ async def proceed_track_manager(listener, dl_path, gid):
                     else:
                         cmd.extend([f"-c:a:{audio_out_pos}", "copy"])
                     audio_out_pos += 1
+            if use_mp4_out:
+                cmd.extend(["-movflags", "+faststart"])
             cmd.append(out_path)
             proc = await create_subprocess_exec(*cmd, stderr=PIPE)
             listener.subproc = proc
@@ -1239,7 +1270,7 @@ async def proceed_track_manager(listener, dl_path, gid):
                 # Never replace the source unless the produced file exactly
                 # matches the selected audio/subtitle counts and keeps video.
                 output_streams = await ffmpeg.get_streams(out_path)
-                actual_video = sum(1 for stream in output_streams if stream.get("codec_type") == "video")
+                actual_video = sum(1 for stream in output_streams if is_primary_video_stream(stream))
                 actual_audio = sum(1 for stream in output_streams if stream.get("codec_type") == "audio")
                 actual_subs = sum(1 for stream in output_streams if stream.get("codec_type") == "subtitle")
                 expected_audio, expected_subs = selected_track_counts(
@@ -1257,7 +1288,17 @@ async def proceed_track_manager(listener, dl_path, gid):
                     await remove(out_path)
                     continue
 
-                await move(out_path, fp)
+                if out_ext == ".mkv" and src_ext in (".mp4", ".m4v", ".mov"):
+                    target_fp = f"{ospath.splitext(fp)[0]}.mkv"
+                    await move(out_path, target_fp)
+                    if target_fp != fp and await aiopath.exists(fp):
+                        with suppress(OSError):
+                            await remove(fp)
+                    if dl_path == fp:
+                        dl_path = target_fp
+                    fp = target_fp
+                else:
+                    await move(out_path, fp)
                 LOGGER.info(
                     f"Track Manager updated {fp}: video={actual_video}, "
                     f"audio={actual_audio}, subtitles={actual_subs}"

@@ -1469,7 +1469,7 @@ class FFMpeg:
             await remove(output)
         return False
 
-    async def merge_tracks(self, video_files, audio_files, sub_files, output_file, gid, a_langs=None, s_langs=None):
+    async def merge_tracks(self, video_files, audio_files, sub_files, output_file, gid, a_langs=None, s_langs=None, default_added_audio=False, soundhandler_default=False):
         cores, threads = ffmpeg_layout()
         self.clear()
         a_langs = a_langs or []
@@ -1515,10 +1515,33 @@ class FFMpeg:
 
         total_streams_num = (1 if len(video_files) > 1 else len(video_files)) + len(audio_files) + len(sub_files)
 
+        orig_audio_count = 0
+        orig_sub_codecs = []
         if len(video_files) > 0:
-            cmd.extend(["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"])
-            for idx in range(1, total_streams_num):
-                cmd.extend(["-map", f"{idx}:a?", "-map", f"{idx}:s?"])
+            try:
+                v0_streams = await get_streams(video_files[0]) or []
+                orig_audio_count = sum(1 for st in v0_streams if st.get("codec_type") == "audio")
+                orig_sub_codecs = [
+                    str(st.get("codec_name") or "").lower()
+                    for st in v0_streams if st.get("codec_type") == "subtitle"
+                ]
+            except Exception:
+                orig_audio_count = 0
+                orig_sub_codecs = []
+
+        audio_start_idx = 1 if len(video_files) > 0 else 0
+        sub_start_idx = audio_start_idx + len(audio_files)
+
+        if len(video_files) > 0:
+            cmd.extend(["-map", "0:V?", "-map", "0:a?"])
+            for idx in range(audio_start_idx, sub_start_idx):
+                cmd.extend(["-map", f"{idx}:a?"])
+            cmd.extend(["-map", "0:s?"])
+            for idx in range(sub_start_idx, total_streams_num):
+                cmd.extend(["-map", f"{idx}:s?"])
+            if output_file.lower().endswith(".mkv") and video_files[0].lower().endswith(".mkv"):
+                cmd.extend(["-map", "0:t?"])
+            cmd.append("-dn")
         else:
             for idx in range(total_streams_num):
                 cmd.extend(["-map", f"{idx}"])
@@ -1534,7 +1557,29 @@ class FFMpeg:
             if slang:
                 cmd.extend([f"-metadata:s:s:{idx}", f"language={slang}", f"-metadata:s:s:{idx}", f"title={slang}"])
 
-        cmd.extend(["-c", "copy", "-threads", f"{threads}", output_file])
+        if default_added_audio or soundhandler_default:
+            if len(audio_files) > 0:
+                for orig_idx in range(orig_audio_count):
+                    cmd.extend([f"-disposition:a:{orig_idx}", "0"])
+                for added_n in range(len(audio_files)):
+                    out_a_idx = orig_audio_count + added_n
+                    cmd.extend([f"-disposition:a:{out_a_idx}", "default" if added_n == 0 else "0"])
+                    cmd.extend([f"-metadata:s:a:{out_a_idx}", "handler_name=SoundHandler"])
+            elif orig_audio_count > 0:
+                cmd.extend(["-disposition:a:0", "default", "-metadata:s:a:0", "handler_name=SoundHandler"])
+            if len(sub_files) > 0 and len(orig_sub_codecs) == 0:
+                cmd.extend(["-disposition:s:0", "default"])
+
+        cmd.extend(["-c:v", "copy", "-c:a", "copy"])
+        total_subs = len(orig_sub_codecs) + len(sub_files)
+        if total_subs > 0:
+            is_mkv_out = output_file.lower().endswith(".mkv")
+            for s_idx in range(total_subs):
+                if is_mkv_out and s_idx < len(orig_sub_codecs) and orig_sub_codecs[s_idx] in ("mov_text", "tx3g"):
+                    cmd.extend([f"-c:s:{s_idx}", "srt"])
+                else:
+                    cmd.extend([f"-c:s:{s_idx}", "copy"])
+        cmd.extend(["-threads", f"{threads}", output_file])
 
         if self._listener.is_cancelled:
             if list_file_path:

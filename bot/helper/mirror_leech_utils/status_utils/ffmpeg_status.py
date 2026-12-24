@@ -37,12 +37,8 @@ class FFmpegStatus:
         return get_readable_time(self._obj.eta_raw) if self._obj.eta_raw else "-"
 
     def status(self):
-        if isinstance(self._cstatus, str) and self._cstatus.startswith('VT:'):
-            return self._cstatus[3:]
-        if (self._cstatus == 'Merge' and getattr(self.listener, 'vt_requested', False)
-                and getattr(self.listener, 'vt_mode', None) == 'vid_vid'
-                and getattr(self.listener, 'vt_status_label', None)):
-            return self.listener.vt_status_label
+        if self._cstatus == "Track Manager (Remux)":
+            return "Track Manager (Remux)"
         if self._cstatus == "Audio splitting...":
             return "Audio splitting..."
         if self._cstatus == "Convert":

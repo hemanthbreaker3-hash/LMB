@@ -294,12 +294,11 @@ class YtDlp(TaskListener):
         super().__init__()
         self.is_ytdlp = True
         self.is_leech = is_leech
-        self.vt_requested = bool(kwargs.get("vt_requested", False))
-        self.vidMode = kwargs.get("vidMode", None)
-        self.vt_mode = kwargs.get("vt_mode", None)
         self.en_requested = bool(kwargs.get("en_requested", False))
         self.en_qualities = list(kwargs.get("en_qualities", None) or [])
         self.en_target_size = int(kwargs.get("en_target_size", 0) or 0)
+        self.te_requested = bool(kwargs.get("te_requested", False))
+        self.te_extract_kinds = list(kwargs.get("te_extract_kinds") or [])
 
     async def new_event(self):
         from .addbot import addbot_task_allowed
@@ -338,8 +337,8 @@ class YtDlp(TaskListener):
             "-hl": False,
             "-bt": False,
             "-ut": False,
-            "-vt": False,
             "-en": False,
+            "-te": False,
             "-ea": False,
             "-gf": False,
             "-bh": False,
@@ -422,9 +421,6 @@ class YtDlp(TaskListener):
                 args[flag] = True
         input_list = [token for token in input_list if token not in ("-as", "-audosplit", "-audiosplit")]
 
-        if "-vt" in input_list:
-            args["-vt"] = True
-            input_list = [token for token in input_list if token != "-vt"]
         if "-en" in input_list:
             from re import match as _en_re_match
             _new_input_list = []
@@ -445,6 +441,21 @@ class YtDlp(TaskListener):
                 _new_input_list.append(input_list[_idx])
                 _idx += 1
             input_list = _new_input_list
+        if "-te" in input_list:
+            _te_new, _ti = [], 0
+            _te_kinds = {"audio", "subs", "video", "all"}
+            while _ti < len(input_list):
+                if input_list[_ti] == "-te":
+                    args["-te"] = True
+                    if _ti + 1 < len(input_list) and str(input_list[_ti + 1]).strip().lower() in _te_kinds:
+                        args["-te"] = str(input_list[_ti + 1]).strip().lower()
+                        _ti += 2
+                        continue
+                    _ti += 1
+                    continue
+                _te_new.append(input_list[_ti])
+                _ti += 1
+            input_list = _te_new
         track_flags = ("-trackmanager", "-tr", "-track", "-tm", "-tc")
         for flag in track_flags:
             if flag in input_list:
@@ -499,8 +510,11 @@ class YtDlp(TaskListener):
             self.up_dest = "gofile"
             self.is_uphoster = True
         self.join = args["-j"]
-        if args.get("-vt", False):
-            self.vt_requested = True
+        _te_raw = args.get("-te", False)
+        if _te_raw:
+            self.te_requested = True
+            if isinstance(_te_raw, str) and _te_raw.strip().lower() in {"audio", "subs", "video", "all"}:
+                self.te_extract_kinds = [_te_raw.strip().lower()]
         _en_raw = args.get("-en", False)
         if _en_raw:
             self.en_requested = True
@@ -624,21 +638,23 @@ class YtDlp(TaskListener):
         if "mdisk.me" in self.link:
             self.name, self.link = await _mdisk(self.link, self.name)
 
-        if self.vt_requested and not self.vidMode:
-            saved_vt = self.same_dir.get("_vt_config") if isinstance(getattr(self, "same_dir", None), dict) else None
-            if saved_vt:
-                self.vidMode = [saved_vt[0], saved_vt[1], dict(saved_vt[2] or {})]
+
+        if self.te_requested and not self.te_extract_kinds:
+            saved_te = self.same_dir.get("_te_config") if isinstance(getattr(self, "same_dir", None), dict) else None
+            if saved_te:
+                self.te_extract_kinds = list(saved_te)
             else:
-                from ..helper.video_utils.selector import SelectMode
-                self.vidMode = await SelectMode(self, False).get_buttons()
-                if not self.vidMode or getattr(self, "is_cancelled", False):
-                    await send_message(self.message, "<blockquote>Video Tools cancelled or timed out; download was not started.</blockquote>")
+                from ..helper.video_utils.te_menu import choose_te_extract_kinds
+                self.te_extract_kinds = await choose_te_extract_kinds(
+                    self.client, self.message, self.user_id
+                )
+                if not self.te_extract_kinds or getattr(self, "is_cancelled", False):
+                    await send_message(self.message, "<blockquote>Track Extract (-te) cancelled or timed out; download was not started.</blockquote>")
                     await self.remove_from_same_dir()
                     await delete_links(self.message)
                     return
                 if isinstance(getattr(self, "same_dir", None), dict):
-                    self.same_dir["_vt_config"] = [self.vidMode[0], self.vidMode[1], dict(self.vidMode[2] or {})]
-            self.vt_mode = self.vidMode[0]
+                    self.same_dir["_te_config"] = list(self.te_extract_kinds)
 
         if self.en_requested and not self.en_qualities:
             from ..helper.video_utils.en_menu import choose_en_qualities

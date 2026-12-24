@@ -264,7 +264,7 @@ async def extract_streams(listener, path: str, kinds: list[str] | tuple[str, ...
                 done |= await _run_ff(listener, ["-i", video, "-map", f"0:{idx}", "-c", sc, out])
         if "video" in kinds_set or "all" in kinds_set:
             out = f"{base}.video{ext}"
-            done |= await _run_ff(listener, ["-i", video, "-map", "0:v", "-c", "copy", out])
+            done |= await _run_ff(listener, ["-i", video, "-map", "0:V?", "-an", "-sn", "-dn", "-c", "copy", out])
         if done and await aiopath.exists(video):
             await aioremove(video)
     return work_path

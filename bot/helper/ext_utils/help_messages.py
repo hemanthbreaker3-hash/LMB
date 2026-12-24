@@ -27,7 +27,7 @@ multi_link = """<b>🔢 Process Multiple Links:</b> -i
 Reply to the first link or file with:
 <code>/cmd -i 10</code> (number of links to process)
 
-Works together with <code>-m</code>, <code>-vt</code>, and <code>-ht</code> so every sibling task shares the same folder / merge / trim settings."""
+Works together with <code>-m</code>, <code>-am</code>, <code>-mv</code>, <code>-tm</code>, and <code>-ht</code> so every sibling task shares the same folder / merge / track settings."""
 
 same_dir = """<b>📁 Same-Folder / Merge Group:</b> -m / -sd
 
@@ -276,7 +276,7 @@ merge_videos_arg = """<b>Merge Videos / Force Auto Merge:</b> -mv / -am / -merge
 
 <code>/cmd -i 3 -m Pack -mv</code> or <code>/cmd link -am</code>
 
-<blockquote><code>-mv</code> merges multiple video files via FFmpeg concat. <code>-am</code> / <code>-merge</code> forces Auto Merge (videos + audio/subtitle tracks) for that task even if Auto Merge is off in User Settings.</blockquote>"""
+<blockquote><code>-mv</code> merges multiple video files via FFmpeg concat, and when audio/subtitle files are detected alongside media, adds ALL audio and subtitle files into the video with the added audio set as <b>SoundHandler</b> default. <code>-am</code> / <code>-merge</code> forces Auto Merge (videos + audio/subtitle tracks) for that task even if Auto Merge is off in User Settings.</blockquote>"""
 
 user_dumps_arg = """<b>Selective Dump Routing:</b> -ud
 
@@ -285,21 +285,12 @@ user_dumps_arg = """<b>Selective Dump Routing:</b> -ud
 <blockquote>Selects which configured user dump destinations receive the leeched files.</blockquote>"""
 
 
-video_tools_help = """<b>🎬 Video Tools Suite (-vt):</b>
+track_extract_help = """<b>🧩 Track Extract (-te):</b>
 
-<code>/cmd link -vt</code>
-<code>/cmd -i 2 -m Pack -vt</code>
+<code>/cmd link -te</code> (opens Extract menu: Audio, Subtitles, Video Only, Everything)
+<code>/cmd link -te audio</code> (or <code>subs</code>, <code>video</code>, <code>all</code>)
 
-<blockquote>Opens the interactive Video Tools menu with lossless FFmpeg operations:
-• <b>Video + Video</b> — Fast concat/merge multiple videos
-• <b>Video + Audio</b> — Mux external audio tracks into video
-• <b>Video + Subtitle</b> — Softsub (MKV/MP4 safe) or Hardsub burn-in
-• <b>Video + Audio + Sub</b> — Combined single-pass muxing
-• <b>Extract</b> — Extract video, audio, or subtitle streams
-• <b>Trim</b> — Fast lossless cut by start/end timestamps
-• <b>Screenshots</b> — Capture frame grids or snapshots
-• <b>Convert</b> — Convert video/audio containers & codecs
-• <b>Remove Stream / Default Audio / Strip Metadata / Chapters / Sub Sync / Translate Subs</b></blockquote>"""
+<blockquote>Losslessly extracts Audio, Subtitles, Video Only, or Everything from the downloaded video(s) for that task.</blockquote>"""
 
 extract_audio_help = """<b>🎵 Extract Audio (-ea):</b>
 
@@ -364,6 +355,7 @@ MIRROR_HELP_DICT = {
     "Leech-Type": leech_as,
     "FFmpeg-Cmds": ffmpeg_cmds,
     "Track-Manager": track_manager_help,
+    "Track-Extract": track_extract_help,
     "Metadata": metadata,
     "HLS-to-MP4": hls_help,
     "AllDebrid": alldebrid_arg,
@@ -372,7 +364,6 @@ MIRROR_HELP_DICT = {
     "Zip-Images": zip_images_arg,
     "Merge-Videos": merge_videos_arg,
     "User-Dumps": user_dumps_arg,
-    "Video-Tools": video_tools_help,
     "Extract-Audio": extract_audio_help,
     "GoFile": gofile_help,
     "Audio-Split": audio_split_help,
@@ -717,8 +708,8 @@ YT_HELP_DICT = {
     "Thumb": thumb,
     "Split-Size": split_size,
     "Upload-Destination": upload,
-    "Video-Tools": video_tools_help,
     "Track-Manager": track_manager_help,
+    "Track-Extract": track_extract_help,
     "Extract-Audio": extract_audio_help,
     "GoFile": gofile_help,
     "Audio-Split": audio_split_help,

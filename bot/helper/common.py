@@ -368,6 +368,8 @@ class TaskConfig:
         self.buzzheavier = False
         self.zip_images = False
         self.merge_videos = False
+        self.te_requested = False
+        self.te_extract_kinds = []
         self.merged_source_videos = []
         self.merged_video_map = {}
         self.transmission_mode = "bot"
@@ -1549,8 +1551,14 @@ class TaskConfig:
                     opt_parts.append("-e")
                 if getattr(self, "ht_flag", False):
                     opt_parts.append("-ht")
-                if getattr(self, "vt_requested", False):
-                    opt_parts.append("-vt")
+                if getattr(self, "auto_merge", False):
+                    opt_parts.append("-am")
+                if getattr(self, "merge_videos", False):
+                    opt_parts.append("-mv")
+                if getattr(self, "track_manager", False):
+                    opt_parts.append("-tm")
+                if getattr(self, "te_requested", False):
+                    opt_parts.append("-te")
                 opt = " ".join(opt_parts)
 
             if next_link and ("://" in next_link or next_link.lower().startswith("magnet:")):
@@ -2972,17 +2980,38 @@ class TaskConfig:
                         all_files.append(fp)
 
         video_exts = (".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v", ".ts", ".3gp")
+        audio_exts = (".mp3", ".m4a", ".flac", ".aac", ".ac3", ".ogg", ".opus", ".wav", ".wma", ".eac3", ".mka")
+        sub_exts = (".srt", ".ass", ".vtt", ".sub", ".idx")
+
         v_files = []
+        a_files = []
+        s_files = []
         for fp in all_files:
-            if ospath.splitext(fp)[1].lower() in video_exts or (await get_document_type(fp))[0]:
-                v_files.append(fp)
+            ext = ospath.splitext(fp)[1].lower()
+            if ext in video_exts or (await get_document_type(fp))[0]:
+                if fp not in v_files:
+                    v_files.append(fp)
+            elif ext in audio_exts or (await get_document_type(fp))[1]:
+                if fp not in a_files:
+                    a_files.append(fp)
+            elif ext in sub_exts:
+                if fp not in s_files:
+                    s_files.append(fp)
 
         def _nat_key(text):
             return [int(c) if c.isdigit() else c.lower() for c in re.split(r"(\d+)", text)]
 
         v_files.sort(key=lambda x: _nat_key(ospath.basename(x)))
-        if len(v_files) < 2:
-            LOGGER.info("Merge videos (-mv) skipped: found %d video(s), need >= 2.", len(v_files))
+        a_files.sort(key=lambda x: _nat_key(ospath.basename(x)))
+        s_files.sort(key=lambda x: _nat_key(ospath.basename(x)))
+
+        if not v_files:
+            LOGGER.info("Merge videos (-mv) skipped: no video file found.")
+            return dl_path
+
+        has_extra_tracks = bool(a_files or s_files)
+        if len(v_files) < 2 and not has_extra_tracks:
+            LOGGER.info("Merge videos (-mv) skipped: found %d video(s) and no audio/subtitle files.", len(v_files))
             return dl_path
 
         out_base = custom_name or self.name or ospath.basename(v_files[0])
@@ -3001,6 +3030,64 @@ class TaskConfig:
         self.progress = True
 
         save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
+
+        # When external audio and/or subtitle files are detected alongside video(s):
+        # 1) Concat multiple videos first if len(v_files) >= 2.
+        # 2) Mux ALL detected audio + subtitle files into the video, setting the
+        #    added audio as default with handler_name=SoundHandler.
+        if has_extra_tracks:
+            base_video = v_files[0]
+            temp_concat = None
+            if len(v_files) >= 2:
+                temp_concat = ospath.join(work_dir, f".{out_base}_mv_concat.mkv")
+                LOGGER.info("Merging %d videos (-mv) before muxing %d audio + %d sub track(s)", len(v_files), len(a_files), len(s_files))
+                c_res = await self._concat_videos_with_fallback(ffmpeg, v_files, temp_concat, gid)
+                if not c_res or not await aiopath.exists(temp_concat) or await get_path_size(temp_concat) <= 0:
+                    if temp_concat and await aiopath.exists(temp_concat):
+                        with suppress(Exception):
+                            await remove(temp_concat)
+                    return dl_path
+                base_video = temp_concat
+
+            self.name = out_filename
+            LOGGER.info(
+                "Muxing (-mv) video + %d audio + %d subtitle track(s) into %s (default audio = SoundHandler default)",
+                len(a_files), len(s_files), output_file,
+            )
+            res = await ffmpeg.merge_tracks(
+                [base_video],
+                a_files,
+                s_files,
+                output_file,
+                gid,
+                default_added_audio=True,
+                soundhandler_default=True,
+            )
+            if temp_concat and await aiopath.exists(temp_concat):
+                with suppress(Exception):
+                    await remove(temp_concat)
+            if res and await aiopath.exists(output_file) and await get_path_size(output_file) > 0:
+                src_names = [ospath.basename(vf) for vf in v_files]
+                if len(v_files) >= 2:
+                    self.merged_source_videos = src_names
+                    self._add_auto_merge_dumps()
+                    self.merged_video_map[ospath.abspath(output_file)] = src_names
+                if not save_files:
+                    for sf in v_files + a_files + s_files:
+                        if sf != output_file:
+                            with suppress(Exception):
+                                await remove(sf)
+                    if work_dir != dl_path:
+                        for root, dirs, _ in await sync_to_async(walk, work_dir, topdown=False):
+                            for d in dirs:
+                                dp = ospath.join(root, d)
+                                if not await listdir(dp):
+                                    with suppress(Exception):
+                                        await rmtree(dp)
+                self.is_file = True
+                return output_file
+            return dl_path
+
         if self._is_no_half_merge():
             batches = await self._plan_no_half_batches(v_files)
             if len(batches) > 1:

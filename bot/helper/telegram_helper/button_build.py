@@ -4,20 +4,31 @@ import random
 
 URL_SCHEMES = ("http://", "https://", "tg://")
 
+_SMALL_CAPS_LOWER = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ"
+_SMALL_CAPS_TRANS = str.maketrans(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    _SMALL_CAPS_LOWER + _SMALL_CAPS_LOWER,
+)
+
+
+def _normalize_styled_ascii(ch):
+    """Normalize mathematical bold/sans-serif Latin letters back to plain ASCII."""
+    o = ord(ch)
+    for base in (0x1D400, 0x1D5D4, 0x1D5A0, 0x1D608):
+        if base <= o < base + 26:
+            return chr(ord("a") + (o - base))
+        if base + 26 <= o < base + 52:
+            return chr(ord("a") + (o - (base + 26)))
+    return ch
+
 
 def style_button_text(text):
-    """Style Telegram button labels as bold uppercase sans-serif while preserving emojis and symbols."""
+    """Style Telegram button labels in clean, neat tiny small-caps while preserving emojis, digits, and symbols."""
     s = str(text or "")
     if not s:
         return s
-    out = []
-    for ch in s.upper():
-        o = ord(ch)
-        if 65 <= o <= 90:
-            out.append(chr(0x1D5D4 + (o - 65)))
-        else:
-            out.append(ch)
-    return "".join(out)
+    normalized = "".join(_normalize_styled_ascii(ch) for ch in s)
+    return normalized.translate(_SMALL_CAPS_TRANS)
 
 
 def semantic_button_style(label="", style=None):

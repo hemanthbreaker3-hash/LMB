@@ -113,6 +113,9 @@ class Crunchyroll(TaskListener):
             "-hl": False,
             "-am": False,
             "-merge": False,
+            "-mv": False,
+            "-tm": False,
+            "-te": False,
             "-wvd": False,
             "-i": 0,
             "-sp": 0,
@@ -220,6 +223,21 @@ class Crunchyroll(TaskListener):
         self.thumbnail_layout = args["-tl"]
         self.as_doc = args["-doc"]
         self.as_med = args["-med"]
+        self.merge_videos = bool(args.get("-mv", False))
+        if args.get("-am") or args.get("-merge"):
+            self.auto_merge = True
+            self.merge_mode = self.user_dict.get("AUTO_MERGE_MODE", "normal")
+        if args.get("-tm", False):
+            self.track_manager = True
+        if args.get("-te", False):
+            self.te_requested = True
+            from ..helper.video_utils.te_menu import choose_te_extract_kinds
+            self.te_extract_kinds = await choose_te_extract_kinds(
+                self.client, self.message, self.user_id
+            )
+            if not self.te_extract_kinds or getattr(self, "is_cancelled", False):
+                await send_message(self.message, "<blockquote>Track Extract (-te) cancelled or timed out; download was not started.</blockquote>")
+                return
         if not args["-m"] and args.get("-sd"):
             args["-m"] = args["-sd"]
         self.folder_name = f"/{args['-m']}".rstrip("/") if len(args["-m"]) > 0 else ""

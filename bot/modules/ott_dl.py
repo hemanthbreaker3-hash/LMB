@@ -499,11 +499,13 @@ class OttDownloader(TaskListener):
             "link": "",
             "-q": "",
             "-tm": False,
+            "-te": False,
             "-l": False,
             "-n": "",
             "-z": False,
             "-am": False,
             "-merge": False,
+            "-mv": False,
             "-up": "",
             "-rcf": "",
         }
@@ -569,6 +571,7 @@ class OttDownloader(TaskListener):
 
         self.link = raw_link
         self.name = args["-n"] or ""
+        self.merge_videos = bool(args.get("-mv", False))
         if args.get("-am") or args.get("-merge"):
             self.auto_merge = True
             self.merge_mode = self.user_dict.get("AUTO_MERGE_MODE", "normal")
@@ -577,6 +580,15 @@ class OttDownloader(TaskListener):
         self.rc_flags = args["-rcf"]
         if args["-tm"]:
             self.track_manager = True
+        if args.get("-te", False):
+            self.te_requested = True
+            from ..helper.video_utils.te_menu import choose_te_extract_kinds
+            self.te_extract_kinds = await choose_te_extract_kinds(
+                self.client, self.message, self.user_id
+            )
+            if not self.te_extract_kinds or getattr(self, "is_cancelled", False):
+                await send_message(self.message, "<blockquote>Track Extract (-te) cancelled or timed out; download was not started.</blockquote>")
+                return
         if args["-l"]:
             self.is_leech = True
 

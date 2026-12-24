@@ -37,7 +37,7 @@ def _build_help_home():
     )
     buttons = ButtonMaker()
     buttons.data_button("📥 Mirror & Leech", "help cat mirror")
-    buttons.data_button("🎬 Video Tools & Sync", "help cat video")
+    buttons.data_button("🎬 Track Manager & Merge", "help cat video")
     buttons.data_button("📺 OTT & Anime", "help cat ott")
     buttons.data_button("🛠 Utilities & Media", "help cat utils")
     buttons.data_button("⚙️ Settings & Admin", "help cat admin")
@@ -67,10 +67,11 @@ def _build_help_category(cat: str, page: int = 0):
         )
     elif cat == "video":
         text = (
-            "<b>🎬 Video Tools (-vt), Track Manager &amp; Web Sync</b>\n\n"
-            "• <code>-vt</code> — Opens interactive <b>Video Tools</b> menu:\n"
-            "  └ Video+Video, Video+Audio, Video+Subtitle (Soft/Hard), Video+Audio+Sub, Extract, Trim, Screenshots, Convert, Remove Stream, Strip Metadata, Chapters, Default Audio, Sub Sync &amp; Translate\n"
-            "• <code>-tm</code> / <code>-tr</code> / <code>-trackmanager</code> — Opens <b>Track Manager &amp; Live Web Sync Editor</b> (timeline sync, trim, volume/fade, reorder, and <b>Add Track</b> with live download/upload progress bar)\n"
+            "<b>🎬 Track Manager, Merge &amp; Media Tools</b>\n\n"
+            "• <code>-tm</code> / <code>-tr</code> / <code>-trackmanager</code> — Opens <b>Track Manager &amp; Live Web Sync Editor</b> (select/remove audio &amp; subtitle tracks, timeline sync, trim, volume/fade, reorder, and <b>Add Track</b> with live progress bar)\n"
+            "• <code>-am</code> / <code>-merge</code> — Force <b>Auto Merge</b> (videos + audio/subtitle tracks, works with <code>-i N</code>)\n"
+            "• <code>-mv</code> — <b>Merge Videos &amp; Mux Tracks</b> (concat videos + add all detected audio &amp; subtitle files with added audio as <b>SoundHandler</b> default, works with <code>-i N</code>)\n"
+            "• <code>-te [audio|subs|video|all]</code> — <b>Track Extract</b> (opens Extract menu: Audio, Subtitles, Video Only, Everything)\n"
             "• <code>-ea [mp3|m4a|aac|opus|flac]</code> — Extract audio track\n"
             "• <code>-en [size]</code> — Video encode / target-size compression\n"
             "• <code>-as</code> / <code>-audiosplit</code> — Force Audio Split\n"

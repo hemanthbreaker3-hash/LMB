@@ -1,6 +1,14 @@
 """Pure helpers for deterministic Track Manager FFmpeg stream selection."""
 
 
+def is_primary_video_stream(stream):
+    """Return True for actual video streams, excluding cover-art attached_pic streams."""
+    if not isinstance(stream, dict) or stream.get("codec_type") != "video":
+        return False
+    disposition = stream.get("disposition") or {}
+    return not bool(disposition.get("attached_pic", 0))
+
+
 def build_stream_map_args(
     audio_order,
     selected_audio,
@@ -10,6 +18,7 @@ def build_stream_map_args(
     selected_sub,
     sub_input_map,
     sub_tracks,
+    preserve_attachments=False,
 ):
     """Build explicit FFmpeg maps containing only selected audio/subtitle tracks.
 
@@ -19,7 +28,9 @@ def build_stream_map_args(
     """
     selected_audio = set(selected_audio or ())
     selected_sub = set(selected_sub or ())
-    args = ["-map", "0:v?"]
+    # Capital V maps only real video streams (excludes attached_pic cover art
+    # that can break MKV remuxing or trimmed-video stream verification).
+    args = ["-map", "0:V?"]
 
     audio_count = 0
     for pos in audio_order:
@@ -41,7 +52,11 @@ def build_stream_map_args(
         args.extend(["-map", f"{input_index}:{stream_ref}"])
         subtitle_count += 1
 
-    # Explicitly disable each stream type when the selection is empty.
+    if preserve_attachments:
+        args.extend(["-map", "0:t?"])
+
+    # Explicitly disable data streams and any stream type whose selection is empty.
+    args.append("-dn")
     if audio_count == 0:
         args.append("-an")
     if subtitle_count == 0:
