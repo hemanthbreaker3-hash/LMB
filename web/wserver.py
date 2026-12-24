@@ -592,7 +592,7 @@ async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", refere
             headers=headers,
             allow_redirects=True,
             ssl=False,
-            timeout=aiohttp.ClientTimeout(total=18),
+            timeout=ClientTimeout(total=18),
         ) as resp:
             final_url = str(resp.url)
             ctype = (resp.headers.get("Content-Type") or "text/html").lower()
@@ -627,8 +627,8 @@ async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", refere
         "window.addEventListener('DOMContentLoaded',function(){window.parent.postMessage({type:'lmb_hls_loaded',url:PAGE_URL,title:document.title||''},'*');scanDom();});"
         "})();</script>"
     )
-    # Remove any meta CSP frame blockers
-    body = _re.sub(r"""<meta[^>]+http-equiv=["']?Content-Security-Policy["']?[^>]*>""", "", body, flags=_re.IGNORECASE)
+    # Remove any meta CSP / X-Frame-Options frame blockers
+    body = _re.sub(r"""<meta[^>]+http-equiv=["']?(?:Content-Security-Policy|X-Frame-Options)["']?[^>]*>""", "", body, flags=_re.IGNORECASE)
     if _re.search(r"<head[^>]*>", body, flags=_re.IGNORECASE):
         body = _re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + sniffer_js, body, count=1, flags=_re.IGNORECASE)
     else:

@@ -485,6 +485,7 @@ def test_docker_deps_and_1dm_browser_proxy():
     wserver = Path("web/wserver.py").read_text(encoding="utf-8")
     assert '@app.get("/api/hls/proxy")' in wserver
     assert "lmb_hls_sniff" in wserver
+    assert "aiohttp.ClientTimeout" not in wserver
 
     hls_html = Path("web/templates/hls.html").read_text(encoding="utf-8")
     assert 'id="browserFrame"' in hls_html
