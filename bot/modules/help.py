@@ -72,6 +72,8 @@ def _build_help_category(cat: str, page: int = 0):
             "• <code>-am</code> / <code>-merge</code> — Force <b>Auto Merge</b> (videos + audio/subtitle tracks, works with <code>-i N</code>)\n"
             "• <code>-mv</code> — <b>Merge Videos &amp; Mux Tracks</b> (concat videos + add all detected audio &amp; subtitle files with added audio as <b>SoundHandler</b> default, works with <code>-i N</code>)\n"
             "• <code>-te [audio|subs|video|all]</code> — <b>Track Extract</b> (opens Extract menu: Audio, Subtitles, Video Only, Everything)\n"
+            "• <code>-trim [start-end,start2-end2]</code> — <b>Trim Video</b> (lossless single or comma-separated multi-range trim after processing)\n"
+            "• <code>-nodump</code> — <b>Skip User Dumps</b> (excludes user-configured dumps/chats for that task while keeping auth/bot dumps)\n"
             "• <code>-ea [mp3|m4a|aac|opus|flac]</code> — Extract audio track\n"
             "• <code>-en [size]</code> — Video encode / target-size compression\n"
             "• <code>-as</code> / <code>-audiosplit</code> — Force Audio Split\n"

@@ -278,11 +278,20 @@ merge_videos_arg = """<b>Merge Videos / Force Auto Merge:</b> -mv / -am / -merge
 
 <blockquote><code>-mv</code> merges multiple video files via FFmpeg concat, and when audio/subtitle files are detected alongside media, adds ALL audio and subtitle files into the video with the added audio set as <b>SoundHandler</b> default. <code>-am</code> / <code>-merge</code> forces Auto Merge (videos + audio/subtitle tracks) for that task even if Auto Merge is off in User Settings.</blockquote>"""
 
-user_dumps_arg = """<b>Selective Dump Routing:</b> -ud
+user_dumps_arg = """<b>Selective Dump Routing & No-Dump:</b> -ud / -nodump
 
 <code>/cmd link -ud name1,name2</code> or <code>-ud all</code>
+<code>/cmd link -nodump</code>
 
-<blockquote>Selects which configured user dump destinations receive the leeched files.</blockquote>"""
+<blockquote><code>-ud</code> selects which configured user dump destinations receive leeched files. <code>-nodump</code> excludes ONLY user-configured dumps &amp; dump chats for that task while still uploading to auth/bot dumps.</blockquote>"""
+
+trim_arg_help = """<b>✂️ Trim Video (-trim):</b>
+
+<code>/cmd link -trim 00:01:30-00:05:00</code>
+<code>/cmd link -trim 00:01:00-00:02:30,00:05:00-00:06:15</code>
+<code>/cmd link -trim 90-300</code> or <code>/cmd link -trim 00:10:00</code>
+
+<blockquote>Losslessly trims the processed video using single or comma-separated multiple time ranges (exact -vt Trim engine).</blockquote>"""
 
 
 track_extract_help = """<b>🧩 Track Extract (-te):</b>
@@ -356,6 +365,7 @@ MIRROR_HELP_DICT = {
     "FFmpeg-Cmds": ffmpeg_cmds,
     "Track-Manager": track_manager_help,
     "Track-Extract": track_extract_help,
+    "Trim": trim_arg_help,
     "Metadata": metadata,
     "HLS-to-MP4": hls_help,
     "AllDebrid": alldebrid_arg,
@@ -710,6 +720,7 @@ YT_HELP_DICT = {
     "Upload-Destination": upload,
     "Track-Manager": track_manager_help,
     "Track-Extract": track_extract_help,
+    "Trim": trim_arg_help,
     "Extract-Audio": extract_audio_help,
     "GoFile": gofile_help,
     "Audio-Split": audio_split_help,

@@ -294,6 +294,45 @@ async def remove_streams(listener, path: str, kinds: list[str] | tuple[str, ...]
     return path
 
 
+_TRIM_TIME_TOK = r"(?:\d{1,2}:\d{2}:\d{2}(?:\.\d+)?|\d{1,2}:\d{2}(?:\.\d+)?|\d+(?:\.\d+)?)"
+
+
+def parse_trim_ranges(raw: str) -> list[tuple[str, str]]:
+    """Parse single or comma-separated trim ranges using the exact -vt Trim syntax.
+
+    Accepted formats:
+      - Range: 00:01:30-00:05:00, 01:30-05:00, 90-300
+      - Start only (to end): 00:10:00, 60
+      - Multiple comma-separated: 00:01:00-00:02:30,00:05:00-00:06:15
+    """
+    if not raw or not isinstance(raw, str):
+        return []
+    cleaned = raw.strip().replace("\u2013", "-").replace("\u2014", "-")
+    ranges: list[tuple[str, str]] = []
+    for chunk in cleaned.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        m_pair = re.match(rf"^({_TRIM_TIME_TOK})\s*[- ]\s*({_TRIM_TIME_TOK})$", chunk)
+        m_single = re.match(rf"^({_TRIM_TIME_TOK})$", chunk)
+        if m_pair:
+            ranges.append((m_pair.group(1), m_pair.group(2)))
+        elif m_single:
+            ranges.append((m_single.group(1), ""))
+        else:
+            return []
+    return ranges
+
+
+def _trim_map_args(ext: str) -> list[str]:
+    low = (ext or "").lower()
+    args = ["-map", "0:V?", "-map", "0:a?", "-map", "0:s?"]
+    if low in (".mkv", ".mka"):
+        args.extend(["-map", "0:t?"])
+    args.append("-dn")
+    return args
+
+
 async def trim_videos(listener, path: str, start: str, end: str = "", trim_ranges: list | None = None) -> str:
     """Exact TJML-X lossless keyframe trim (single, start-only, seconds, or multi-range)."""
     single = await aiopath.isfile(path)
@@ -315,13 +354,13 @@ async def trim_videos(listener, path: str, start: str, end: str = "", trim_range
                 listener,
                 video,
                 out,
-                cmd + ["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", out],
+                cmd + _trim_map_args(ext) + ["-c", "copy", "-avoid_negative_ts", "make_zero", out],
             )
             if single and res:
                 return res
         return path
 
-    # Multi-range trim: output separate clips in a folder
+    # Multi-range trim: output separate clips in a clean folder and remove source
     work_path = path
     if single:
         base = ospath.splitext(path)[0]
@@ -339,10 +378,15 @@ async def trim_videos(listener, path: str, start: str, end: str = "", trim_range
                 return ""
             out = f"{base}.part{idx:02d}{ext}"
             cmd = ["-ss", str(s_val)] + (["-to", str(e_val)] if e_val else []) + ["-i", video]
-            any_ok |= await _run_ff(
+            ok = await _run_ff(
                 listener,
-                cmd + ["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", out],
+                cmd + _trim_map_args(ext) + ["-c", "copy", "-avoid_negative_ts", "make_zero", out],
             )
+            if ok and await aiopath.exists(out) and await aiopath.getsize(out) > 0:
+                any_ok = True
+            elif await aiopath.exists(out):
+                with suppress(Exception):
+                    await aioremove(out)
         if any_ok and await aiopath.exists(video):
             await aioremove(video)
     return work_path

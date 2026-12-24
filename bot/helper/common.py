@@ -370,6 +370,9 @@ class TaskConfig:
         self.merge_videos = False
         self.te_requested = False
         self.te_extract_kinds = []
+        self.trim_arg = ""
+        self.trim_ranges = []
+        self.no_dump = False
         self.merged_source_videos = []
         self.merged_video_map = {}
         self.transmission_mode = "bot"
@@ -573,31 +576,87 @@ class TaskConfig:
         if seat[0] and seat[0] != self.user_id and seat not in seats:
             seats.append(seat)
 
-    def own_leech_dests(self):
+    def _collect_seats_from_raw(self, raw_src):
         seats = []
-        # 1. Global LEECH_LOG_CHAT
+        if not raw_src:
+            return seats
+        if isinstance(raw_src, dict):
+            for one in raw_src.values():
+                self._add_dest_seat(seats, one)
+        elif isinstance(raw_src, (list, tuple, set)):
+            for one in raw_src:
+                self._add_dest_seat(seats, one)
+        elif isinstance(raw_src, int):
+            self._add_dest_seat(seats, raw_src)
+        elif isinstance(raw_src, str) and raw_src.strip():
+            for token in re.split(r"[,\s]+", raw_src.strip()):
+                self._add_dest_seat(seats, token)
+        return seats
+
+    def _auth_dump_seats(self):
+        seats = []
         if Config.LEECH_LOG_CHAT:
             self._add_dest_seat(seats, Config.LEECH_LOG_CHAT)
-        # 2. User LEECH_DUMP_CHATS dict
-        mine = self.user_dict.get("LEECH_DUMP_CHATS")
-        if isinstance(mine, dict):
-            for one in mine.values():
-                self._add_dest_seat(seats, one)
-        elif isinstance(mine, (list, tuple, set)):
-            for one in mine:
-                self._add_dest_seat(seats, one)
-        elif isinstance(mine, str) and mine.strip():
-            for token in re.split(r"[,\s]+", mine.strip()):
-                self._add_dest_seat(seats, token)
-        # 3. User legacy LEECH_DUMP_CHAT (supports single or comma/space-separated)
-        legacy = self.user_dict.get("LEECH_DUMP_CHAT")
-        if legacy:
-            if isinstance(legacy, int):
-                self._add_dest_seat(seats, legacy)
-            elif isinstance(legacy, str):
-                for token in re.split(r"[,\s]+", legacy.strip()):
+        for src in (
+            Config.LEECH_DUMP_CHATS,
+            getattr(Config, "FFMPEG_DUMP", None),
+            getattr(Config, "AUTO_MERGE_DUMP", None),
+        ):
+            for seat in self._collect_seats_from_raw(src):
+                if seat not in seats:
+                    seats.append(seat)
+        return seats
+
+    def _user_only_dump_seats(self):
+        auth_seats = set(self._auth_dump_seats())
+        auth_cids = {s[0] for s in auth_seats}
+        user_seats = []
+        for src in (
+            self.user_dict.get("LEECH_DUMP_CHATS"),
+            self.user_dict.get("LEECH_DUMP_CHAT"),
+            self.user_dict.get("FFMPEG_DUMP"),
+            self.user_dict.get("AUTO_MERGE_DUMP"),
+        ):
+            for seat in self._collect_seats_from_raw(src):
+                if seat not in auth_seats and seat[0] not in auth_cids and seat not in user_seats:
+                    user_seats.append(seat)
+        return user_seats
+
+    def is_excluded_user_dump(self, dest, thread_id=None):
+        if not getattr(self, "no_dump", False) or not dest:
+            return False
+        auth_seats = set(self._auth_dump_seats())
+        if (dest, thread_id) in auth_seats or (dest, None) in auth_seats:
+            return False
+        user_seats = self._user_only_dump_seats()
+        user_cids = {s[0] for s in user_seats}
+        return (dest, thread_id) in user_seats or dest in user_cids
+
+    def own_leech_dests(self):
+        seats = []
+        # 1. Global LEECH_LOG_CHAT (auth/bot dump - always preserved even with -nodump)
+        if Config.LEECH_LOG_CHAT:
+            self._add_dest_seat(seats, Config.LEECH_LOG_CHAT)
+        # 2 & 3. User LEECH_DUMP_CHATS / legacy LEECH_DUMP_CHAT (excluded when -nodump is active)
+        if not getattr(self, "no_dump", False):
+            mine = self.user_dict.get("LEECH_DUMP_CHATS")
+            if isinstance(mine, dict):
+                for one in mine.values():
+                    self._add_dest_seat(seats, one)
+            elif isinstance(mine, (list, tuple, set)):
+                for one in mine:
+                    self._add_dest_seat(seats, one)
+            elif isinstance(mine, str) and mine.strip():
+                for token in re.split(r"[,\s]+", mine.strip()):
                     self._add_dest_seat(seats, token)
-        # 4. Owner Config.LEECH_DUMP_CHATS (additional dumps)
+            legacy = self.user_dict.get("LEECH_DUMP_CHAT")
+            if legacy:
+                if isinstance(legacy, int):
+                    self._add_dest_seat(seats, legacy)
+                elif isinstance(legacy, str):
+                    for token in re.split(r"[,\s]+", legacy.strip()):
+                        self._add_dest_seat(seats, token)
+        # 4. Owner Config.LEECH_DUMP_CHATS (auth/bot dumps - always preserved even with -nodump)
         owner_dumps = Config.LEECH_DUMP_CHATS
         if isinstance(owner_dumps, dict):
             for one in owner_dumps.values():
@@ -980,9 +1039,9 @@ class TaskConfig:
             resolved_cmds.extend(custom_cmd_strings)
             self.ffmpeg_cmds = resolved_cmds or None
 
-            user_dump = self.user_dict.get("FFMPEG_DUMP") or {}
+            user_dump = {} if getattr(self, "no_dump", False) else (self.user_dict.get("FFMPEG_DUMP") or {})
             global_dump = Config.FFMPEG_DUMP or {}
-            dump_chats = dump_chats_for(self.user_id)
+            dump_chats = dict(Config.LEECH_DUMP_CHATS or {}) if getattr(self, "no_dump", False) else dump_chats_for(self.user_id)
             has_preset_dump = False
             for k in keys:
                 d_val = user_dump.get(k) or global_dump.get(k)
@@ -998,6 +1057,15 @@ class TaskConfig:
                     self.dump_dest = self.key_dump_dests[0]
             else:
                 self.has_preset_dump = False
+
+        if getattr(self, "trim_arg", "") and not getattr(self, "trim_ranges", None):
+            from .video_utils.tjml_tools import parse_trim_ranges
+            parsed_trim = parse_trim_ranges(str(self.trim_arg))
+            if not parsed_trim:
+                raise ValueError(
+                    "Invalid -trim format! Use: 00:01:30-00:05:00, 90-300, 00:10:00, or comma-separated ranges."
+                )
+            self.trim_ranges = parsed_trim
 
         self.metadata_title = self.user_dict.get("METADATA")
 
@@ -1165,6 +1233,13 @@ class TaskConfig:
                 self.transmission_mode = "user"
             if self.hybrid_leech:
                 self.transmission_mode = "both"
+
+            if getattr(self, "no_dump", False):
+                self.dump_dest = ""
+                self.leech_dests = [
+                    seat for seat in self.leech_dests
+                    if not self.is_excluded_user_dump(seat[0], seat[1])
+                ]
 
             resolved_ud_seats = []
             if self.dump_dest:
@@ -1559,6 +1634,10 @@ class TaskConfig:
                     opt_parts.append("-tm")
                 if getattr(self, "te_requested", False):
                     opt_parts.append("-te")
+                if getattr(self, "trim_arg", ""):
+                    opt_parts.append(f"-trim {self.trim_arg}")
+                if getattr(self, "no_dump", False):
+                    opt_parts.append("-nodump")
                 opt = " ".join(opt_parts)
 
             if next_link and ("://" in next_link or next_link.lower().startswith("magnet:")):
@@ -2695,10 +2774,15 @@ class TaskConfig:
     def _add_auto_merge_dumps(self):
         if not hasattr(self, "leech_dests") or self.leech_dests is None:
             self.leech_dests = []
-        for raw_src in (
-            self.user_dict.get("AUTO_MERGE_DUMP", ""),
-            getattr(Config, "AUTO_MERGE_DUMP", ""),
-        ):
+        sources = (
+            (getattr(Config, "AUTO_MERGE_DUMP", ""),)
+            if getattr(self, "no_dump", False)
+            else (
+                self.user_dict.get("AUTO_MERGE_DUMP", ""),
+                getattr(Config, "AUTO_MERGE_DUMP", ""),
+            )
+        )
+        for raw_src in sources:
             if not raw_src:
                 continue
             tokens = (

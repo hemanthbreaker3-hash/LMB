@@ -813,6 +813,45 @@ class TaskListener(TaskConfig):
             self.size = await get_path_size(up_dir)
             self.clear()
 
+        if getattr(self, "trim_ranges", None) or getattr(self, "trim_arg", ""):
+            try:
+                from secrets import token_urlsafe
+                from ..video_utils.executor import VidEcxecutor
+                from ..video_utils.tjml_tools import parse_trim_ranges
+                trim_ranges = list(getattr(self, "trim_ranges", None) or [])
+                if not trim_ranges and getattr(self, "trim_arg", ""):
+                    trim_ranges = parse_trim_ranges(str(self.trim_arg))
+                if trim_ranges:
+                    trim_gid = gid or token_urlsafe(12)
+                    self.vidMode = [
+                        "trim",
+                        "",
+                        {
+                            "start_time": trim_ranges[0][0],
+                            "end_time": trim_ranges[0][1],
+                            "trim_ranges": trim_ranges,
+                        },
+                    ]
+                    LOGGER.info("Trim (-trim) started on path: %s (ranges=%s)", up_path, trim_ranges)
+                    trim_res = await VidEcxecutor(self, up_path, trim_gid, False).execute()
+                    self.vidMode = None
+                    if self.is_cancelled:
+                        return
+                    if trim_res and await aiopath.exists(str(trim_res)):
+                        up_path = str(trim_res)
+                        self.is_file = await aiopath.isfile(up_path)
+                        await self._set_name_from_path(up_path, up_dir)
+                        self.size = await get_path_size(up_dir)
+                        self.clear()
+                    else:
+                        await self.on_upload_error("Trim (-trim) failed: no output produced.")
+                        return
+            except Exception as e:
+                self.vidMode = None
+                LOGGER.error("Trim (-trim) failed", exc_info=True)
+                await self.on_upload_error(f"Trim (-trim) failed: {e}")
+                return
+
         if getattr(self, "zip_images", False):
             up_path = await self._postprocess_or_keep(
                 "Zip images", self.proceed_zip_images(up_path, gid), up_path

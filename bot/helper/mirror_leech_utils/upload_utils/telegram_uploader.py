@@ -801,6 +801,8 @@ class TelegramUploader:
                     return
                 if not dest or dest == self._listener.user_id:
                     continue
+                if getattr(self._listener, "no_dump", False) and hasattr(self._listener, "is_excluded_user_dump") and self._listener.is_excluded_user_dump(dest, thread_id):
+                    continue
                 target = (dest, thread_id)
                 if target in done:
                     continue

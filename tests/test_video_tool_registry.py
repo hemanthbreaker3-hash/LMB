@@ -163,3 +163,147 @@ def test_mv_muxes_all_audio_and_subs_with_soundhandler_default(tmp_path):
     assert audio_streams[2]["disposition"]["default"] == 0
     assert audio_streams[2]["tags"].get("HANDLER_NAME") == "SoundHandler"
     assert sub_streams[0]["disposition"]["default"] == 1
+
+
+def test_trim_and_nodump_flags_wired():
+    bot_utils = (ROOT / "bot/helper/ext_utils/bot_utils.py").read_text(encoding="utf-8")
+    assert '"-nodump"' in bot_utils
+
+    for rel in (
+        "bot/modules/mirror_leech.py",
+        "bot/modules/ytdlp.py",
+        "bot/modules/crunchyroll.py",
+        "bot/modules/ott_dl.py",
+        "bot/modules/gallery_dl.py",
+    ):
+        source = (ROOT / rel).read_text(encoding="utf-8")
+        assert '"-trim"' in source, f"Missing -trim in {rel}"
+        assert '"-nodump"' in source, f"Missing -nodump in {rel}"
+
+    tl_src = (ROOT / "bot/helper/listeners/task_listener.py").read_text(encoding="utf-8")
+    assert '"trim"' in tl_src and "trim_ranges" in tl_src
+    tu_src = (ROOT / "bot/helper/mirror_leech_utils/upload_utils/telegram_uploader.py").read_text(encoding="utf-8")
+    assert "is_excluded_user_dump" in tu_src
+
+
+def test_parse_trim_ranges_and_real_ffmpeg_trim(tmp_path):
+    import json
+    import re
+    import shutil
+    import subprocess
+
+    tjml_src = (ROOT / "bot/helper/video_utils/tjml_tools.py").read_text(encoding="utf-8")
+    m = re.search(r"(_TRIM_TIME_TOK = .*?def _trim_map_args.*?return args)", tjml_src, re.S)
+    assert m, "Could not locate parse_trim_ranges in tjml_tools.py"
+    ns = {"re": re}
+    exec(m.group(1), ns)
+    parse_trim_ranges = ns["parse_trim_ranges"]
+    _trim_map_args = ns["_trim_map_args"]
+
+    assert parse_trim_ranges("00:01:30-00:05:00") == [("00:01:30", "00:05:00")]
+    assert parse_trim_ranges("90-300") == [("90", "300")]
+    assert parse_trim_ranges("00:10:00") == [("00:10:00", "")]
+    assert parse_trim_ranges("00:00:01-00:00:03, 00:00:04-00:00:06") == [
+        ("00:00:01", "00:00:03"),
+        ("00:00:04", "00:00:06"),
+    ]
+    assert parse_trim_ranges("1-2,3-4,5") == [("1", "2"), ("3", "4"), ("5", "")]
+    assert parse_trim_ranges("not-a-time") == []
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        return
+
+    src = tmp_path / "sample.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-y",
+            "-f", "lavfi", "-i", "color=c=blue:s=160x90:d=6",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+            "-c:v", "libx264", "-g", "15", "-c:a", "aac",
+            str(src),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    ranges = parse_trim_ranges("00:00:01-00:00:03,00:00:04-00:00:06")
+    for idx, (s_val, e_val) in enumerate(ranges, 1):
+        out = tmp_path / f"sample.part{idx:02d}.mp4"
+        cmd = [
+            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", s_val, "-to", e_val, "-i", str(src),
+            *_trim_map_args(".mp4"),
+            "-c", "copy", "-avoid_negative_ts", "make_zero", str(out),
+        ]
+        subprocess.run(cmd, check=True)
+        assert out.exists() and out.stat().st_size > 0
+        probe = json.loads(
+            subprocess.check_output(
+                [ffprobe, "-v", "error", "-show_format", "-of", "json", str(out)],
+                text=True,
+            )
+        )
+        dur = float(probe["format"]["duration"])
+        assert 1.0 <= dur <= 3.5, f"Unexpected trimmed duration: {dur}"
+
+
+def test_nodump_excludes_only_user_dumps_keeps_auth_dumps():
+    import re
+
+    common_src = (ROOT / "bot/helper/common.py").read_text(encoding="utf-8")
+    start = common_src.index("    def _collect_seats_from_raw(self, raw_src):")
+    end = common_src.index("    async def resolve_dump_dest(self, wanted):")
+    methods_code = common_src[start:end]
+
+    class FakeConfig:
+        LEECH_LOG_CHAT = -100111
+        LEECH_DUMP_CHATS = {"AuthDump": -100222}
+        FFMPEG_DUMP = {}
+        AUTO_MERGE_DUMP = ""
+
+    class DummyTask:
+        def __init__(self, no_dump):
+            self.user_id = 999
+            self.no_dump = no_dump
+            self.key_dump_dests = []
+            self.user_dict = {
+                "LEECH_DUMP_CHATS": {"UserDump": -100333, "OverlapAuth": -100222},
+                "LEECH_DUMP_CHAT": "-100444",
+                "FFMPEG_DUMP": {"p1": "-100555"},
+                "AUTO_MERGE_DUMP": "-100666",
+            }
+
+        def _add_dest_seat(self, seats, raw_val):
+            if not raw_val:
+                return
+            cid = int(str(raw_val).strip())
+            if cid != self.user_id and (cid, None) not in seats:
+                seats.append((cid, None))
+
+    ns = {"Config": FakeConfig, "re": re}
+    exec("class _Mix:\n" + methods_code, ns)
+    for name in (
+        "_collect_seats_from_raw",
+        "_auth_dump_seats",
+        "_user_only_dump_seats",
+        "is_excluded_user_dump",
+        "own_leech_dests",
+    ):
+        setattr(DummyTask, name, getattr(ns["_Mix"], name))
+
+    normal = DummyTask(no_dump=False)
+    normal_cids = {c for c, _ in normal.own_leech_dests()}
+    assert normal_cids == {-100111, -100222, -100333, -100444}
+
+    nodump = DummyTask(no_dump=True)
+    nodump_cids = {c for c, _ in nodump.own_leech_dests()}
+    assert nodump_cids == {-100111, -100222}
+    assert nodump.is_excluded_user_dump(-100333) is True
+    assert nodump.is_excluded_user_dump(-100444) is True
+    assert nodump.is_excluded_user_dump(-100555) is True
+    assert nodump.is_excluded_user_dump(-100666) is True
+    assert nodump.is_excluded_user_dump(-100111) is False
+    assert nodump.is_excluded_user_dump(-100222) is False

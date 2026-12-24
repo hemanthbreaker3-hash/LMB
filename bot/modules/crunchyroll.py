@@ -116,6 +116,8 @@ class Crunchyroll(TaskListener):
             "-mv": False,
             "-tm": False,
             "-te": False,
+            "-trim": "",
+            "-nodump": False,
             "-wvd": False,
             "-i": 0,
             "-sp": 0,
@@ -206,6 +208,8 @@ class Crunchyroll(TaskListener):
         self.name = args["-n"]
         self.up_dest = args["-up"]
         self.dump_dest = args["-ud"]
+        self.trim_arg = str(args.get("-trim", "") or "").strip()
+        self.no_dump = bool(args.get("-nodump", False))
         self.rc_flags = args["-rcf"]
         self.link = args["link"]
         self.extract = args["-e"]
@@ -259,7 +263,7 @@ class Crunchyroll(TaskListener):
             query_parts = []
             skip_next = False
             value_flags = {
-                "-n", "-m", "-sd", "-up", "-ud", "-rcf", "-t", "-ca", "-cv",
+                "-n", "-m", "-sd", "-up", "-ud", "-trim", "-nodump", "-rcf", "-t", "-ca", "-cv",
                 "-ns", "-tl", "-meta", "-id", "-sp", "-i", "-q", "-dub",
                 "-sub", "-sn", "-ep", "-etp", "-ff",
             }

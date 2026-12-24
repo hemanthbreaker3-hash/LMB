@@ -299,6 +299,8 @@ class YtDlp(TaskListener):
         self.en_target_size = int(kwargs.get("en_target_size", 0) or 0)
         self.te_requested = bool(kwargs.get("te_requested", False))
         self.te_extract_kinds = list(kwargs.get("te_extract_kinds") or [])
+        self.trim_arg = str(kwargs.get("trim_arg", "") or "").strip()
+        self.no_dump = bool(kwargs.get("no_dump", False))
 
     async def new_event(self):
         from .addbot import addbot_task_allowed
@@ -339,6 +341,8 @@ class YtDlp(TaskListener):
             "-ut": False,
             "-en": False,
             "-te": False,
+            "-trim": "",
+            "-nodump": False,
             "-ea": False,
             "-gf": False,
             "-bh": False,
@@ -498,6 +502,10 @@ class YtDlp(TaskListener):
         self.name = args["-n"]
         self.up_dest = args["-up"]
         self.dump_dest = args["-ud"]
+        if args.get("-trim"):
+            self.trim_arg = str(args["-trim"]).strip()
+        if args.get("-nodump"):
+            self.no_dump = True
         self.category = args["-gc"]
         self.rc_flags = args["-rcf"]
         self.link = args["link"]

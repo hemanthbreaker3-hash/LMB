@@ -500,6 +500,8 @@ class OttDownloader(TaskListener):
             "-q": "",
             "-tm": False,
             "-te": False,
+            "-trim": "",
+            "-nodump": False,
             "-l": False,
             "-n": "",
             "-z": False,
@@ -580,6 +582,8 @@ class OttDownloader(TaskListener):
         self.rc_flags = args["-rcf"]
         if args["-tm"]:
             self.track_manager = True
+        self.trim_arg = str(args.get("-trim", "") or "").strip()
+        self.no_dump = bool(args.get("-nodump", False))
         if args.get("-te", False):
             self.te_requested = True
             from ..helper.video_utils.te_menu import choose_te_extract_kinds

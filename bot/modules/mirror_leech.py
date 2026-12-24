@@ -189,6 +189,8 @@ class Mirror(TaskListener):
             "-yt": False,
             "-en": False,
             "-te": False,
+            "-trim": "",
+            "-nodump": False,
             "-ea": False,
             "-gf": False,
             "-tmv": False,
@@ -375,6 +377,8 @@ class Mirror(TaskListener):
         self.name = self.custom_name
         self.up_dest = args["-up"]
         self.dump_dest = args["-ud"]
+        self.trim_arg = str(args.get("-trim", "") or "").strip()
+        self.no_dump = bool(args.get("-nodump", False))
         self.category = args["-gc"]
         self.rc_flags = args["-rcf"]
         self.link = args["link"]
@@ -1049,6 +1053,8 @@ class Mirror(TaskListener):
                     en_target_size=self.en_target_size,
                     te_requested=self.te_requested,
                     te_extract_kinds=self.te_extract_kinds,
+                    trim_arg=self.trim_arg,
+                    no_dump=self.no_dump,
                 ).new_event()
             )
             return
@@ -1315,6 +1321,8 @@ class Mirror(TaskListener):
             "track_manager": getattr(self, "track_manager", False),
             "te_requested": getattr(self, "te_requested", False),
             "te_extract_kinds": list(getattr(self, "te_extract_kinds", None) or []),
+            "trim_arg": getattr(self, "trim_arg", ""),
+            "no_dump": getattr(self, "no_dump", False),
             "manual_rm_stream": getattr(self, "manual_rm_stream", False),
             "manual_reorder": getattr(self, "manual_reorder", False),
             "reorder_aud": getattr(self, "reorder_aud", []),
@@ -1394,6 +1402,8 @@ class Mirror(TaskListener):
                     sub_task.en_target_size = int(getattr(self, "en_target_size", 0) or 0)
                     sub_task.te_requested = getattr(self, "te_requested", False)
                     sub_task.te_extract_kinds = list(getattr(self, "te_extract_kinds", None) or [])
+                    sub_task.trim_arg = getattr(self, "trim_arg", "")
+                    sub_task.no_dump = getattr(self, "no_dump", False)
                     sub_task.name = self.name
                     sub_task.custom_name = getattr(self, "custom_name", "")
                     sub_task.folder_name = self.folder_name
