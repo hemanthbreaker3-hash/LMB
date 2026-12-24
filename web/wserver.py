@@ -28,7 +28,7 @@ from aioaria2 import Aria2HttpClient
 from aiohttp import ClientTimeout, TCPConnector
 from aiohttp.client_exceptions import ClientError
 from aioqbt.client import create_client
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -498,6 +498,70 @@ async def hls_browser_page(request: Request):
     return response
 
 
+@app.get("/api/hls/engine")
+async def api_hls_engine():
+    try:
+        from bot.helper.ext_utils.hls_browser import chromium_hls_manager, PLAYWRIGHT_AVAILABLE
+        ready = await chromium_hls_manager.is_ready() if PLAYWRIGHT_AVAILABLE else False
+        return JSONResponse({"chromium": bool(ready), "playwright": bool(PLAYWRIGHT_AVAILABLE)})
+    except Exception as exc:
+        return JSONResponse({"chromium": False, "playwright": False, "error": str(exc)})
+
+
+@app.websocket("/ws/hls/browser")
+async def ws_hls_browser(websocket: WebSocket, mid: str = "", token: str = "", width: int = 1280, height: int = 720):
+    await websocket.accept()
+    p = _hls_session_file(mid, token)
+    if not os.path.isfile(p):
+        await websocket.send_json({"type": "error", "text": "HLS session not found or expired"})
+        await websocket.close(code=4404)
+        return
+
+    from bot.helper.ext_utils.hls_browser import chromium_hls_manager
+    key = f"{mid}_{token}"
+    try:
+        sess = await chromium_hls_manager.get_or_create(key, width=width, height=height)
+    except Exception as exc:
+        await websocket.send_json({"type": "unavailable", "text": str(exc)})
+        await websocket.close(code=1011)
+        return
+
+    if sess is None:
+        await websocket.send_json({"type": "unavailable", "text": "Chromium engine unavailable"})
+        await websocket.close(code=1011)
+        return
+
+    async def _send(payload: dict):
+        try:
+            await websocket.send_json(payload)
+        except Exception:
+            pass
+
+    sess.set_sender(_send)
+    await _send({"type": "ready", "width": sess.width, "height": sess.height, "url": sess.current_url})
+    # Replay any already-sniffed streams for this session
+    for item in list(sess.sniffed):
+        await _send({"type": "sniff", **item})
+    await sess.start_screencast()
+    await sess.send_snapshot()
+
+    try:
+        while True:
+            msg = await websocket.receive_json()
+            if isinstance(msg, dict):
+                await sess.handle_action(msg)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        sess.set_sender(None)
+        try:
+            await sess.stop_screencast()
+        except Exception:
+            pass
+
+
 @app.get("/api/hls/session")
 async def get_hls_session(mid: str, token: str):
     p = _hls_session_file(mid, token)
@@ -561,6 +625,11 @@ async def api_hls_start(request: Request):
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh)
         os.replace(tmp, p)
+        try:
+            from bot.helper.ext_utils.hls_browser import chromium_hls_manager
+            await chromium_hls_manager.close_session(f"{mid}_{token}")
+        except Exception:
+            pass
         return JSONResponse({"success": True})
     except Exception as e:
         return JSONResponse({"error": f"Failed starting HLS download: {e}"}, status_code=500)
@@ -681,6 +750,11 @@ async def api_hls_cancel(request: Request):
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh)
         os.replace(tmp, p)
+        try:
+            from bot.helper.ext_utils.hls_browser import chromium_hls_manager
+            await chromium_hls_manager.close_session(f"{mid}_{token}")
+        except Exception:
+            pass
         return JSONResponse({"success": True})
     except Exception as e:
         return JSONResponse({"error": f"Failed cancelling HLS session: {e}"}, status_code=500)

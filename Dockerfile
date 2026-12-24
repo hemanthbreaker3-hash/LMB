@@ -39,7 +39,8 @@ RUN set -e && \
     rm -f /tmp/req-base.txt /tmp/uv-overrides.txt && \
     (uv pip install --python /wzvenv/bin/python --no-cache-dir -U --pre "yt-dlp[default,curl-cffi]" yt-dlp-ejs || true) && \
     (/wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python mega mega.py || true) && \
-    /wzvenv/bin/python -c "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK')" && \
+    (/wzvenv/bin/playwright install --with-deps chromium || true) && \
+    /wzvenv/bin/python -c "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK')" && \
     (command -v mp4decrypt >/dev/null 2>&1 || ( \
       ARCH="$(uname -m)" && \
       if [ "$ARCH" = "x86_64" ]; then BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip"; \

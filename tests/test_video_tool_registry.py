@@ -462,7 +462,8 @@ video_720.m3u8
 def test_docker_deps_and_1dm_browser_proxy():
     dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
     assert "set -e" in dockerfile
-    assert "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK')" in dockerfile
+    assert "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK')" in dockerfile
+    assert "playwright install --with-deps chromium" in dockerfile
     assert "--override /tmp/uv-overrides.txt" in dockerfile
     assert "/tmp/req-base.txt" in dockerfile
     assert "/wzvenv/bin/pip" not in dockerfile
@@ -486,9 +487,12 @@ def test_docker_deps_and_1dm_browser_proxy():
     assert '@app.get("/api/hls/proxy")' in wserver
     assert "lmb_hls_sniff" in wserver
     assert "aiohttp.ClientTimeout" not in wserver
+    assert '@app.websocket("/ws/hls/browser")' in wserver
 
     hls_html = Path("web/templates/hls.html").read_text(encoding="utf-8")
     assert 'id="browserFrame"' in hls_html
+    assert 'id="chromiumCanvas"' in hls_html
+    assert Path("bot/helper/ext_utils/hls_browser.py").is_file()
     assert "lmb_hls_sniff" in hls_html
     hls_dl_src = Path("bot/modules/hls_dl.py").read_text(encoding="utf-8")
     assert "check_msg, check_button = await pre_task_check(message)" in hls_dl_src

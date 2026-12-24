@@ -40,6 +40,8 @@ python-magic
 fastapi
 python-multipart
 uvicorn
+websockets
+playwright
 gunicorn
 jinja2
 APScheduler>=3.10.4,<4
