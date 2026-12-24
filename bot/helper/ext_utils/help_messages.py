@@ -296,10 +296,10 @@ trim_arg_help = """<b>✂️ Trim Video (-trim):</b>
 
 track_extract_help = """<b>🧩 Track Extract (-te):</b>
 
-<code>/cmd link -te</code> (opens Extract menu: Audio, Subtitles, Video Only, Everything)
+<code>/cmd link -te</code> (downloads first, then opens the interactive Extract stream &amp; format menu before upload)
 <code>/cmd link -te audio</code> (or <code>subs</code>, <code>video</code>, <code>all</code>)
 
-<blockquote>Losslessly extracts Audio, Subtitles, Video Only, or Everything from the downloaded video(s) for that task.</blockquote>"""
+<blockquote>Opens the original Extract stream/format menu before upload (no pre-download menu) to extract individual or all video, audio, and subtitle streams.</blockquote>"""
 
 extract_audio_help = """<b>🎵 Extract Audio (-ea):</b>
 

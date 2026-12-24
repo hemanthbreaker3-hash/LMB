@@ -1034,10 +1034,10 @@ class VidEcxecutor(FFProgress):
             return self._up_path
         if not isinstance(selected, list):
             selected = [selected]
-        if len(selected) == 1 and isinstance(selected[0], str):
-            # "video audio subtitle" / "audio" / "subtitle" selections.
-            groups = selected[0].split()
-            if all(g in ('video', 'audio', 'subtitle') for g in groups):
+        if selected and all(isinstance(x, str) and not x.isdigit() for x in selected):
+            # Handles ['audio'], ['subtitle'], and ['video', 'audio', 'subtitle'] ("Extract All").
+            groups = [g for item in selected for g in item.split()]
+            if groups and all(g in ('video', 'audio', 'subtitle') for g in groups):
                 selected = [s.get('index') for s in streams
                             if s.get('codec_type') in groups]
         selected = {int(x) for x in selected if str(x).isdigit()}
@@ -1067,6 +1067,7 @@ class VidEcxecutor(FFProgress):
             if not self._metadata:
                 source_streams, _ = await get_metavideo(source)
 
+            extracted_any = False
             for stream in source_streams:
                 idx = stream.get('index')
                 if idx not in selected:
@@ -1123,6 +1124,10 @@ class VidEcxecutor(FFProgress):
                 # Keep the last extracted file as the executor result. The
                 # upload layer can then process the resulting directory.
                 self.outfile = outfile
+                extracted_any = True
+
+            if extracted_any and not self._metadata and await aiopath.exists(source):
+                await clean_target(source)
 
         return await self._final_path()
 

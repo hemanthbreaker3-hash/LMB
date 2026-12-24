@@ -647,22 +647,7 @@ class YtDlp(TaskListener):
             self.name, self.link = await _mdisk(self.link, self.name)
 
 
-        if self.te_requested and not self.te_extract_kinds:
-            saved_te = self.same_dir.get("_te_config") if isinstance(getattr(self, "same_dir", None), dict) else None
-            if saved_te:
-                self.te_extract_kinds = list(saved_te)
-            else:
-                from ..helper.video_utils.te_menu import choose_te_extract_kinds
-                self.te_extract_kinds = await choose_te_extract_kinds(
-                    self.client, self.message, self.user_id
-                )
-                if not self.te_extract_kinds or getattr(self, "is_cancelled", False):
-                    await send_message(self.message, "<blockquote>Track Extract (-te) cancelled or timed out; download was not started.</blockquote>")
-                    await self.remove_from_same_dir()
-                    await delete_links(self.message)
-                    return
-                if isinstance(getattr(self, "same_dir", None), dict):
-                    self.same_dir["_te_config"] = list(self.te_extract_kinds)
+        # -te interactive Extract menu runs after download (before upload) via VidEcxecutor._vid_extract.
 
         if self.en_requested and not self.en_qualities:
             from ..helper.video_utils.en_menu import choose_en_qualities

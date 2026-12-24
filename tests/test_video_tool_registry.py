@@ -46,9 +46,19 @@ def test_am_mv_tm_and_te_flags_preserved():
         for flag in ('"-am"', '"-mv"', '"-tm"', '"-te"'):
             assert flag in source, f"Missing {flag} in {rel}"
 
-    te_menu = (ROOT / "bot/helper/video_utils/te_menu.py").read_text(encoding="utf-8")
-    for kind in ('"audio"', '"subs"', '"video"', '"all"'):
-        assert kind in te_menu, f"Missing extract option {kind} in te_menu.py"
+    assert not (ROOT / "bot/helper/video_utils/te_menu.py").exists(), "Pre-download te_menu.py must not exist"
+    for rel in (
+        "bot/modules/mirror_leech.py",
+        "bot/modules/ytdlp.py",
+        "bot/modules/crunchyroll.py",
+        "bot/modules/ott_dl.py",
+    ):
+        source = (ROOT / rel).read_text(encoding="utf-8")
+        assert "choose_te_extract_kinds" not in source, f"Pre-download -te menu still present in {rel}"
+    tl_src = (ROOT / "bot/helper/listeners/task_listener.py").read_text(encoding="utf-8")
+    assert tl_src.index("Track Extract (-te) before upload") > tl_src.index("Merge after process"), "-te must run before upload"
+    ex_src = (ROOT / "bot/helper/video_utils/executor.py").read_text(encoding="utf-8")
+    assert "all(isinstance(x, str) and not x.isdigit() for x in selected)" in ex_src
 
 
 def test_button_font_is_tiny_small_caps():

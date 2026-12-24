@@ -586,13 +586,6 @@ class OttDownloader(TaskListener):
         self.no_dump = bool(args.get("-nodump", False))
         if args.get("-te", False):
             self.te_requested = True
-            from ..helper.video_utils.te_menu import choose_te_extract_kinds
-            self.te_extract_kinds = await choose_te_extract_kinds(
-                self.client, self.message, self.user_id
-            )
-            if not self.te_extract_kinds or getattr(self, "is_cancelled", False):
-                await send_message(self.message, "<blockquote>Track Extract (-te) cancelled or timed out; download was not started.</blockquote>")
-                return
         if args["-l"]:
             self.is_leech = True
 

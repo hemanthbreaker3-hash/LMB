@@ -504,33 +504,6 @@ class TaskListener(TaskConfig):
             self.size = await get_path_size(up_dir)
             self.clear()
 
-        if getattr(self, "te_extract_kinds", None) or getattr(self, "te_requested", False):
-            try:
-                from secrets import token_urlsafe
-                from ..video_utils.executor import VidEcxecutor
-                te_gid = gid or token_urlsafe(12)
-                te_kinds = list(getattr(self, "te_extract_kinds", None) or [])
-                self.vidMode = ["extract", "", {"extract_kinds": te_kinds}] if te_kinds else ["extract", "", {}]
-                LOGGER.info("Track Extract (-te) started on path: %s (kinds=%s)", up_path, te_kinds or "interactive")
-                te_res = await VidEcxecutor(self, up_path, te_gid, False).execute()
-                self.vidMode = None
-                if self.is_cancelled:
-                    return
-                if te_res and await aiopath.exists(str(te_res)):
-                    up_path = str(te_res)
-                    self.is_file = await aiopath.isfile(up_path)
-                    await self._set_name_from_path(up_path, up_dir)
-                    self.size = await get_path_size(up_path)
-                    self.clear()
-                else:
-                    await self.on_upload_error("Track Extract (-te) failed: no output produced.")
-                    return
-            except Exception as e:
-                self.vidMode = None
-                LOGGER.error("Track Extract (-te) failed", exc_info=True)
-                await self.on_upload_error(f"Track Extract (-te) failed: {e}")
-                return
-
         if getattr(self, "track_manager", False):
             from ..ext_utils.track_manager import proceed_track_manager
             up_path = await self._postprocess_or_keep("Track manager", proceed_track_manager(self, up_path, gid), up_path)
@@ -850,6 +823,33 @@ class TaskListener(TaskConfig):
                 self.vidMode = None
                 LOGGER.error("Trim (-trim) failed", exc_info=True)
                 await self.on_upload_error(f"Trim (-trim) failed: {e}")
+                return
+
+        if getattr(self, "te_extract_kinds", None) or getattr(self, "te_requested", False):
+            try:
+                from secrets import token_urlsafe
+                from ..video_utils.executor import VidEcxecutor
+                te_gid = gid or token_urlsafe(12)
+                te_kinds = list(getattr(self, "te_extract_kinds", None) or [])
+                self.vidMode = ["extract", "", {"extract_kinds": te_kinds}] if te_kinds else ["extract", "", {}]
+                LOGGER.info("Track Extract (-te) before upload started on path: %s (kinds=%s)", up_path, te_kinds or "interactive")
+                te_res = await VidEcxecutor(self, up_path, te_gid, False).execute()
+                self.vidMode = None
+                if self.is_cancelled:
+                    return
+                if te_res and await aiopath.exists(str(te_res)):
+                    up_path = str(te_res)
+                    self.is_file = await aiopath.isfile(up_path)
+                    await self._set_name_from_path(up_path, up_dir)
+                    self.size = await get_path_size(up_dir)
+                    self.clear()
+                else:
+                    await self.on_upload_error("Track Extract (-te) failed: no output produced.")
+                    return
+            except Exception as e:
+                self.vidMode = None
+                LOGGER.error("Track Extract (-te) failed", exc_info=True)
+                await self.on_upload_error(f"Track Extract (-te) failed: {e}")
                 return
 
         if getattr(self, "zip_images", False):
