@@ -457,3 +457,34 @@ video_720.m3u8
     assert parsed["audio_tracks"][0]["uri"] == "https://cdn.example.com/show/audio_te.m3u8"
     assert parsed["subtitles"][0]["language"] == "en"
     assert parsed["subtitles"][0]["uri"] == "https://cdn.example.com/show/sub_en.m3u8"
+
+
+def test_docker_deps_and_1dm_browser_proxy():
+    dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
+    assert "set -e" in dockerfile
+    assert "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, aiohttp, uvloop, pymongo, yt_dlp; print('LMB_DEPS_OK')" in dockerfile
+    assert "/wzvenv/bin/pip install --no-cache-dir -U -r requirements.txt" in dockerfile
+
+    reqs = Path("requirements.txt").read_text(encoding="utf-8")
+    assert "APScheduler>=3.10.4,<4" in reqs
+    assert "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" in reqs
+    assert "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a" in reqs
+
+    start_sh = Path("start.sh").read_text(encoding="utf-8")
+    assert 'CBGRAM_MAX_CONCURRENT="${CBGRAM_MAX_CONCURRENT:-32}"' in start_sh
+    assert 'CBGRAM_UPLOAD_WORKERS="${CBGRAM_UPLOAD_WORKERS:-16}"' in start_sh
+    assert 'CBGRAM_DOWNLOAD_WORKERS="${CBGRAM_DOWNLOAD_WORKERS:-16}"' in start_sh
+
+    compose = Path("docker-compose.yml").read_text(encoding="utf-8")
+    assert "CBGRAM_MAX_CONCURRENT: ${CBGRAM_MAX_CONCURRENT:-32}" in compose
+    assert "CBGRAM_UPLOAD_WORKERS: ${CBGRAM_UPLOAD_WORKERS:-16}" in compose
+    assert "CBGRAM_DOWNLOAD_WORKERS: ${CBGRAM_DOWNLOAD_WORKERS:-16}" in compose
+
+    wserver = Path("web/wserver.py").read_text(encoding="utf-8")
+    assert '@app.get("/api/hls/proxy")' in wserver
+    assert "lmb_hls_sniff" in wserver
+
+    hls_html = Path("web/templates/hls.html").read_text(encoding="utf-8")
+    assert 'id="browserFrame"' in hls_html
+    assert "lmb_hls_sniff" in hls_html
+    assert "/api/hls/proxy?" in hls_html

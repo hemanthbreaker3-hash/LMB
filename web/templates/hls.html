@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>LMB HLS Browser &amp; Sniffer (1DM+)</title>
+  <title>LMB 1DM+ HLS Browser</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
       --bg: #0b0f19;
+      --bar: #111827;
       --card: #121826;
       --card-2: #192235;
       --border: #25314a;
@@ -19,341 +20,478 @@
       --pill-bg: #1e293b;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
+    html, body {
+      height: 100%; width: 100%; overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-      padding: 12px 12px 92px;
+      background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column;
     }
-    .container { max-width: 780px; margin: 0 auto; }
-    .topbar {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 10px;
+    /* 1DM Top Browser Chrome */
+    .browser-bar {
+      background: var(--bar);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 10px;
+      display: flex; flex-direction: column; gap: 6px;
+      z-index: 20; flex-shrink: 0;
     }
-    .brand {
-      display: flex; align-items: center; gap: 8px;
-      font-weight: 700; font-size: 16px; letter-spacing: 0.3px;
-    }
-    .badge {
-      font-size: 11px; padding: 3px 8px; border-radius: 999px;
-      background: rgba(59,130,246,0.18); color: #60a5fa; border: 1px solid rgba(59,130,246,0.35);
-    }
-    .address-bar {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 10px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
-      margin-bottom: 12px;
-    }
-    .addr-row {
+    .nav-row {
       display: flex; align-items: center; gap: 6px;
-      background: #0d1320; border: 1px solid var(--border);
-      border-radius: 10px; padding: 6px 8px;
     }
-    .addr-icon { color: var(--accent-2); font-size: 15px; flex-shrink: 0; }
+    .icon-btn {
+      background: var(--pill-bg); border: 1px solid var(--border);
+      color: var(--text); border-radius: 9px; width: 34px; height: 34px;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; font-size: 14px; flex-shrink: 0;
+    }
+    .icon-btn:active { transform: scale(0.95); }
+    .addr-wrap {
+      flex: 1; display: flex; align-items: center; gap: 6px;
+      background: #0a0f1c; border: 1px solid var(--border);
+      border-radius: 10px; padding: 0 8px; height: 36px;
+    }
     .addr-input {
-      width: 100%; background: transparent; border: none; outline: none;
-      color: var(--text); font-size: 14px; font-family: inherit; resize: none;
-      min-height: 36px; line-height: 1.35;
+      flex: 1; background: transparent; border: none; outline: none;
+      color: var(--text); font-size: 13px; min-width: 0;
     }
-    .addr-actions {
-      display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;
+    .go-btn {
+      background: var(--accent); color: #fff; border: none;
+      border-radius: 8px; padding: 0 12px; height: 34px;
+      font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0;
     }
-    .btn {
-      border: none; border-radius: 10px; padding: 9px 14px;
-      font-size: 13px; font-weight: 600; cursor: pointer;
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      transition: transform 0.1s ease, opacity 0.15s ease;
+    .sniff-badge {
+      position: relative; background: var(--pill-bg); border: 1px solid var(--border);
+      color: var(--text); border-radius: 10px; padding: 0 10px; height: 34px;
+      font-size: 12px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
     }
-    .btn:active { transform: scale(0.97); }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-primary { background: var(--accent); color: #fff; flex: 1; }
-    .btn-success { background: var(--accent-2); color: #052e16; font-weight: 700; flex: 1; }
-    .btn-ghost { background: var(--pill-bg); color: var(--text); border: 1px solid var(--border); }
-    .btn-danger { background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }
-    .hint {
-      font-size: 11px; color: var(--muted); margin-top: 7px; line-height: 1.4;
+    .sniff-badge.has-links {
+      background: rgba(16,185,129,0.2); border-color: var(--accent-2); color: #6ee7b7;
+      animation: pulse 1.6s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.45); }
+      50% { box-shadow: 0 0 0 6px rgba(16,185,129,0); }
+    }
+    .sub-bar {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      font-size: 11px; color: var(--muted);
+    }
+    .mini-btn {
+      background: var(--pill-bg); border: 1px solid var(--border);
+      color: var(--text); border-radius: 7px; padding: 4px 8px;
+      font-size: 11px; font-weight: 600; cursor: pointer;
     }
     .headers-drawer {
-      margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);
-      display: none; gap: 8px; flex-direction: column;
+      display: none; gap: 6px; flex-wrap: wrap; padding-top: 4px;
     }
     .headers-drawer.open { display: flex; }
     .field-input {
-      width: 100%; background: #0d1320; border: 1px solid var(--border);
-      border-radius: 8px; padding: 8px 10px; color: var(--text); font-size: 13px; outline: none;
+      flex: 1; min-width: 150px; background: #0a0f1c; border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 8px; color: var(--text); font-size: 12px; outline: none;
     }
-    .status-box {
-      background: var(--card); border: 1px solid var(--border);
-      border-radius: 12px; padding: 12px; margin-bottom: 12px;
-      font-size: 13px; color: var(--muted); display: none;
+
+    /* Live 1DM Browser Viewport */
+    .viewport-wrap {
+      flex: 1; position: relative; background: #090d16; overflow: hidden;
     }
-    .status-box.show { display: block; }
-    .status-box.err { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
-    .status-box.ok { border-color: rgba(16,185,129,0.5); color: #6ee7b7; }
+    #browserFrame {
+      width: 100%; height: 100%; border: none; background: #fff; display: none;
+    }
+    .home-screen {
+      position: absolute; inset: 0; overflow-y: auto;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 20px; text-align: center; gap: 12px;
+    }
+    .home-card {
+      max-width: 520px; width: 100%; background: var(--card);
+      border: 1px solid var(--border); border-radius: 16px; padding: 20px;
+    }
+    .home-title { font-size: 18px; font-weight: 800; margin-bottom: 6px; }
+    .home-desc { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 14px; }
+    .range-box {
+      width: 100%; background: #0a0f1c; border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px; color: var(--text); font-size: 13px;
+      resize: vertical; min-height: 70px; outline: none; margin-bottom: 10px;
+    }
+    .status-toast {
+      position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
+      background: rgba(17,24,39,0.96); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 14px; border-radius: 999px;
+      font-size: 12px; z-index: 50; display: none; max-width: 92%;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+    .status-toast.show { display: block; }
+    .status-toast.ok { border-color: var(--accent-2); color: #6ee7b7; }
+    .status-toast.err { border-color: var(--danger); color: #fca5a5; }
+
+    /* 1DM Slide-Up Media Details Sheet */
+    .sheet-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+      z-index: 40; display: none; align-items: flex-end; justify-content: center;
+    }
+    .sheet-backdrop.open { display: flex; }
+    .sheet {
+      width: 100%; max-width: 780px; max-height: 88vh;
+      background: var(--bg); border-top: 1px solid var(--border);
+      border-radius: 18px 18px 0 0; display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+    .sheet-head {
+      padding: 12px 14px; background: var(--bar);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .sheet-body {
+      padding: 12px 14px; overflow-y: auto; flex: 1;
+    }
+    .sheet-foot {
+      padding: 10px 14px; background: var(--bar);
+      border-top: 1px solid var(--border); display: flex; gap: 8px;
+    }
     .card {
       background: var(--card); border: 1px solid var(--border);
-      border-radius: 14px; padding: 14px; margin-bottom: 12px;
+      border-radius: 12px; padding: 12px; margin-bottom: 10px;
     }
     .section-title {
-      font-size: 12px; text-transform: uppercase; letter-spacing: 0.7px;
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px;
       color: var(--muted); margin-bottom: 8px; font-weight: 700;
       display: flex; align-items: center; justify-content: space-between;
     }
+    .badge {
+      font-size: 10px; padding: 2px 7px; border-radius: 999px;
+      background: rgba(59,130,246,0.18); color: #60a5fa; border: 1px solid rgba(59,130,246,0.35);
+    }
     .meta-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-      gap: 8px; margin-top: 8px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+      gap: 7px; margin-top: 8px;
     }
     .meta-tile {
       background: var(--card-2); border: 1px solid var(--border);
-      border-radius: 10px; padding: 8px 10px;
+      border-radius: 9px; padding: 7px 9px;
     }
     .meta-label { font-size: 10px; color: var(--muted); text-transform: uppercase; }
-    .meta-val { font-size: 13px; font-weight: 700; margin-top: 2px; word-break: break-word; }
-    .pill-list { display: flex; flex-wrap: wrap; gap: 7px; }
+    .meta-val { font-size: 12px; font-weight: 700; margin-top: 2px; }
+    .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
     .pill {
       background: var(--pill-bg); border: 1px solid var(--border);
-      color: var(--text); border-radius: 10px; padding: 7px 11px;
-      font-size: 12px; cursor: pointer; user-select: none;
-      display: inline-flex; flex-direction: column; gap: 2px;
+      color: var(--text); border-radius: 9px; padding: 6px 10px;
+      font-size: 12px; cursor: pointer; display: inline-flex; flex-direction: column; gap: 2px;
     }
     .pill .sub { font-size: 10px; color: var(--muted); }
     .pill.active {
-      background: rgba(59,130,246,0.22);
-      border-color: var(--accent);
-      box-shadow: 0 0 0 1px rgba(59,130,246,0.4);
+      background: rgba(59,130,246,0.22); border-color: var(--accent);
     }
     .stream-item {
-      display: flex; align-items: flex-start; gap: 10px;
+      display: flex; align-items: flex-start; gap: 8px;
       background: var(--card-2); border: 1px solid var(--border);
-      border-radius: 10px; padding: 10px; margin-bottom: 8px; cursor: pointer;
+      border-radius: 9px; padding: 8px; margin-bottom: 6px; cursor: pointer;
     }
     .stream-item.active { border-color: var(--accent); background: rgba(59,130,246,0.12); }
-    .stream-item input[type="checkbox"] { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); }
-    .stream-title { font-size: 13px; font-weight: 700; }
-    .stream-url { font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 2px; }
-    .footer-bar {
-      position: fixed; bottom: 0; left: 0; right: 0;
-      background: rgba(11,15,25,0.95); backdrop-filter: blur(10px);
-      border-top: 1px solid var(--border); padding: 10px 12px;
-      display: flex; gap: 8px; max-width: 780px; margin: 0 auto;
+    .stream-title { font-size: 12px; font-weight: 700; }
+    .stream-url { font-size: 10px; color: var(--muted); word-break: break-all; margin-top: 2px; }
+    .btn {
+      border: none; border-radius: 10px; padding: 10px 14px;
+      font-size: 13px; font-weight: 700; cursor: pointer; flex: 1;
     }
+    .btn-success { background: var(--accent-2); color: #052e16; }
+    .btn-danger { background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.35); flex: 0 0 auto; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="topbar">
-      <div class="brand">🌐 LMB HLS Browser <span class="badge">1DM+ SNIFFER</span></div>
-      <span id="sessionBadge" class="badge">READY</span>
+  <!-- 1DM Browser Top Address Bar -->
+  <div class="browser-bar">
+    <div class="nav-row">
+      <button class="icon-btn" title="Back" onclick="navBack()">◀</button>
+      <button class="icon-btn" title="Reload" onclick="navReload()">↻</button>
+      <div class="addr-wrap">
+        <span style="color:#10b981;font-size:13px;">🔒</span>
+        <input id="urlInput" class="addr-input" type="text" placeholder="Enter website URL, .m3u8, or range ep[01-12]..." onkeydown="if(event.key==='Enter')openInBrowser()" />
+      </div>
+      <button class="go-btn" onclick="openInBrowser()">Go</button>
+      <button id="sniffBadge" class="sniff-badge" onclick="openMediaSheet()">⬇️ <span id="sniffCount">0</span></button>
     </div>
-
-    <div class="address-bar">
-      <div class="addr-row">
-        <span class="addr-icon">🔒</span>
-        <textarea id="urlInput" class="addr-input" rows="2" placeholder="Paste webpage URL, direct .m3u8 link, multiple URLs, or range (e.g. https://site.com/ep[01-12]/master.m3u8)"></textarea>
-      </div>
-      <div class="addr-actions">
-        <button class="btn btn-ghost" onclick="pasteFromClipboard()">📋 Paste</button>
-        <button class="btn btn-ghost" onclick="toggleHeaders()">⚙️ Headers</button>
-        <button id="extractBtn" class="btn btn-primary" onclick="extractLinks()">🔍 Extract HLS</button>
-      </div>
-      <div class="hint">
-        Supports single webpage, direct <code>.m3u8</code>, multiple links (one per line), or range syntax like <code>ep[1-12]</code> / <code>ep{1..12}</code>.
-      </div>
-      <div id="headersDrawer" class="headers-drawer">
-        <input id="refererInput" class="field-input" placeholder="Custom Referer (optional, auto-detected from webpage)" />
-        <input id="cookieInput" class="field-input" placeholder="Custom Cookie header (optional)" />
-        <input id="uaInput" class="field-input" placeholder="Custom User-Agent (optional)" />
-      </div>
+    <div class="sub-bar">
+      <button class="mini-btn" onclick="pasteToBar()">📋 Paste</button>
+      <button class="mini-btn" onclick="extractDirect()">🔍 Sniff Current</button>
+      <button class="mini-btn" onclick="toggleHeaders()">⚙️ Headers</button>
+      <button class="mini-btn" onclick="showHome()">🏠 Range/Home</button>
+      <span id="pageStatus" style="margin-left:auto;">1DM+ Ready</span>
     </div>
+    <div id="headersDrawer" class="headers-drawer">
+      <input id="refererInput" class="field-input" placeholder="Referer (auto)" />
+      <input id="cookieInput" class="field-input" placeholder="Cookie (optional)" />
+      <input id="uaInput" class="field-input" placeholder="User-Agent (optional)" />
+    </div>
+  </div>
 
-    <div id="statusBox" class="status-box"></div>
+  <div id="toast" class="status-toast"></div>
 
-    <div id="resultsWrap" style="display:none;">
-      <div id="streamListCard" class="card" style="display:none;">
-        <div class="section-title">
-          <span>📡 Extracted HLS Streams (<span id="streamCount">0</span>)</span>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="selectAllStreams(true)">All</button>
-            <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="selectAllStreams(false)">None</button>
-          </div>
+  <!-- Live 1DM Browser Viewport -->
+  <div class="viewport-wrap">
+    <iframe id="browserFrame" sandbox="allow-scripts allow-forms allow-same-origin allow-presentation allow-popups"></iframe>
+    <div id="homeScreen" class="home-screen">
+      <div class="home-card">
+        <div class="home-title">🌐 LMB 1DM+ HLS Browser</div>
+        <div class="home-desc">
+          Paste any website URL in the <b>Address Bar</b> above to browse &amp; auto-sniff <code>.m3u8</code> streams live (just like 1DM Browser), or paste multiple / range HLS links below:
         </div>
-        <div id="streamList"></div>
-      </div>
-
-      <div class="card">
-        <div class="section-title">
-          <span>🎬 Media Details (1DM Preview)</span>
-          <span id="encBadge" class="badge">NONE</span>
+        <textarea id="batchInput" class="range-box" placeholder="Paste single URL, multiple URLs (one per line), or range e.g.&#10;https://site.com/ep[01-12]/master.m3u8"></textarea>
+        <div style="display:flex;gap:8px;">
+          <button class="go-btn" style="flex:1;height:38px;font-size:13px;" onclick="openFromHome()">🌐 Open Browser &amp; Sniff</button>
+          <button class="go-btn" style="flex:1;height:38px;font-size:13px;background:#10b981;color:#052e16;" onclick="extractFromHome()">⚡ Extract Range HLS</button>
         </div>
-        <input id="titleInput" class="field-input" placeholder="Output filename (without extension)" />
-        <div class="meta-grid">
-          <div class="meta-tile"><div class="meta-label">Duration</div><div id="metaDur" class="meta-val">—</div></div>
-          <div class="meta-tile"><div class="meta-label">Segments</div><div id="metaSeg" class="meta-val">—</div></div>
-          <div class="meta-tile"><div class="meta-label">Est. Size</div><div id="metaSize" class="meta-val">—</div></div>
-          <div class="meta-tile"><div class="meta-label">Container</div>
-            <select id="containerSelect" class="field-input" style="padding:3px 6px;margin-top:2px;">
-              <option value="mkv">MKV (Multi-Audio/Sub)</option>
-              <option value="mp4">MP4 (Universal)</option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="section-title"><span>📺 Video Quality</span><span id="qualCount" class="badge">0</span></div>
-        <div id="qualityPills" class="pill-list"></div>
-      </div>
-
-      <div class="card">
-        <div class="section-title">
-          <span>🔊 Audio Languages</span>
-          <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="toggleAllAudio()">Toggle All</button>
-        </div>
-        <div id="audioPills" class="pill-list"></div>
-      </div>
-
-      <div class="card">
-        <div class="section-title">
-          <span>💬 Subtitles</span>
-          <button class="btn btn-ghost" style="padding:4px 8px;font-size:11px;" onclick="toggleAllSubs()">Toggle All</button>
-        </div>
-        <div id="subPills" class="pill-list"></div>
       </div>
     </div>
   </div>
 
-  <div class="footer-bar">
-    <button class="btn btn-danger" onclick="cancelSession()">✖ Cancel</button>
-    <button id="startBtn" class="btn btn-success" disabled onclick="startDownload()">⬇️ Download &amp; Upload to Telegram</button>
+  <!-- 1DM Slide-Up Media Details & Download Drawer -->
+  <div id="sheetBackdrop" class="sheet-backdrop" onclick="if(event.target===this)closeMediaSheet()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <strong style="font-size:14px;">🎬 1DM+ Detected HLS Streams (<span id="streamCount">0</span>)</strong>
+        <button class="mini-btn" onclick="closeMediaSheet()">✕ Close</button>
+      </div>
+      <div class="sheet-body">
+        <div id="emptyNotice" style="text-align:center;color:var(--muted);padding:24px;font-size:13px;">
+          No HLS streams detected yet. Open a webpage in the address bar and play the video, or tap <b>Sniff Current</b>.
+        </div>
+        <div id="sheetContent" style="display:none;">
+          <div id="streamListCard" class="card" style="display:none;">
+            <div class="section-title">
+              <span>📡 Captured Streams</span>
+              <div style="display:flex;gap:5px;">
+                <button class="mini-btn" onclick="selectAllStreams(true)">All</button>
+                <button class="mini-btn" onclick="selectAllStreams(false)">None</button>
+              </div>
+            </div>
+            <div id="streamList"></div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>📄 File &amp; Media Info</span><span id="encBadge" class="badge">NONE</span></div>
+            <input id="titleInput" class="field-input" style="width:100%;" placeholder="Output filename" />
+            <div class="meta-grid">
+              <div class="meta-tile"><div class="meta-label">Duration</div><div id="metaDur" class="meta-val">—</div></div>
+              <div class="meta-tile"><div class="meta-label">Segments</div><div id="metaSeg" class="meta-val">—</div></div>
+              <div class="meta-tile"><div class="meta-label">Est. Size</div><div id="metaSize" class="meta-val">—</div></div>
+              <div class="meta-tile"><div class="meta-label">Container</div>
+                <select id="containerSelect" class="field-input" style="padding:2px 4px;margin-top:2px;width:100%;">
+                  <option value="mkv">MKV</option>
+                  <option value="mp4">MP4</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>📺 Video Quality</span><span id="qualCount" class="badge">0</span></div>
+            <div id="qualityPills" class="pill-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>🔊 Audio Languages</span><button class="mini-btn" onclick="toggleAllAudio()">Toggle All</button></div>
+            <div id="audioPills" class="pill-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>💬 Subtitles</span><button class="mini-btn" onclick="toggleAllSubs()">Toggle All</button></div>
+            <div id="subPills" class="pill-list"></div>
+          </div>
+        </div>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn btn-danger" onclick="cancelSession()">✖ Cancel</button>
+        <button id="startBtn" class="btn btn-success" disabled onclick="startDownload()">⬇️ Download &amp; Upload to Telegram</button>
+      </div>
+    </div>
   </div>
 
   <script>
     const qs = new URLSearchParams(location.search);
     const MID = qs.get("mid") || "";
     const TOKEN = qs.get("token") || "";
+    let navHistory = [];
     let extractedStreams = [];
+    let seenStreamUrls = new Set();
     let activeIdx = 0;
     let selectedStreamIdxs = new Set();
     let selectedVariantIdx = 0;
     let selectedAudioIdxs = new Set();
     let selectedSubIdxs = new Set();
 
-    try {
-      if (window.Telegram && window.Telegram.WebApp) {
-        window.Telegram.WebApp.ready();
-        window.Telegram.WebApp.expand();
-      }
-    } catch (e) {}
+    try { if (window.Telegram && window.Telegram.WebApp) { window.Telegram.WebApp.ready(); window.Telegram.WebApp.expand(); } } catch (e) {}
 
-    function showStatus(msg, cls = "") {
-      const el = document.getElementById("statusBox");
+    let toastTimer = null;
+    function showToast(msg, cls = "") {
+      const el = document.getElementById("toast");
       el.textContent = msg;
-      el.className = "status-box show " + cls;
+      el.className = "status-toast show " + cls;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 3500);
     }
 
-    function toggleHeaders() {
-      document.getElementById("headersDrawer").classList.toggle("open");
+    function toggleHeaders() { document.getElementById("headersDrawer").classList.toggle("open"); }
+    function openMediaSheet() { document.getElementById("sheetBackdrop").classList.add("open"); }
+    function closeMediaSheet() { document.getElementById("sheetBackdrop").classList.remove("open"); }
+    function showHome() {
+      document.getElementById("browserFrame").style.display = "none";
+      document.getElementById("homeScreen").style.display = "flex";
     }
 
-    async function pasteFromClipboard() {
+    async function pasteToBar() {
       try {
         const txt = await navigator.clipboard.readText();
         if (txt) {
-          document.getElementById("urlInput").value = txt;
-          showStatus("Pasted URL from clipboard. Click Extract HLS.", "ok");
+          document.getElementById("urlInput").value = txt.trim();
+          document.getElementById("batchInput").value = txt.trim();
+          showToast("Pasted URL into address bar", "ok");
         }
-      } catch (e) {
-        showStatus("Clipboard permission denied — paste directly into the address bar.", "err");
-      }
+      } catch (e) { showToast("Tap the address bar and paste manually", "err"); }
     }
 
-    async function initSession() {
-      if (!MID || !TOKEN) {
-        showStatus("Missing session parameters. Open this page from /hls in Telegram.", "err");
-        return;
-      }
-      try {
-        const res = await fetch(`/api/hls/session?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}`);
-        const data = await res.json();
-        if (!res.ok) {
-          showStatus(data.error || "Session expired.", "err");
-          return;
-        }
-        if (data.initial_url) {
-          document.getElementById("urlInput").value = data.initial_url;
-          if (data.streams && data.streams.length) {
-            loadStreams(data.streams);
-          } else {
-            extractLinks();
-          }
-        }
-      } catch (e) {
-        showStatus("Failed to connect to bot server: " + e.message, "err");
-      }
-    }
-
-    async function extractLinks() {
-      const raw = document.getElementById("urlInput").value.trim();
-      if (!raw) {
-        showStatus("Paste a webpage URL or .m3u8 link in the address bar first.", "err");
-        return;
-      }
-      const btn = document.getElementById("extractBtn");
-      btn.disabled = true;
-      btn.textContent = "⏳ Sniffing...";
-      showStatus("Scanning page, iframes, and HLS master playlists for qualities, languages & subtitles...");
-      const headers = {};
-      const ref = document.getElementById("refererInput").value.trim();
+    function getCustomHeaders(extraRef = "") {
+      const h = {};
+      const ref = document.getElementById("refererInput").value.trim() || extraRef;
       const ck = document.getElementById("cookieInput").value.trim();
       const ua = document.getElementById("uaInput").value.trim();
-      if (ref) headers["Referer"] = ref;
-      if (ck) headers["Cookie"] = ck;
-      if (ua) headers["User-Agent"] = ua;
+      if (ref) h["Referer"] = ref;
+      if (ck) h["Cookie"] = ck;
+      if (ua) h["User-Agent"] = ua;
+      return h;
+    }
+
+    function isDirectOrRange(raw) {
+      return raw.includes("\n") || /\[\d+-\d+\]/.test(raw) || /\{\d+\.\.\d+\}/.test(raw) || raw.toLowerCase().includes(".m3u8");
+    }
+
+    function openFromHome() {
+      const raw = document.getElementById("batchInput").value.trim();
+      if (!raw) return showToast("Paste a URL first", "err");
+      document.getElementById("urlInput").value = raw.split("\n")[0].trim();
+      if (isDirectOrRange(raw)) return runExtract(raw, true);
+      openInBrowser();
+    }
+
+    function extractFromHome() {
+      const raw = document.getElementById("batchInput").value.trim() || document.getElementById("urlInput").value.trim();
+      if (!raw) return showToast("Paste a URL or range link first", "err");
+      runExtract(raw, true);
+    }
+
+    function openInBrowser() {
+      let raw = document.getElementById("urlInput").value.trim();
+      if (!raw) return showToast("Enter a URL in the address bar", "err");
+      if (!/^https?:\/\//i.test(raw)) raw = "https://" + raw;
+      document.getElementById("urlInput").value = raw;
+
+      if (isDirectOrRange(raw)) {
+        runExtract(raw, true);
+        return;
+      }
+
+      navHistory.push(raw);
+      document.getElementById("homeScreen").style.display = "none";
+      const frame = document.getElementById("browserFrame");
+      frame.style.display = "block";
+      document.getElementById("pageStatus").textContent = "Loading page...";
+      frame.src = `/api/hls/proxy?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&url=${encodeURIComponent(raw)}`;
+      // Also run server-side background sniff right away
+      runExtract(raw, false);
+    }
+
+    function navBack() {
+      if (navHistory.length > 1) {
+        navHistory.pop();
+        document.getElementById("urlInput").value = navHistory[navHistory.length - 1];
+        openInBrowser();
+      } else {
+        showHome();
+      }
+    }
+
+    function navReload() {
+      const frame = document.getElementById("browserFrame");
+      if (frame.style.display !== "none" && frame.src) frame.src = frame.src;
+    }
+
+    function extractDirect() {
+      const raw = document.getElementById("urlInput").value.trim() || document.getElementById("batchInput").value.trim();
+      if (!raw) return showToast("Enter a URL first", "err");
+      runExtract(raw, true);
+    }
+
+    // Receive live sniffed HLS streams from inside the 1DM browser iframe!
+    window.addEventListener("message", (ev) => {
+      const d = ev.data || {};
+      if (d.type === "lmb_hls_nav" && d.url) {
+        document.getElementById("urlInput").value = d.url;
+        navHistory.push(d.url);
+        document.getElementById("pageStatus").textContent = "Navigating...";
+      } else if (d.type === "lmb_hls_loaded" && d.url) {
+        document.getElementById("urlInput").value = d.url;
+        document.getElementById("pageStatus").textContent = d.title ? d.title.slice(0, 28) : "Loaded";
+      } else if (d.type === "lmb_hls_sniff" && d.url) {
+        if (!seenStreamUrls.has(d.url)) {
+          showToast("🔴 1DM Sniffed live HLS stream!", "ok");
+          runExtract(d.url, false, d.referer || "");
+        }
+      }
+    });
+
+    async function runExtract(rawUrl, autoOpenSheet = false, extraRef = "") {
+      document.getElementById("pageStatus").textContent = "Sniffing HLS...";
       try {
         const res = await fetch("/api/hls/extract", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mid: MID, token: TOKEN, url: raw, headers }),
+          body: JSON.stringify({ mid: MID, token: TOKEN, url: rawUrl, headers: getCustomHeaders(extraRef) }),
         });
         const data = await res.json();
-        if (!res.ok || !data.streams || !data.streams.length) {
-          showStatus(data.error || "No HLS streams found on this URL.", "err");
-          document.getElementById("resultsWrap").style.display = "none";
-          document.getElementById("startBtn").disabled = true;
-          return;
+        const found = (data && data.streams) || [];
+        if (found.length) {
+          mergeStreams(found);
+          document.getElementById("pageStatus").textContent = `${extractedStreams.length} HLS ready`;
+          showToast(`Found ${extractedStreams.length} HLS stream(s)! Tap ⬇️ badge`, "ok");
+          if (autoOpenSheet) openMediaSheet();
+        } else {
+          document.getElementById("pageStatus").textContent = "Browse & play video";
+          if (autoOpenSheet) showToast(data.error || "No HLS found yet — play video inside browser", "err");
         }
-        loadStreams(data.streams);
-        showStatus(`Found ${data.streams.length} HLS stream(s). Review quality & languages below, then start download.`, "ok");
       } catch (e) {
-        showStatus("Extraction error: " + e.message, "err");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "🔍 Extract HLS";
+        document.getElementById("pageStatus").textContent = "Error";
+        if (autoOpenSheet) showToast("Extract error: " + e.message, "err");
       }
     }
 
-    function loadStreams(streams) {
-      extractedStreams = streams;
-      activeIdx = 0;
-      selectedStreamIdxs = new Set(streams.map((_, i) => i));
-      document.getElementById("resultsWrap").style.display = "block";
-      document.getElementById("startBtn").disabled = false;
-      renderStreamList();
-      selectActiveStream(0);
+    function mergeStreams(newStreams) {
+      let added = false;
+      newStreams.forEach((st) => {
+        if (!st || !st.url || seenStreamUrls.has(st.url)) return;
+        seenStreamUrls.add(st.url);
+        const idx = extractedStreams.length;
+        extractedStreams.push(st);
+        selectedStreamIdxs.add(idx);
+        added = true;
+      });
+      const badge = document.getElementById("sniffBadge");
+      document.getElementById("sniffCount").textContent = extractedStreams.length;
+      if (extractedStreams.length > 0) {
+        badge.classList.add("has-links");
+        document.getElementById("emptyNotice").style.display = "none";
+        document.getElementById("sheetContent").style.display = "block";
+        document.getElementById("startBtn").disabled = false;
+      }
+      if (added || extractedStreams.length === 1) {
+        renderStreamList();
+        if (extractedStreams.length === newStreams.length) selectActiveStream(0);
+      }
     }
 
     function renderStreamList() {
       const card = document.getElementById("streamListCard");
       const wrap = document.getElementById("streamList");
       document.getElementById("streamCount").textContent = extractedStreams.length;
-      if (extractedStreams.length <= 1) {
-        card.style.display = "none";
-        return;
-      }
-      card.style.display = "block";
+      card.style.display = extractedStreams.length > 1 ? "block" : "none";
       wrap.innerHTML = "";
       extractedStreams.forEach((st, idx) => {
         const row = document.createElement("div");
@@ -361,16 +499,11 @@
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.checked = selectedStreamIdxs.has(idx);
-        cb.onclick = (e) => {
-          e.stopPropagation();
-          if (cb.checked) selectedStreamIdxs.add(idx); else selectedStreamIdxs.delete(idx);
-        };
+        cb.onclick = (e) => { e.stopPropagation(); if (cb.checked) selectedStreamIdxs.add(idx); else selectedStreamIdxs.delete(idx); };
         const info = document.createElement("div");
-        info.innerHTML = `<div class="stream-title">#${idx + 1} · ${escapeHtml(st.title || "HLS Stream")} (${st.variants.length} qualities, ${st.audio_tracks.length} audio)</div><div class="stream-url">${escapeHtml(st.url)}</div>`;
+        info.innerHTML = `<div class="stream-title">#${idx + 1} · ${escapeHtml(st.title || "HLS Stream")} (${st.variants.length}Q · ${st.audio_tracks.length}A)</div><div class="stream-url">${escapeHtml(st.url)}</div>`;
         row.onclick = () => selectActiveStream(idx);
-        row.appendChild(cb);
-        row.appendChild(info);
-        wrap.appendChild(row);
+        row.appendChild(cb); row.appendChild(info); wrap.appendChild(row);
       });
     }
 
@@ -390,10 +523,7 @@
       document.getElementById("metaDur").textContent = st.duration_text || "Unknown";
       document.getElementById("metaSeg").textContent = st.segments ? String(st.segments) : (st.is_live ? "Live" : "Auto");
       document.getElementById("encBadge").textContent = st.encryption || "NONE";
-      renderStreamList();
-      renderVariants(st);
-      renderAudios(st);
-      renderSubs(st);
+      renderStreamList(); renderVariants(st); renderAudios(st); renderSubs(st);
     }
 
     function renderVariants(st) {
@@ -404,11 +534,7 @@
         const pill = document.createElement("div");
         pill.className = "pill" + (idx === selectedVariantIdx ? " active" : "");
         pill.innerHTML = `<strong>${escapeHtml(v.quality)}</strong><span class="sub">${escapeHtml(v.resolution)} · ${escapeHtml(v.bitrate_text)} · ${escapeHtml(v.est_size)}</span>`;
-        pill.onclick = () => {
-          selectedVariantIdx = idx;
-          document.getElementById("metaSize").textContent = v.est_size || "Unknown";
-          renderVariants(st);
-        };
+        pill.onclick = () => { selectedVariantIdx = idx; document.getElementById("metaSize").textContent = v.est_size || "Unknown"; renderVariants(st); };
         wrap.appendChild(pill);
       });
       const cur = st.variants[selectedVariantIdx];
@@ -419,18 +545,14 @@
       const wrap = document.getElementById("audioPills");
       wrap.innerHTML = "";
       if (!st.audio_tracks.length) {
-        wrap.innerHTML = '<div class="pill active"><strong>Embedded Default Audio</strong><span class="sub">Muxed inside video stream</span></div>';
+        wrap.innerHTML = '<div class="pill active"><strong>Embedded Default Audio</strong><span class="sub">Muxed inside stream</span></div>';
         return;
       }
       st.audio_tracks.forEach((a, idx) => {
         const pill = document.createElement("div");
         pill.className = "pill" + (selectedAudioIdxs.has(idx) ? " active" : "");
-        const ch = a.channels ? ` · ${a.channels}ch` : "";
-        pill.innerHTML = `<strong>${escapeHtml(a.label)}</strong><span class="sub">${a.default ? "Default" : "Track"}${escapeHtml(ch)}</span>`;
-        pill.onclick = () => {
-          if (selectedAudioIdxs.has(idx)) selectedAudioIdxs.delete(idx); else selectedAudioIdxs.add(idx);
-          renderAudios(st);
-        };
+        pill.innerHTML = `<strong>${escapeHtml(a.label)}</strong><span class="sub">${a.default ? "Default" : "Audio"}${a.channels ? " · " + escapeHtml(a.channels) + "ch" : ""}</span>`;
+        pill.onclick = () => { if (selectedAudioIdxs.has(idx)) selectedAudioIdxs.delete(idx); else selectedAudioIdxs.add(idx); renderAudios(st); };
         wrap.appendChild(pill);
       });
     }
@@ -447,17 +569,14 @@
       const wrap = document.getElementById("subPills");
       wrap.innerHTML = "";
       if (!st.subtitles.length) {
-        wrap.innerHTML = '<div class="pill"><strong>No External Subtitles</strong><span class="sub">None detected in manifest</span></div>';
+        wrap.innerHTML = '<div class="pill"><strong>No External Subtitles</strong><span class="sub">None detected</span></div>';
         return;
       }
       st.subtitles.forEach((s, idx) => {
         const pill = document.createElement("div");
         pill.className = "pill" + (selectedSubIdxs.has(idx) ? " active" : "");
         pill.innerHTML = `<strong>${escapeHtml(s.label)}</strong><span class="sub">${escapeHtml(s.language)}</span>`;
-        pill.onclick = () => {
-          if (selectedSubIdxs.has(idx)) selectedSubIdxs.delete(idx); else selectedSubIdxs.add(idx);
-          renderSubs(st);
-        };
+        pill.onclick = () => { if (selectedSubIdxs.has(idx)) selectedSubIdxs.delete(idx); else selectedSubIdxs.add(idx); renderSubs(st); };
         wrap.appendChild(pill);
       });
     }
@@ -472,75 +591,39 @@
 
     async function startDownload() {
       const chosenIdxs = Array.from(selectedStreamIdxs).sort((a, b) => a - b);
-      if (!chosenIdxs.length) {
-        showStatus("Select at least 1 HLS stream to download.", "err");
-        return;
-      }
+      if (!chosenIdxs.length) return showToast("Select at least 1 stream", "err");
       const btn = document.getElementById("startBtn");
-      btn.disabled = true;
-      btn.textContent = "🚀 Starting in Telegram...";
+      btn.disabled = true; btn.textContent = "🚀 Starting in Telegram...";
       const container = document.getElementById("containerSelect").value;
       const customTitle = document.getElementById("titleInput").value.trim();
-
       const items = chosenIdxs.map((sIdx) => {
         const st = extractedStreams[sIdx];
         const vIdx = sIdx === activeIdx ? selectedVariantIdx : 0;
-        const variant = st.variants[vIdx] || st.variants[0];
-        const audios = sIdx === activeIdx
-          ? st.audio_tracks.filter((_, i) => selectedAudioIdxs.has(i))
-          : st.audio_tracks;
-        const subs = sIdx === activeIdx
-          ? st.subtitles.filter((_, i) => selectedSubIdxs.has(i))
-          : st.subtitles;
         return {
           title: (chosenIdxs.length === 1 && customTitle) ? customTitle : (st.title || `hls_${sIdx + 1}`),
-          url: st.url,
-          source_page: st.source_page || st.url,
-          via_ytdlp: Boolean(st.via_ytdlp),
-          variant,
-          audios,
-          subtitles: subs,
-          duration: st.duration || 0,
-          duration_text: st.duration_text || "Unknown",
-          segments: st.segments || 0,
-          encryption: st.encryption || "None",
-          headers: st.headers || {},
-          container,
+          url: st.url, source_page: st.source_page || st.url, via_ytdlp: Boolean(st.via_ytdlp),
+          variant: st.variants[vIdx] || st.variants[0],
+          audios: sIdx === activeIdx ? st.audio_tracks.filter((_, i) => selectedAudioIdxs.has(i)) : st.audio_tracks,
+          subtitles: sIdx === activeIdx ? st.subtitles.filter((_, i) => selectedSubIdxs.has(i)) : st.subtitles,
+          duration: st.duration || 0, duration_text: st.duration_text || "Unknown",
+          segments: st.segments || 0, encryption: st.encryption || "None",
+          headers: st.headers || {}, container,
         };
       });
-
       try {
         const res = await fetch("/api/hls/start", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
+          method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ mid: MID, token: TOKEN, items }),
         });
         const data = await res.json();
-        if (!res.ok) {
-          showStatus(data.error || "Failed to start download.", "err");
-          btn.disabled = false;
-          btn.textContent = "⬇️ Download & Upload to Telegram";
-          return;
-        }
-        document.getElementById("sessionBadge").textContent = "STARTED";
-        showStatus("✅ Download started in Telegram! You can close this window now.", "ok");
-        try { if (window.Telegram && window.Telegram.WebApp) setTimeout(() => window.Telegram.WebApp.close(), 900); } catch (e) {}
-      } catch (e) {
-        showStatus("Error: " + e.message, "err");
-        btn.disabled = false;
-        btn.textContent = "⬇️ Download & Upload to Telegram";
-      }
+        if (!res.ok) { showToast(data.error || "Start failed", "err"); btn.disabled = false; btn.textContent = "⬇️ Download & Upload to Telegram"; return; }
+        showToast("✅ Started in Telegram!", "ok");
+        try { if (window.Telegram && window.Telegram.WebApp) setTimeout(() => window.Telegram.WebApp.close(), 800); } catch (e) {}
+      } catch (e) { showToast("Error: " + e.message, "err"); btn.disabled = false; btn.textContent = "⬇️ Download & Upload to Telegram"; }
     }
 
     async function cancelSession() {
-      try {
-        await fetch("/api/hls/cancel", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mid: MID, token: TOKEN }),
-        });
-      } catch (e) {}
-      showStatus("Session cancelled.", "err");
+      try { await fetch("/api/hls/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mid: MID, token: TOKEN }) }); } catch (e) {}
       try { if (window.Telegram && window.Telegram.WebApp) window.Telegram.WebApp.close(); } catch (e) {}
     }
 
@@ -548,7 +631,19 @@
       return String(str || "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
     }
 
-    initSession();
+    (async function init() {
+      if (!MID || !TOKEN) return;
+      try {
+        const res = await fetch(`/api/hls/session?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}`);
+        const data = await res.json();
+        if (res.ok && data.initial_url) {
+          document.getElementById("urlInput").value = data.initial_url;
+          document.getElementById("batchInput").value = data.initial_url;
+          if (data.streams && data.streams.length) { mergeStreams(data.streams); openMediaSheet(); }
+          else openInBrowser();
+        }
+      } catch (e) {}
+    })();
   </script>
 </body>
 </html>

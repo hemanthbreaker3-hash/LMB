@@ -566,6 +566,79 @@ async def api_hls_start(request: Request):
         return JSONResponse({"error": f"Failed starting HLS download: {e}"}, status_code=500)
 
 
+@app.get("/api/hls/proxy")
+async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", referer: str = ""):
+    """1DM-style browser proxy: loads webpage in iframe, strips frame blockers, and injects live HLS sniffer."""
+    import html as _html
+    import re as _re
+    from urllib.parse import urljoin, urlparse, quote
+
+    target = str(url or "").strip()
+    if not target.startswith(("http://", "https://")):
+        return HTMLResponse("<h3>Invalid URL</h3>", status_code=400)
+
+    from bot.helper.ext_utils.hls_extractor import DEFAULT_HLS_UA
+    parsed = urlparse(target)
+    headers = {
+        "User-Agent": DEFAULT_HLS_UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": referer or f"{parsed.scheme}://{parsed.netloc}/",
+    }
+    try:
+        sess = await _get_http_session()
+        async with sess.get(
+            target,
+            headers=headers,
+            allow_redirects=True,
+            ssl=False,
+            timeout=aiohttp.ClientTimeout(total=18),
+        ) as resp:
+            final_url = str(resp.url)
+            ctype = (resp.headers.get("Content-Type") or "text/html").lower()
+            raw = await resp.content.read(4 * 1024 * 1024)
+    except Exception as exc:
+        return HTMLResponse(
+            f"<div style='font-family:sans-serif;background:#0b0f19;color:#f87171;padding:24px;'>"
+            f"<h3>Could not load page in 1DM Browser</h3><p>{_html.escape(str(exc))}</p>"
+            f"<p style='color:#94a3b8;font-size:13px;'>Tip: Click <b>Extract HLS</b> in the top bar to sniff directly.</p></div>",
+            status_code=200,
+        )
+
+    if "html" not in ctype:
+        return Response(content=raw, media_type=ctype.split(";")[0].strip() or "application/octet-stream")
+
+    body = raw.decode("utf-8", errors="ignore")
+    escaped_final = final_url.replace("\\", "\\\\").replace("'", "\\'")
+    proxy_prefix = f"/api/hls/proxy?mid={quote(mid)}&token={quote(token)}&referer={quote(final_url)}&url="
+    sniffer_js = (
+        f'<base href="{_html.escape(final_url, quote=True)}">'
+        "<script>(function(){"
+        f"const PAGE_URL='{escaped_final}';"
+        f"const PROXY_PFX='{proxy_prefix}';"
+        "const SEEN=new Set();"
+        "function isMedia(u){if(!u||typeof u!=='string')return false;const l=u.toLowerCase();return l.includes('.m3u8')||l.includes('.mpd')||l.includes('/hls/')||l.includes('playlist.m3u')||l.includes('master.m3u');}"
+        "function report(u){try{const abs=new URL(u,PAGE_URL).href;if(SEEN.has(abs))return;SEEN.add(abs);window.parent.postMessage({type:'lmb_hls_sniff',url:abs,referer:PAGE_URL,title:document.title||''},'*');}catch(e){}}"
+        "const _fetch=window.fetch;if(_fetch){window.fetch=function(input,init){try{const u=typeof input==='string'?input:(input&&input.url);if(isMedia(u))report(u);}catch(e){}return _fetch.apply(this,arguments);};}"
+        "const _open=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){try{if(isMedia(u))report(u);}catch(e){}return _open.apply(this,arguments);};"
+        "function scanDom(){try{document.querySelectorAll('video,source,iframe').forEach(el=>{const s=el.currentSrc||el.src||el.getAttribute('src');if(isMedia(s))report(s);});(performance.getEntriesByType('resource')||[]).forEach(r=>{if(isMedia(r.name))report(r.name);});}catch(e){}}"
+        "setInterval(scanDom,1500);"
+        "document.addEventListener('click',function(ev){const a=ev.target&&ev.target.closest&&ev.target.closest('a[href]');if(!a)return;const href=a.getAttribute('href')||'';if(!href||href.startsWith('#')||href.startsWith('javascript:'))return;try{const abs=new URL(href,PAGE_URL).href;if(isMedia(abs)){ev.preventDefault();report(abs);return;}ev.preventDefault();window.parent.postMessage({type:'lmb_hls_nav',url:abs},'*');location.href=PROXY_PFX+encodeURIComponent(abs);}catch(e){}},true);"
+        "window.addEventListener('DOMContentLoaded',function(){window.parent.postMessage({type:'lmb_hls_loaded',url:PAGE_URL,title:document.title||''},'*');scanDom();});"
+        "})();</script>"
+    )
+    # Remove any meta CSP frame blockers
+    body = _re.sub(r"""<meta[^>]+http-equiv=["']?Content-Security-Policy["']?[^>]*>""", "", body, flags=_re.IGNORECASE)
+    if _re.search(r"<head[^>]*>", body, flags=_re.IGNORECASE):
+        body = _re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + sniffer_js, body, count=1, flags=_re.IGNORECASE)
+    else:
+        body = sniffer_js + body
+
+    resp_out = HTMLResponse(body)
+    resp_out.headers["Cache-Control"] = "no-store"
+    return resp_out
+
+
 @app.post("/api/hls/cancel")
 async def api_hls_cancel(request: Request):
     body = await request.json()

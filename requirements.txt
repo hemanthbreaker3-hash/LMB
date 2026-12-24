@@ -42,7 +42,7 @@ python-multipart
 uvicorn
 gunicorn
 jinja2
-apscheduler
+APScheduler>=3.10.4,<4
 anytree
 beautifulsoup4
 feedparser
