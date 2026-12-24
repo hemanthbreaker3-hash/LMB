@@ -462,8 +462,10 @@ video_720.m3u8
 def test_docker_deps_and_1dm_browser_proxy():
     dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
     assert "set -e" in dockerfile
-    assert "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, aiohttp, uvloop, pymongo, yt_dlp; print('LMB_DEPS_OK')" in dockerfile
-    assert "/wzvenv/bin/pip install --no-cache-dir -U -r requirements.txt" in dockerfile
+    assert "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK')" in dockerfile
+    assert "--override /tmp/uv-overrides.txt" in dockerfile
+    assert "/tmp/req-base.txt" in dockerfile
+    assert "/wzvenv/bin/pip" not in dockerfile
 
     reqs = Path("requirements.txt").read_text(encoding="utf-8")
     assert "APScheduler>=3.10.4,<4" in reqs

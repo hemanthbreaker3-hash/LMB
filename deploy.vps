@@ -268,7 +268,7 @@ extra_keys = {
     'START_REPO_URL', 'START_REPO_BUTTON',
     'START_UPDATE_URL', 'START_UPDATE_BUTTON',
     'START_DEV_URL', 'START_DEV_BUTTON',
-    'CBGRAM_RUST_CORE', 'CBGRAM_UVLOOP', 'CBGRAM_MAX_CONCURRENT', 'CBGRAM_WORKERS', 'CBGRAM_SESSION_DIR',
+    'CBGRAM_RUST_CORE', 'CBGRAM_UVLOOP', 'CBGRAM_MAX_CONCURRENT', 'CBGRAM_WORKERS', 'CBGRAM_UPLOAD_WORKERS', 'CBGRAM_DOWNLOAD_WORKERS', 'CBGRAM_SESSION_DIR',
     'BOT_THREAD_POOL_SIZE', 'BOT_HARD_TASK_LIMIT',
 }
 # Shell-exported credentials ALWAYS win over config.py and previous .env
@@ -280,8 +280,10 @@ for key in sorted(cfg_keys | extra_keys):
 
 values.setdefault('CBGRAM_RUST_CORE', '1')
 values.setdefault('CBGRAM_UVLOOP', '1')
-values.setdefault('CBGRAM_MAX_CONCURRENT', '1024')
-values.setdefault('CBGRAM_WORKERS', '256')
+values.setdefault('CBGRAM_MAX_CONCURRENT', '32')
+values.setdefault('CBGRAM_WORKERS', '64')
+values.setdefault('CBGRAM_UPLOAD_WORKERS', '16')
+values.setdefault('CBGRAM_DOWNLOAD_WORKERS', '16')
 values['CBGRAM_SESSION_DIR'] = '/usr/src/app/.sessions'
 
 own_port = os.environ.get('OWN_WEB_PORT', '').strip()

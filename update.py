@@ -121,7 +121,9 @@ def _pip_install(args, env=None):
     if env:
         merged_env.update(env)
     if which("uv"):
-        res = srun(f'uv pip --python "{py_exe}" {args}', shell=True, env=merged_env)
+        parts = args.strip().split(None, 1)
+        uv_args = f'{parts[0]} --python "{py_exe}" {parts[1]}' if len(parts) == 2 else f'{args} --python "{py_exe}"'
+        res = srun(f"uv pip {uv_args}", shell=True, env=merged_env)
         if res.returncode == 0:
             return 0
         _LOGGER.warning("uv pip command failed; falling back to python -m pip")
@@ -274,10 +276,19 @@ def _ensure_youtube_js_runtime():
 
 
 def _update_packages():
+    _pip_install("uninstall pyrogram kurigram pyrofork wzgram wzxpyro")
     if path.exists("requirements.txt"):
-        _pip_install("install -U -r requirements.txt")
-    _pip_install("uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro")
-    _pip_install('install -U "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a"')
+        with open("requirements.txt", "r", encoding="utf-8") as fh:
+            base_lines = [ln for ln in fh if not ln.lstrip().startswith(("cbcrypto @", "cbcrypto@", "cbgram @", "cbgram@"))]
+        with open("/tmp/lmb-req-base.txt", "w", encoding="utf-8") as fh:
+            fh.writelines(base_lines)
+        _pip_install("install -U -r /tmp/lmb-req-base.txt")
+    with open("/tmp/lmb-uv-overrides.txt", "w", encoding="utf-8") as fh:
+        fh.write("cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582\n")
+    _pip_install('install -U "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582"')
+    if _pip_install('install -U --override /tmp/lmb-uv-overrides.txt "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a"') != 0:
+        _pip_install("install -U pyaes pysocks")
+        _pip_install('install --no-deps --reinstall "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a"')
     has_megasdk = srun([py_exe, "-c", "from mega import MegaApi"], capture_output=True).returncode == 0
     if not has_megasdk:
         _LOGGER.info("MegaSDK not detected in venv; keeping existing Mega configuration")
