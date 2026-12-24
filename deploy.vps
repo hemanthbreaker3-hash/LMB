@@ -484,10 +484,11 @@ for _ in $(seq 1 58); do
   fi
   if "${COMPOSE[@]}" logs --tail=150 lmb 2>/dev/null | grep -qE "LMB Client\(s\) & Services Started|WZ Client\(s\) & Services Started|Bot Started"; then
     info "LMB container and bot are online (project=${COMPOSE_PROJECT_NAME}, port=${PORT_VALUE})."
-    "${COMPOSE[@]}" exec -T lmb sh -c '
-      PY="$(command -v /wzvenv/bin/python || command -v python3)"
-      "$PY" -c "import inspect; from bot.helper.telegram_helper.bot_commands import BotCommands; print("[VERIFY] BotCommands.all_names:", hasattr(BotCommands, "all_names"), "| CMD_SUFFIX:", repr(__import__("bot.core.config_manager", fromlist=["Config"]).Config.CMD_SUFFIX))" 2>/dev/null || true
-    ' || true
+    "${COMPOSE[@]}" exec -T lmb /wzvenv/bin/python - << 'PYEOF' 2>/dev/null || true
+from bot.helper.telegram_helper.bot_commands import BotCommands
+from bot.core.config_manager import Config
+print("[VERIFY] BotCommands.all_names:", hasattr(BotCommands, "all_names"), "| CMD_SUFFIX:", repr(Config.CMD_SUFFIX))
+PYEOF
     "${COMPOSE[@]}" ps
     info "Recent bot logs:"
     "${COMPOSE[@]}" logs --tail=20 lmb || true

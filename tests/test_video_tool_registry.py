@@ -489,4 +489,10 @@ def test_docker_deps_and_1dm_browser_proxy():
     hls_html = Path("web/templates/hls.html").read_text(encoding="utf-8")
     assert 'id="browserFrame"' in hls_html
     assert "lmb_hls_sniff" in hls_html
+    hls_dl_src = Path("bot/modules/hls_dl.py").read_text(encoding="utf-8")
+    assert "check_msg, check_button = await pre_task_check(message)" in hls_dl_src
+    assert "TUNNEL_URL_FILE" in hls_dl_src
+    deploy_src = Path("deploy.vps").read_text(encoding="utf-8")
+    assert 'print("[VERIFY]' in deploy_src
+    assert 'print("[VERIFY] BotCommands.all_names:", hasattr(BotCommands, "all_names")' in deploy_src
     assert "/api/hls/proxy?" in hls_html

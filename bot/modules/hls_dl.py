@@ -69,9 +69,20 @@ def _read_hls_session(mid: str | int, token: str) -> dict | None:
 
 
 def _hls_web_url(mid: str | int, token: str) -> str:
-    base = str(getattr(Config, "BASE_URL", "") or "").strip().rstrip("/")
-    if base.startswith(("http://", "https://")):
-        return f"{base}/app/hls?mid={mid}&token={token}"
+    candidates = [
+        str(getattr(Config, "BASE_URL", "") or "").strip(),
+        str(os.environ.get("BASE_URL", "") or "").strip(),
+    ]
+    tunnel_file = os.environ.get("TUNNEL_URL_FILE", "/data/tunnel_url.txt")
+    if tunnel_file and os.path.isfile(tunnel_file):
+        try:
+            candidates.append(open(tunnel_file, "r", encoding="utf-8").read().strip())
+        except Exception:
+            pass
+    for raw in candidates:
+        base = raw.rstrip("/")
+        if base.startswith(("http://", "https://")):
+            return f"{base}/app/hls?mid={mid}&token={token}"
     return ""
 
 
@@ -550,8 +561,9 @@ async def hls_leech(client, message):
     await listener.before_start()
     listener.parse_args(message.text or message.caption or "")
 
-    if err := await pre_task_check(message):
-        await send_message(message, err)
+    check_msg, check_button = await pre_task_check(message)
+    if check_msg:
+        await send_message(message, check_msg, check_button)
         return
 
     mid = message.id
