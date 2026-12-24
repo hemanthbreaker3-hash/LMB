@@ -606,7 +606,32 @@ async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", refere
         )
 
     if "html" not in ctype:
-        return Response(content=raw, media_type=ctype.split(";")[0].strip() or "application/octet-stream")
+        media_ct = ctype.split(";")[0].strip() or "application/octet-stream"
+        # Rewrite relative URIs inside .m3u8 playlists so hls.js preview can load segments through the proxy
+        if "mpegurl" in media_ct or final_url.lower().split("?")[0].endswith(".m3u8"):
+            m3u_text = raw.decode("utf-8", errors="ignore")
+            m3u_pfx = f"/api/hls/proxy?mid={quote(mid)}&token={quote(token)}&referer={quote(referer or final_url)}&url="
+            out_lines = []
+            for ln in m3u_text.splitlines():
+                s = ln.strip()
+                if not s:
+                    out_lines.append(ln)
+                elif s.startswith("#"):
+                    out_lines.append(
+                        _re.sub(
+                            r'URI="([^"]+)"',
+                            lambda m: f'URI="{m3u_pfx}{quote(urljoin(final_url, m.group(1)))}"',
+                            ln,
+                        )
+                    )
+                else:
+                    out_lines.append(f"{m3u_pfx}{quote(urljoin(final_url, s))}")
+            resp_m3u = Response(content="\n".join(out_lines), media_type="application/vnd.apple.mpegurl")
+            resp_m3u.headers["Access-Control-Allow-Origin"] = "*"
+            return resp_m3u
+        resp_bin = Response(content=raw, media_type=media_ct)
+        resp_bin.headers["Access-Control-Allow-Origin"] = "*"
+        return resp_bin
 
     body = raw.decode("utf-8", errors="ignore")
     escaped_final = final_url.replace("\\", "\\\\").replace("'", "\\'")

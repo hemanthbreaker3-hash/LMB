@@ -196,6 +196,7 @@
     .btn-success { background: var(--accent-2); color: #052e16; }
     .btn-danger { background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.35); flex: 0 0 auto; }
   </style>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
 </head>
 <body>
   <!-- 1DM Browser Top Address Bar -->
@@ -228,7 +229,7 @@
 
   <!-- Live 1DM Browser Viewport -->
   <div class="viewport-wrap">
-    <iframe id="browserFrame" sandbox="allow-scripts allow-forms allow-same-origin allow-presentation allow-popups"></iframe>
+    <iframe id="browserFrame" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-same-origin allow-presentation allow-popups"></iframe>
     <div id="homeScreen" class="home-screen">
       <div class="home-card">
         <div class="home-title">🌐 LMB 1DM+ HLS Browser</div>
@@ -284,6 +285,11 @@
           </div>
 
           <div class="card">
+            <div class="section-title"><span>▶️ Stream Preview</span><button class="mini-btn" onclick="playPreview()">▶ Play Selected</button></div>
+            <video id="hlsPreviewVideo" controls playsinline style="width:100%;max-height:220px;border-radius:10px;background:#000;display:none;"></video>
+          </div>
+
+          <div class="card">
             <div class="section-title"><span>📺 Video Quality</span><span id="qualCount" class="badge">0</span></div>
             <div id="qualityPills" class="pill-list"></div>
           </div>
@@ -332,7 +338,35 @@
 
     function toggleHeaders() { document.getElementById("headersDrawer").classList.toggle("open"); }
     function openMediaSheet() { document.getElementById("sheetBackdrop").classList.add("open"); }
-    function closeMediaSheet() { document.getElementById("sheetBackdrop").classList.remove("open"); }
+    let _hlsPreviewInst = null;
+    function stopPreview() {
+      const v = document.getElementById("hlsPreviewVideo");
+      if (_hlsPreviewInst) { try { _hlsPreviewInst.destroy(); } catch (e) {} _hlsPreviewInst = null; }
+      if (v) { try { v.pause(); v.removeAttribute("src"); v.load(); v.style.display = "none"; } catch (e) {} }
+    }
+    function playPreview() {
+      const st = extractedStreams[activeIdx];
+      if (!st) return showToast("No stream selected", "err");
+      const vars = st.variants || [];
+      const chosen = vars[selectedVariantIdx] || vars[0] || {};
+      const srcUrl = chosen.url || st.url;
+      if (!srcUrl) return showToast("No playable URL found", "err");
+      const v = document.getElementById("hlsPreviewVideo");
+      stopPreview();
+      v.style.display = "block";
+      const proxied = `/api/hls/proxy?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&url=${encodeURIComponent(srcUrl)}`;
+      if (window.Hls && window.Hls.isSupported() && srcUrl.toLowerCase().includes(".m3u8")) {
+        _hlsPreviewInst = new window.Hls();
+        _hlsPreviewInst.loadSource(proxied);
+        _hlsPreviewInst.attachMedia(v);
+        _hlsPreviewInst.on(window.Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
+        _hlsPreviewInst.on(window.Hls.Events.ERROR, (_, d) => { if (d && d.fatal) showToast("Preview blocked by remote host; you can still Download to Telegram.", "err"); });
+      } else {
+        v.src = proxied;
+        v.play().catch(() => {});
+      }
+    }
+    function closeMediaSheet() { stopPreview(); document.getElementById("sheetBackdrop").classList.remove("open"); }
     function showHome() {
       document.getElementById("browserFrame").style.display = "none";
       document.getElementById("homeScreen").style.display = "flex";
