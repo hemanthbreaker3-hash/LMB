@@ -15,6 +15,8 @@ from asyncio import create_subprocess_exec
 from asyncio.subprocess import PIPE
 from json import loads
 from os import path as ospath, walk
+import re
+from contextlib import suppress
 from re import split as re_split, sub as re_sub
 
 from aiofiles.os import makedirs, path as aiopath, remove as aioremove, rename as aiorename

@@ -187,7 +187,6 @@ class Mirror(TaskListener):
             "-merge": False,
             "-ses": False,
             "-yt": False,
-            "-en": False,
             "-te": False,
             "-trim": "",
             "-nodump": False,
@@ -284,26 +283,6 @@ class Mirror(TaskListener):
                 args[flag] = True
         input_list = [token for token in input_list if token not in ("-as", "-audosplit", "-audiosplit")]
 
-        if "-en" in input_list:
-            from re import match as _en_re_match
-            _new_input_list = []
-            _idx = 0
-            while _idx < len(input_list):
-                if input_list[_idx] == "-en":
-                    args["-en"] = True
-                    if _idx + 1 < len(input_list) and _en_re_match(
-                        r"^\d+(?:\.\d+)?\s*(?:k|kb|kib|m|mb|mib|g|gb|gib|b)$",
-                        str(input_list[_idx + 1]).strip(),
-                        flags=2,
-                    ):
-                        args["-en"] = str(input_list[_idx + 1]).strip()
-                        _idx += 2
-                        continue
-                    _idx += 1
-                    continue
-                _new_input_list.append(input_list[_idx])
-                _idx += 1
-            input_list = _new_input_list
         if "-te" in input_list:
             _te_new, _ti = [], 0
             _te_kinds = {"audio", "subs", "video", "all"}
@@ -426,14 +405,6 @@ class Mirror(TaskListener):
         if args.get("-gf", False) and not self.up_dest:
             self.up_dest = "gofile"
             self.is_uphoster = True
-        _en_raw = args.get("-en", False)
-        self.en_requested = bool(_en_raw)
-        if isinstance(_en_raw, str) and _en_raw.strip():
-            from ..helper.ext_utils.bot_utils import get_size_bytes as _get_en_size_bytes
-            self.en_target_size = int(_get_en_size_bytes(_en_raw.strip()) or 0)
-        else:
-            self.en_target_size = int(getattr(self, "en_target_size", 0) or 0)
-        self.en_qualities = list(getattr(self, "en_qualities", None) or [])
         _te_raw = args.get("-te", False)
         self.te_requested = bool(_te_raw) or bool(getattr(self, "te_requested", False))
         if isinstance(_te_raw, str) and _te_raw.strip().lower() in {"audio", "subs", "video", "all"}:
@@ -753,36 +724,6 @@ class Mirror(TaskListener):
 
         # Spawn remaining multi (-i) tasks AFTER ht config is saved so every
         # archive task shares the same -m folder merge/extract settings.
-        if self.en_requested and not self.en_qualities:
-            saved_en = None
-            if getattr(self, "same_dir", None) and "_en_config" in self.same_dir:
-                saved_en = self.same_dir["_en_config"]
-            elif self.multi_tag and self.multi_tag in ht_tasks and "saved_en" in ht_tasks[self.multi_tag]:
-                saved_en = ht_tasks[self.multi_tag]["saved_en"]
-            if saved_en:
-                self.en_qualities = list(saved_en)
-                if not self.en_target_size:
-                    if getattr(self, "same_dir", None) and "_en_target_size" in self.same_dir:
-                        self.en_target_size = int(self.same_dir["_en_target_size"] or 0)
-                    elif self.multi_tag and self.multi_tag in ht_tasks:
-                        self.en_target_size = int(ht_tasks[self.multi_tag].get("saved_en_size", 0) or 0)
-            else:
-                from ..helper.video_utils.en_menu import choose_en_qualities
-                self.en_qualities = await choose_en_qualities(
-                    self.client, self.message, self.user_id, target_size=self.en_target_size
-                )
-                if not self.en_qualities or getattr(self, "is_cancelled", False):
-                    await send_message(self.message, "<blockquote>Encode quality selection cancelled or timed out; download was not started.</blockquote>")
-                    await self.remove_from_same_dir()
-                    await delete_links(self.message)
-                    return
-                if getattr(self, "same_dir", None) is not None:
-                    self.same_dir["_en_config"] = list(self.en_qualities)
-                    self.same_dir["_en_target_size"] = self.en_target_size
-                if self.multi_tag:
-                    ht_tasks.setdefault(self.multi_tag, {})["saved_en"] = list(self.en_qualities)
-                    ht_tasks[self.multi_tag]["saved_en_size"] = self.en_target_size
-
         # -te interactive Extract menu runs after download (before upload) via VidEcxecutor._vid_extract.
 
         # Auto-group multi (-i N) tasks into a shared folder when -am / -mv / merge
@@ -1025,9 +966,6 @@ class Mirror(TaskListener):
                     bulk=self.bulk,
                     multi_tag=self.multi_tag,
                     options=self.options,
-                    en_requested=self.en_requested,
-                    en_qualities=self.en_qualities,
-                    en_target_size=self.en_target_size,
                     track_manager=self.track_manager,
                     te_requested=self.te_requested,
                     te_extract_kinds=self.te_extract_kinds,
@@ -1375,9 +1313,6 @@ class Mirror(TaskListener):
                     sub_task.buzzheavier = getattr(self, "buzzheavier", False)
                     sub_task.zip_images = getattr(self, "zip_images", False)
                     sub_task.merge_videos = getattr(self, "merge_videos", False)
-                    sub_task.en_requested = getattr(self, "en_requested", False)
-                    sub_task.en_qualities = list(getattr(self, "en_qualities", None) or [])
-                    sub_task.en_target_size = int(getattr(self, "en_target_size", 0) or 0)
                     sub_task.te_requested = getattr(self, "te_requested", False)
                     sub_task.te_extract_kinds = list(getattr(self, "te_extract_kinds", None) or [])
                     sub_task.trim_arg = getattr(self, "trim_arg", "")

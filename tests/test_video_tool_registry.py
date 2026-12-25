@@ -506,3 +506,35 @@ def test_docker_deps_and_1dm_browser_proxy():
     assert 'print("[VERIFY]' in deploy_src
     assert 'print("[VERIFY] BotCommands.all_names:", hasattr(BotCommands, "all_names")' in deploy_src
     assert "/api/hls/proxy?" in hls_html
+
+
+def test_encode_watermark_compress_removed():
+    assert not Path("bot/helper/video_utils/en_menu.py").exists()
+    assert not Path("web/templates/watermark.html").exists()
+    for rel in [
+        "bot/core/config_manager.py",
+        "bot/modules/bot_settings.py",
+        "bot/modules/users_settings.py",
+        "bot/helper/listeners/task_listener.py",
+        "bot/helper/common.py",
+        "bot/modules/mirror_leech.py",
+        "bot/modules/ytdlp.py",
+        "bot/helper/ext_utils/status_utils.py",
+        "bot/modules/status.py",
+        "web/wserver.py",
+    ]:
+        src = Path(rel).read_text(encoding="utf-8")
+        for forbidden in (
+            "ENABLE_ENCODE",
+            "ENABLE_COMPRESS",
+            "ENABLE_WATERMARK",
+            "enc_com_wm",
+            "watermark_menu",
+            "encode_menu",
+            "compress_menu",
+            "choose_en_qualities",
+            "/app/watermark",
+        ):
+            assert forbidden not in src, f"{forbidden} still present in {rel}"
+    assert "thumb_wm_menu" in Path("bot/modules/users_settings.py").read_text(encoding="utf-8")
+    assert "THUMB_WM_TEXT" in Path("bot/helper/ext_utils/media_utils.py").read_text(encoding="utf-8")

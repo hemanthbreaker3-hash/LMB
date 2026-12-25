@@ -321,12 +321,6 @@ audio_split_help = """<b>🔊 Audio Split (-as / -audiosplit / -audiosplit):</b>
 
 <blockquote>Forces Audio Split for the task even if Audio Split is turned OFF in User Settings.</blockquote>"""
 
-encode_help = """<b>🎞️ Video Encode / Compress (-en):</b>
-
-<code>/cmd link -en</code> (opens interactive encoder preset menu)
-<code>/cmd link -en 700mb</code> (target output file size)
-
-<blockquote>Re-encodes video with custom quality presets or target size.</blockquote>"""
 
 category_help = """<b>📂 Category Destination (-gc / -c / -category):</b>
 
@@ -377,7 +371,6 @@ MIRROR_HELP_DICT = {
     "Extract-Audio": extract_audio_help,
     "GoFile": gofile_help,
     "Audio-Split": audio_split_help,
-    "Encode": encode_help,
     "Category": category_help,
 }
 
@@ -725,7 +718,6 @@ YT_HELP_DICT = {
     "Extract-Audio": extract_audio_help,
     "GoFile": gofile_help,
     "Audio-Split": audio_split_help,
-    "Encode": encode_help,
     "Category": category_help,
 }
 

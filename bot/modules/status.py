@@ -228,9 +228,6 @@ async def status_pages(_, query):
             "SamVid": 0,
             "ConvertMedia": 0,
             "Merge": 0,
-            "Encode": 0,
-            "Compress": 0,
-            "Watermark": 0,
             "YouTubeUpload": 0,
             "Metadata": 0,
             "TrackManager": 0,
@@ -313,12 +310,8 @@ async def status_pages(_, query):
                     tasks["ConvertMedia"] += 1
                 case MirrorStatus.STATUS_MERGE:
                     tasks["Merge"] += 1
-                case MirrorStatus.STATUS_ENCODE:
-                    tasks["Encode"] += 1
-                case MirrorStatus.STATUS_COMPRESS:
-                    tasks["Compress"] += 1
-                case MirrorStatus.STATUS_WATERMARK:
-                    tasks["Watermark"] += 1
+
+
                 case MirrorStatus.STATUS_YT:
                     tasks["YouTubeUpload"] += 1
                 case MirrorStatus.STATUS_METADATA:

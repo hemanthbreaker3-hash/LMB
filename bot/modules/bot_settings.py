@@ -106,9 +106,6 @@ BOOL_VARS = [
     "DISABLE_YTDLP",
     "DISABLE_MEGA",
     "DISABLE_PLUGINS",
-    "ENABLE_ENCODE",
-    "ENABLE_COMPRESS",
-    "ENABLE_WATERMARK",
     "ENABLE_FFMPEG_CMDS",
     "ENABLE_TELEMETRY",
     "EQUAL_SPLITS",
@@ -167,9 +164,6 @@ DEFAULT_DESP = {
     "DISABLE_SEARCH": "Disable torrent search plugins. Default: False.",
     "DISABLE_STREAM": "Disable streaming. Default: False.",
     "DISABLE_YTDLP": "Disable YouTube/YT-DLP downloads. Default: False.",
-    "ENABLE_ENCODE": "Enable or disable global FFmpeg video encoding pipeline.",
-    "ENABLE_COMPRESS": "Enable or disable global FFmpeg video compression pipeline.",
-    "ENABLE_WATERMARK": "Enable or disable global FFmpeg watermark processing.",
     "ENABLE_FFMPEG_CMDS": "Enable or disable custom FFmpeg command presets.",
     "EQUAL_SPLITS": "Split files into equal parts of LEECH_SPLIT_SIZE. Default: False.",
     "EXCLUDED_EXTENSIONS": "File extensions to exclude from upload. Space-separated.",
@@ -366,9 +360,6 @@ ONOFF_VARS = [
     "DISABLE_SEARCH",
     "DISABLE_STREAM",
     "DISABLE_YTDLP",
-    "ENABLE_ENCODE",
-    "ENABLE_COMPRESS",
-    "ENABLE_WATERMARK",
 ]
 
 LIMIT_VARS = [
@@ -418,7 +409,6 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
         ff_enabled = Config.ENABLE_FFMPEG_CMDS
 
         buttons.data_button(f"FFmpeg Cmds: {'ON' if ff_enabled else 'OFF'}", f"botset toggleonoff ENABLE_FFMPEG_CMDS {'off' if ff_enabled else 'on'}", position="header")
-        buttons.data_button("Blocked Commands 🚫", "botset blocked_ff", position="header")
 
         buttons.data_button("Add/Edit FFmpeg Cmds", "botset editff edit")
         buttons.data_button("Delete Specific Preset", "botset delff open")
@@ -447,18 +437,6 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
                 )
         if edit_mode:
             msg += "\n\n<blockquote>Send dict format: <code>{'tel': ['cmd1', 'cmd2']}</code> or single entry format: <code>KEY: command</code>\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>"
-    elif key == "blocked_ff":
-        enc_enabled = Config.ENABLE_ENCODE
-        com_enabled = Config.ENABLE_COMPRESS
-        wm_enabled = Config.ENABLE_WATERMARK
-
-        buttons.data_button(f"Watermark: {'✓ ON (Allowed)' if wm_enabled else '✕ OFF (Blocked)'}", f"botset toggle_block_ff ENABLE_WATERMARK {'off' if wm_enabled else 'on'}")
-        buttons.data_button(f"Compress: {'✓ ON (Allowed)' if com_enabled else '✕ OFF (Blocked)'}", f"botset toggle_block_ff ENABLE_COMPRESS {'off' if com_enabled else 'on'}")
-        buttons.data_button(f"Encode: {'✓ ON (Allowed)' if enc_enabled else '✕ OFF (Blocked)'}", f"botset toggle_block_ff ENABLE_ENCODE {'off' if enc_enabled else 'on'}")
-
-        buttons.data_button("Back", "botset ffmpegcmds", position="footer")
-        buttons.data_button("Close", "botset close", position="footer", style=ButtonStyle.DANGER)
-        msg = "<b>🚫 Blocked Commands Management</b>\n\n<blockquote>Independently enable or disable Watermark, Compress, and Encode options. If an option is disabled (blocked), users will be restricted from configuring or executing that command.</blockquote>"
     elif key == "delff":
         buttons.data_button("Back", "botset ffmpegcmds", position="footer")
         buttons.data_button("Close", "botset close", position="footer", style=ButtonStyle.DANGER)
@@ -1590,7 +1568,6 @@ async def edit_bot_settings(client, query):
         "setlimit",
         "ffmpegcmds",
         "dumpcmds",
-        "blocked_ff",
     ] or data[
         1
     ].startswith("nzbser"):
@@ -1765,16 +1742,6 @@ async def edit_bot_settings(client, query):
         key = data[2]
         value = data[3]
         await toggle_onoff_var(client, query, message, key, value)
-    elif data[1] == "blocked_ff":
-        await query.answer()
-        await update_buttons(message, "blocked_ff")
-    elif data[1] == "toggle_block_ff":
-        await query.answer()
-        var_key = data[2]
-        bool_val = data[3] == "on"
-        Config.set(var_key, bool_val)
-        await database.update_config({var_key: bool_val})
-        await update_buttons(message, "blocked_ff")
     elif data[1] == "showvar":
         key = data[2]
         await show_var_value(client, query, key)

@@ -760,15 +760,6 @@ async def api_hls_cancel(request: Request):
         return JSONResponse({"error": f"Failed cancelling HLS session: {e}"}, status_code=500)
 
 
-@app.get("/app/watermark", response_class=HTMLResponse)
-async def watermark_picker(request: Request):
-    response = templates.TemplateResponse(request, "watermark.html")
-    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
-    return response
-
-
 @app.api_route(
     "/app/files/torrent", methods=["GET", "POST"], response_class=HTMLResponse
 )

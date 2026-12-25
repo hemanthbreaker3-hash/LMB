@@ -18,7 +18,7 @@ for _k, _v in {'DISABLE_MULTI_VIDTOOLS': [], 'COMPRESS_BANNER': '', 'HARDSUB_FON
 FFMPEG_NAME = BinConfig.FFMPEG_NAME
 VID_MODE = {
     'vid_vid':'Video + Video','vid_aud':'Video + Audio','vid_vid_audio':'Video + Audio','vid_sub':'Video + Subtitle','merge_all':'Video + Audio + Sub','screenshots':'Screenshots','remove_stream':'Remove Stream','strip_meta':'Strip Metadata','chapters':'Chapters','default_audio':'Default Audio','sub_shift':'Subtitle Sync','translate_subs':'Translate Subtitles',
-    'subsync':'SubSync','compress':'Compress','convert':'Convert','watermark':'Watermark',
+    'subsync':'SubSync','convert':'Convert',
     'remove_ads_names':'Remove Ads & Names','extract':'Extract','trim':'Trim','audio_swap':'Audio Swap',
     'audio_track':'Audio Track','audio_split':'Audio Split (Selected Language Tracks)',
     'video_audio_sync':'Audio Sync','audio_channel':'Audio Channel',

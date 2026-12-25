@@ -40,9 +40,6 @@ class MirrorStatus:
     STATUS_SAMVID = "Sample Video"
     STATUS_CONVERT = "Converting"
     STATUS_MERGE = "Merging"
-    STATUS_ENCODE = "Encoding"
-    STATUS_COMPRESS = "Compressing"
-    STATUS_WATERMARK = "Applying Watermark"
     STATUS_FFMPEG = "FFmpeg Processing"
     STATUS_YT = "YouTube Uploading"
     STATUS_METADATA = "Applying Metadata"
@@ -89,9 +86,6 @@ STATUS_ICONS = {
     MirrorStatus.STATUS_SAMVID: "🎞️",
     MirrorStatus.STATUS_CONVERT: "🔄",
     MirrorStatus.STATUS_MERGE: "🎬",
-    MirrorStatus.STATUS_ENCODE: "🎞️",
-    MirrorStatus.STATUS_COMPRESS: "🗜️",
-    MirrorStatus.STATUS_WATERMARK: "🖼️",
     MirrorStatus.STATUS_FFMPEG: "⚙️",
     MirrorStatus.STATUS_YT: "📺",
     MirrorStatus.STATUS_METADATA: "📝",
@@ -113,9 +107,6 @@ STATUSES = {
     "CL": MirrorStatus.STATUS_CLONE,
     "CM": MirrorStatus.STATUS_CONVERT,
     "MG": MirrorStatus.STATUS_MERGE,
-    "EN": MirrorStatus.STATUS_ENCODE,
-    "CP": MirrorStatus.STATUS_COMPRESS,
-    "WM": MirrorStatus.STATUS_WATERMARK,
     "YT": MirrorStatus.STATUS_YT,
     "MD": MirrorStatus.STATUS_METADATA,
     "TM": MirrorStatus.STATUS_TRACKMGR,

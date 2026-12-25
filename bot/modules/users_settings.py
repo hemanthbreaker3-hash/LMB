@@ -661,8 +661,8 @@ async def get_user_settings(from_user, stype="main"):
         )
         buttons.data_button("☁️ Mirror Settings", f"{_cb_prefix()} {user_id} mirror")
         buttons.data_button("📦 Leech Settings", f"{_cb_prefix()} {user_id} leech")
-        buttons.data_button("🎬 ENC & COM & WATERMARK", f"{_cb_prefix()} {user_id} enc_com_wm")
-        buttons.data_button("🎬 LMBs", f"{_cb_prefix()} {user_id} vtools")
+        buttons.data_button("🎬 Media Tools", f"{_cb_prefix()} {user_id} vtools")
+        buttons.data_button("🖼️ Thumb Watermark", f"{_cb_prefix()} {user_id} thumb_wm_menu")
         buttons.data_button("🌐 Uphoster Settings", f"{_cb_prefix()} {user_id} uphoster")
         buttons.data_button("🎞️ FF Media Settings", f"{_cb_prefix()} {user_id} ffset")
         buttons.data_button(
@@ -985,7 +985,6 @@ async def get_user_settings(from_user, stype="main"):
 
         hd_state = "✓ " if user_dict.get("HD_THUMBNAIL", False) else ""
         buttons.data_button(f"✨ {hd_state}HD Thumbnail", f"{_cb_prefix()} {user_id} thumb_hd")
-        buttons.data_button("🖼️ Thumbnail Watermark", f"{_cb_prefix()} {user_id} thumb_wm_menu")
 
         if has_thumb:
             buttons.data_button("👁️ View Thumb", f"{_cb_prefix()} {user_id} view THUMBNAIL", "header")
@@ -996,6 +995,7 @@ async def get_user_settings(from_user, stype="main"):
             buttons.data_button("📤 Set Thumb (Photo / Doc / Link)", f"{_cb_prefix()} {user_id} file THUMBNAIL", "header")
             buttons.data_button("🔗 Set Thumb via Image Link", f"{_cb_prefix()} {user_id} set THUMBNAIL", "header")
 
+        buttons.data_button("🖼️ Thumbnail Watermark", f"{_cb_prefix()} {user_id} thumb_wm_menu")
         buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} leech", "footer")
         buttons.data_button(
             "❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER
@@ -1039,143 +1039,6 @@ Select thumbnail option for Telegram uploads:"""
 • <b>Image Position:</b> <b>{escape(str(wm_img_pos))}</b>
 • <b>Text Position:</b> <b>{escape(str(wm_text_pos))}</b></blockquote>"""
         btns = buttons.build_menu(2)
-
-    elif stype == "enc_com_wm":
-        enc_enabled = user_dict.get("ENABLE_ENCODE") if "ENABLE_ENCODE" in user_dict else Config.ENABLE_ENCODE
-        com_enabled = user_dict.get("ENABLE_COMPRESS") if "ENABLE_COMPRESS" in user_dict else Config.ENABLE_COMPRESS
-        wm_enabled = user_dict.get("ENABLE_WATERMARK") if "ENABLE_WATERMARK" in user_dict else Config.ENABLE_WATERMARK
-
-        buttons.data_button(f"🎞️ Encode: {'ON' if enc_enabled else 'OFF'}", f"{_cb_prefix()} {user_id} encode_menu")
-        buttons.data_button(f"🗜️ Compress: {'ON' if com_enabled else 'OFF'}", f"{_cb_prefix()} {user_id} compress_menu")
-        buttons.data_button(f"🖼️ Watermark: {'ON' if wm_enabled else 'OFF'}", f"{_cb_prefix()} {user_id} watermark_menu")
-        buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} back", "footer")
-        buttons.data_button(
-            "❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER
-        )
-        btns = buttons.build_menu(1)
-
-        text = f"""<b>🎬 Encode & Compress & Watermark Settings</b>
-
-<blockquote>• <b>User:</b> {user_name}
-• <b>Encode Status:</b> <b>{'Enabled' if enc_enabled else 'Disabled'}</b>
-• <b>Compress Status:</b> <b>{'Enabled' if com_enabled else 'Disabled'}</b>
-• <b>Watermark Status:</b> <b>{'Enabled' if wm_enabled else 'Disabled'}</b>
-
-Configure custom video encoding, compression, and watermark overlays for uploads. Each feature can be independently enabled or disabled.</blockquote>"""
-
-    elif stype == "encode_menu":
-        enc_enabled = user_dict.get("ENABLE_ENCODE") if "ENABLE_ENCODE" in user_dict else Config.ENABLE_ENCODE
-        buttons.data_button(
-            f"Encode Feature: {'ON' if enc_enabled else 'OFF'}",
-            f"{_cb_prefix()} {user_id} tog ENABLE_ENCODE {'f' if enc_enabled else 't'}",
-            position="header",
-        )
-        buttons.data_button("Quality", f"{_cb_prefix()} {user_id} menu ENC_QUALITY")
-        buttons.data_button("CRF", f"{_cb_prefix()} {user_id} menu ENC_CRF")
-        buttons.data_button("Preset", f"{_cb_prefix()} {user_id} menu ENC_PRESET")
-        buttons.data_button("Codec", f"{_cb_prefix()} {user_id} menu ENC_CODEC")
-        buttons.data_button("Resolution", f"{_cb_prefix()} {user_id} menu ENC_RESOLUTION")
-        buttons.data_button("FPS", f"{_cb_prefix()} {user_id} menu ENC_FPS")
-
-        buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} enc_com_wm", "footer")
-        buttons.data_button(
-            "❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER
-        )
-        btns = buttons.build_menu(2)
-
-        eq = user_dict.get("ENC_QUALITY", "Not Set")
-        ec = user_dict.get("ENC_CRF", "Not Set")
-        ep = user_dict.get("ENC_PRESET", "Not Set")
-        eco = user_dict.get("ENC_CODEC", "Not Set")
-        er = user_dict.get("ENC_RESOLUTION", "Not Set")
-        ef = user_dict.get("ENC_FPS", "Not Set")
-
-        text = f"""<b>🎞️ Video Encoding Settings</b>
-
-<blockquote>• <b>User:</b> {user_name}
-• <b>Feature Status:</b> <b>{'Enabled' if enc_enabled else 'Disabled'}</b>
-• <b>Quality:</b> <code>{escape(str(eq))}</code>
-• <b>CRF:</b> <code>{escape(str(ec))}</code>
-• <b>Preset:</b> <code>{escape(str(ep))}</code>
-• <b>Codec:</b> <code>{escape(str(eco))}</code>
-• <b>Resolution:</b> <code>{escape(str(er))}</code>
-• <b>FPS:</b> <code>{escape(str(ef))}</code></blockquote>"""
-
-    elif stype == "compress_menu":
-        com_enabled = user_dict.get("ENABLE_COMPRESS") if "ENABLE_COMPRESS" in user_dict else Config.ENABLE_COMPRESS
-        buttons.data_button(
-            f"Compress Feature: {'ON' if com_enabled else 'OFF'}",
-            f"{_cb_prefix()} {user_id} tog ENABLE_COMPRESS {'f' if com_enabled else 't'}",
-            position="header",
-        )
-        buttons.data_button("Quality", f"{_cb_prefix()} {user_id} menu COM_QUALITY")
-        buttons.data_button("CRF", f"{_cb_prefix()} {user_id} menu COM_CRF")
-        buttons.data_button("Preset", f"{_cb_prefix()} {user_id} menu COM_PRESET")
-        buttons.data_button("Audio Bitrate", f"{_cb_prefix()} {user_id} menu COM_AUDIO_BITRATE")
-        buttons.data_button("Audio Codec", f"{_cb_prefix()} {user_id} menu COM_AUDIO_CODEC")
-
-        buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} enc_com_wm", "footer")
-        buttons.data_button(
-            "❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER
-        )
-        btns = buttons.build_menu(2)
-
-        cq = user_dict.get("COM_QUALITY", "Not Set")
-        cc = user_dict.get("COM_CRF", "Not Set")
-        cp = user_dict.get("COM_PRESET", "Not Set")
-        ca = user_dict.get("COM_AUDIO_BITRATE", "Not Set")
-        cac = user_dict.get("COM_AUDIO_CODEC", "Not Set")
-
-        text = f"""<b>🗜️ Video Compression Settings</b>
-
-<blockquote>• <b>User:</b> {user_name}
-• <b>Feature Status:</b> <b>{'Enabled' if com_enabled else 'Disabled'}</b>
-• <b>Quality:</b> <code>{escape(str(cq))}</code>
-• <b>CRF:</b> <code>{escape(str(cc))}</code>
-• <b>Preset:</b> <code>{escape(str(cp))}</code>
-• <b>Audio Bitrate:</b> <code>{escape(str(ca))}</code>
-• <b>Audio Codec:</b> <code>{escape(str(cac))}</code></blockquote>"""
-
-    elif stype == "watermark_menu":
-        wm_enabled = user_dict.get("ENABLE_WATERMARK") if "ENABLE_WATERMARK" in user_dict else Config.ENABLE_WATERMARK
-        buttons.data_button(
-            f"Watermark Feature: {'ON' if wm_enabled else 'OFF'}",
-            f"{_cb_prefix()} {user_id} tog ENABLE_WATERMARK {'f' if wm_enabled else 't'}",
-            position="header",
-        )
-        buttons.data_button("Username", f"{_cb_prefix()} {user_id} menu WM_USERNAME")
-        buttons.data_button("Text", f"{_cb_prefix()} {user_id} menu WM_TEXT")
-        buttons.data_button("Photo / Image URL", f"{_cb_prefix()} {user_id} file WM_IMAGE")
-        buttons.data_button("Size / Scale", f"{_cb_prefix()} {user_id} menu WM_SIZE")
-        buttons.data_button("🎨 Text Color", f"{_cb_prefix()} {user_id} wm_color_select")
-        buttons.data_button("🖼️ Image Position", f"{_cb_prefix()} {user_id} wm_img_pos_select")
-        buttons.data_button("📝 Text Position", f"{_cb_prefix()} {user_id} wm_text_pos_select")
-
-        wm_user = user_dict.get("WM_USERNAME")
-        wm_text = user_dict.get("WM_TEXT")
-        wm_img = user_dict.get("WM_IMAGE")
-        wm_size = user_dict.get("WM_SIZE", "Default")
-        wm_color = user_dict.get("WM_COLOR", "white")
-        wm_img_pos = user_dict.get("WM_IMAGE_POSITION") or user_dict.get("WM_POSITION") or "Top-Left"
-        wm_text_pos = user_dict.get("WM_TEXT_POSITION") or user_dict.get("WM_POSITION") or "Top-Left"
-
-        buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} enc_com_wm", "footer")
-        buttons.data_button(
-            "❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER
-        )
-        btns = buttons.build_menu(2)
-
-        text = f"""<b>🖼️ Watermark Settings</b>
-
-<blockquote>• <b>User:</b> {user_name}
-• <b>Feature Status:</b> <b>{'Enabled' if wm_enabled else 'Disabled'}</b>
-• <b>Username:</b> <code>{escape(str(wm_user or 'Not Set'))}</code>
-• <b>Text:</b> <code>{escape(str(wm_text or 'Not Set'))}</code>
-• <b>Photo/Image URL:</b> <code>{escape(str(wm_img or 'Not Set'))}</code>
-• <b>Size / Scale:</b> <code>{escape(str(wm_size))}</code>
-• <b>Text Color:</b> <code>{escape(str(wm_color))}</code>
-• <b>Image Position:</b> <b>{escape(str(wm_img_pos))}</b>
-• <b>Text Position:</b> <b>{escape(str(wm_text_pos))}</b></blockquote>"""
 
     elif stype == "vtools":
         intro_sub_enabled = bool(
@@ -2400,12 +2263,6 @@ def validate_ffmpeg_cmds(value):
         raise ValueError("Input must be a Python dictionary!")
     for key, cmds in list(value.items()):
         k_lower = key.strip().lower()
-        if k_lower == "watermark" and not Config.ENABLE_WATERMARK:
-            raise ValueError("Watermark command option is blocked/disabled by Bot Owner!")
-        if k_lower == "compress" and not Config.ENABLE_COMPRESS:
-            raise ValueError("Compress command option is blocked/disabled by Bot Owner!")
-        if k_lower == "encode" and not Config.ENABLE_ENCODE:
-            raise ValueError("Encode command option is blocked/disabled by Bot Owner!")
         if isinstance(cmds, str):
             cmds = [cmds]
             value[key] = cmds
@@ -2885,12 +2742,8 @@ async def get_menu(option, message, user_id, start=0):
         back_to = "mega"
     elif option in seedr_options:
         back_to = "seedr"
-    elif option.startswith("ENC_"):
-        back_to = "encode_menu"
-    elif option.startswith("COM_"):
-        back_to = "compress_menu"
-    elif option.startswith("WM_"):
-        back_to = "watermark_menu"
+    elif option.startswith("THUMB_WM_"):
+        back_to = "thumb_wm_menu"
     elif option.startswith("INTRO_SUB_"):
         back_to = "intro_sub_menu"
     else:
@@ -3136,26 +2989,6 @@ async def _edit_user_settings_impl(client, query):
     elif data[2] == "setevent":
         await query.answer()
     elif data[2] in [
-        "enc_com_wm",
-        "encode_menu",
-        "compress_menu",
-        "watermark_menu",
-    ]:
-        from ..helper.telegram_helper.filters import CustomFilters
-        if not await CustomFilters.sudo(client, query):
-            return await query.answer(
-                "Not allowed! This feature is restricted to Owner/Sudo users only.",
-                show_alert=True,
-            )
-        if data[2] == "encode_menu" and not Config.ENABLE_ENCODE:
-            return await query.answer("Encode command option is blocked/disabled by Bot Owner!", show_alert=True)
-        if data[2] == "compress_menu" and not Config.ENABLE_COMPRESS:
-            return await query.answer("Compress command option is blocked/disabled by Bot Owner!", show_alert=True)
-        if data[2] == "watermark_menu" and not Config.ENABLE_WATERMARK:
-            return await query.answer("Watermark command option is blocked/disabled by Bot Owner!", show_alert=True)
-        await query.answer()
-        await update_user_settings(query, data[2])
-    elif data[2] in [
         "general",
         "mirror",
         "leech",
@@ -3259,25 +3092,6 @@ async def _edit_user_settings_impl(client, query):
     elif data[2] == "yttools":
         await query.answer()
         await update_user_settings(query, data[2])
-    elif data[2] == "wm_color_select":
-        await query.answer()
-        user_dict = _get_ud(user_id)
-        if len(data) > 3:
-            new_color = data[3]
-            _set_ud(user_id, "WM_COLOR", new_color)
-            await database.update_user_data(user_id)
-            await update_user_settings(query, "watermark_menu")
-        else:
-            curr_color = user_dict.get("WM_COLOR", "white")
-            buttons = ButtonMaker()
-            colors = ["white", "black", "red", "green", "blue", "yellow", "cyan", "magenta"]
-            for col in colors:
-                state = "✓ " if col == curr_color else ""
-                buttons.data_button(f"{state}{col.capitalize()}", f"{_cb_prefix()} {user_id} wm_color_select {col}")
-            buttons.data_button("Custom Hex Color", f"{_cb_prefix()} {user_id} menu WM_COLOR", "header")
-            buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} watermark_menu", "footer")
-            buttons.data_button("❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER)
-            await edit_message(message, "<b>🎨 Select Text Watermark Color:</b>", buttons.build_menu(2))
     elif data[2] == "thumb_wm_color_select":
         await query.answer()
         user_dict = _get_ud(user_id)
@@ -3429,30 +3243,6 @@ async def _edit_user_settings_impl(client, query):
                 "<blockquote>Transforms Latin letters/digits into the selected Unicode font style while preserving all other Unicode scripts, emojis, and symbols.</blockquote>",
                 buttons.build_menu(2),
             )
-    elif data[2] in ["wm_img_pos_select", "wm_text_pos_select", "wm_pos_select"]:
-        await query.answer()
-        user_dict = _get_ud(user_id)
-        opt_key = "WM_IMAGE_POSITION" if data[2] == "wm_img_pos_select" else ("WM_TEXT_POSITION" if data[2] == "wm_text_pos_select" else "WM_POSITION")
-        if len(data) > 3:
-            new_pos = data[3]
-            _set_ud(user_id, opt_key, new_pos)
-            await database.update_user_data(user_id)
-            await update_user_settings(query, "watermark_menu")
-        else:
-            curr_pos = user_dict.get(opt_key) or user_dict.get("WM_POSITION") or "Top-Left"
-            buttons = ButtonMaker()
-            positions = [
-                "Top-Left", "Top-Center", "Top-Right",
-                "Center-Left", "Center", "Center-Right",
-                "Bottom-Left", "Bottom-Center", "Bottom-Right"
-            ]
-            for pos in positions:
-                state = "✓ " if pos == curr_pos else ""
-                buttons.data_button(f"{state}{pos}", f"{_cb_prefix()} {user_id} {data[2]} {pos}")
-            buttons.data_button("◀️ Back", f"{_cb_prefix()} {user_id} watermark_menu", "footer")
-            buttons.data_button("❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER)
-            title = "🖼️ Image" if "img" in data[2] else ("📝 Text" if "text" in data[2] else "")
-            await edit_message(message, f"<b>📍 Select {title} Watermark Position:</b>", buttons.build_menu(3))
     elif data[2] == "uphoster_destinations":
         await query.answer()
         user_dict = _get_ud(user_id)
@@ -3611,12 +3401,6 @@ The session string is a private login credential and is never shown back.</block
     elif data[2] == "menu":
         if data[3] == "FFMPEG_CMDS" and not Config.ENABLE_FFMPEG_CMDS:
             return await query.answer("FFmpeg CMDs preset option is blocked/disabled by Bot Owner!", show_alert=True)
-        if data[3].startswith("ENC_") and not Config.ENABLE_ENCODE:
-            return await query.answer("Encode command option is blocked/disabled by Bot Owner!", show_alert=True)
-        if data[3].startswith("COM_") and not Config.ENABLE_COMPRESS:
-            return await query.answer("Compress command option is blocked/disabled by Bot Owner!", show_alert=True)
-        if data[3].startswith("WM_") and not Config.ENABLE_WATERMARK:
-            return await query.answer("Watermark command option is blocked/disabled by Bot Owner!", show_alert=True)
         await query.answer()
         await get_menu(data[3], message, user_id)
     elif data[2] == "metapage":
@@ -3697,13 +3481,6 @@ The session string is a private login credential and is never shown back.</block
                 return await query.answer(
                     "Configure All Metadata first, then enable it.", show_alert=True
                 )
-        if data[3] in ["ENABLE_ENCODE", "ENABLE_COMPRESS", "ENABLE_WATERMARK"]:
-            from ..helper.telegram_helper.filters import CustomFilters
-            if not await CustomFilters.sudo(client, query):
-                return await query.answer(
-                    "Not allowed! This feature is restricted to Owner/Sudo users only.",
-                    show_alert=True,
-                )
         await query.answer()
         _set_ud(user_id, data[3], data[4] == "t")
         if len(data) > 5:
@@ -3725,12 +3502,6 @@ The session string is a private login credential and is never shown back.</block
                 back_to = "intro_sub_menu"
             elif data[3] in ["SET_ALL_METADATA_ENABLE", "STRIP_METADATA_ENABLE"]:
                 back_to = "ffset"
-            elif data[3] == "ENABLE_ENCODE":
-                back_to = "encode_menu"
-            elif data[3] == "ENABLE_COMPRESS":
-                back_to = "compress_menu"
-            elif data[3] == "ENABLE_WATERMARK":
-                back_to = "watermark_menu"
             elif data[3] == "ENABLE_FFMPEG_CMDS":
                 back_to = "ffset"
             elif data[3] == "AUTO_MIRROR":

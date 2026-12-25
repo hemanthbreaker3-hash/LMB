@@ -294,9 +294,6 @@ class YtDlp(TaskListener):
         super().__init__()
         self.is_ytdlp = True
         self.is_leech = is_leech
-        self.en_requested = bool(kwargs.get("en_requested", False))
-        self.en_qualities = list(kwargs.get("en_qualities", None) or [])
-        self.en_target_size = int(kwargs.get("en_target_size", 0) or 0)
         self.track_manager = bool(kwargs.get("track_manager", False))
         self.te_requested = bool(kwargs.get("te_requested", False))
         self.te_extract_kinds = list(kwargs.get("te_extract_kinds") or [])
@@ -340,7 +337,6 @@ class YtDlp(TaskListener):
             "-hl": False,
             "-bt": False,
             "-ut": False,
-            "-en": False,
             "-te": False,
             "-trim": "",
             "-nodump": False,
@@ -426,26 +422,6 @@ class YtDlp(TaskListener):
                 args[flag] = True
         input_list = [token for token in input_list if token not in ("-as", "-audosplit", "-audiosplit")]
 
-        if "-en" in input_list:
-            from re import match as _en_re_match
-            _new_input_list = []
-            _idx = 0
-            while _idx < len(input_list):
-                if input_list[_idx] == "-en":
-                    args["-en"] = True
-                    if _idx + 1 < len(input_list) and _en_re_match(
-                        r"^\d+(?:\.\d+)?\s*(?:k|kb|kib|m|mb|mib|g|gb|gib|b)$",
-                        str(input_list[_idx + 1]).strip(),
-                        flags=2,
-                    ):
-                        args["-en"] = str(input_list[_idx + 1]).strip()
-                        _idx += 2
-                        continue
-                    _idx += 1
-                    continue
-                _new_input_list.append(input_list[_idx])
-                _idx += 1
-            input_list = _new_input_list
         if "-te" in input_list:
             _te_new, _ti = [], 0
             _te_kinds = {"audio", "subs", "video", "all"}
@@ -524,12 +500,6 @@ class YtDlp(TaskListener):
             self.te_requested = True
             if isinstance(_te_raw, str) and _te_raw.strip().lower() in {"audio", "subs", "video", "all"}:
                 self.te_extract_kinds = [_te_raw.strip().lower()]
-        _en_raw = args.get("-en", False)
-        if _en_raw:
-            self.en_requested = True
-            if isinstance(_en_raw, str) and _en_raw.strip():
-                from ..helper.ext_utils.bot_utils import get_size_bytes as _get_en_size_bytes
-                self.en_target_size = int(_get_en_size_bytes(_en_raw.strip()) or 0)
         self.track_manager = bool(
             getattr(self, "track_manager", False)
             or args["-trackmanager"]
@@ -654,17 +624,6 @@ class YtDlp(TaskListener):
 
 
         # -te interactive Extract menu runs after download (before upload) via VidEcxecutor._vid_extract.
-
-        if self.en_requested and not self.en_qualities:
-            from ..helper.video_utils.en_menu import choose_en_qualities
-            self.en_qualities = await choose_en_qualities(
-                self.client, self.message, self.user_id, target_size=self.en_target_size
-            )
-            if not self.en_qualities or getattr(self, "is_cancelled", False):
-                await send_message(self.message, "<blockquote>Encode quality selection cancelled or timed out; download was not started.</blockquote>")
-                await self.remove_from_same_dir()
-                await delete_links(self.message)
-                return
 
         try:
             await self.before_start()

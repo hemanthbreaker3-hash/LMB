@@ -76,8 +76,7 @@ def _build_help_category(cat: str, page: int = 0):
             "• <code>-trim [start-end,start2-end2]</code> — <b>Trim Video</b> (lossless single or comma-separated multi-range trim after processing)\n"
             "• <code>-nodump</code> — <b>Skip User Dumps</b> (excludes user-configured dumps/chats for that task while keeping auth/bot dumps)\n"
             "• <code>-ea [mp3|m4a|aac|opus|flac]</code> — Extract audio track\n"
-            "• <code>-en [size]</code> — Video encode / target-size compression\n"
-            "• <code>-as</code> / <code>-audiosplit</code> — Force Audio Split\n"
+                "• <code>-as</code> / <code>-audiosplit</code> — Force Audio Split\n"
             "• <code>-ss [n]</code> Screenshots · <code>-sv [len:clip]</code> Sample Video · <code>-ca</code>/<code>-cv</code> Convert · <code>-meta</code> Metadata · <code>-hls</code> HLS→MP4"
         )
     elif cat == "ott":

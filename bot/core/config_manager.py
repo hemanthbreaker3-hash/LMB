@@ -68,9 +68,6 @@ class Config:
     WVD_VOOTKIDS = "devices/vootkids.wvd"
     WVD_CRUNCHYROLL = "devices/crunchyroll.wvd"
     DISABLE_VIDTOOLS = []
-    ENABLE_ENCODE = False
-    ENABLE_COMPRESS = False
-    ENABLE_WATERMARK = False
     ENABLE_FFMPEG_CMDS = False
     THUMBNAIL = ""
     PLUGIN_INDEXES = []

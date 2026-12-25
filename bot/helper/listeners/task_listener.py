@@ -513,53 +513,6 @@ class TaskListener(TaskConfig):
             self.size = await get_path_size(up_dir)
             self.clear()
 
-        # Automatic Pipeline Order: Encode -> Compress -> Watermark -> Merge -> Track Manager
-        from ..telegram_helper.filters import CustomFilters
-        is_sudo_user = await CustomFilters.sudo("", self.message) or await CustomFilters.authorized("", self.message)
-
-        enable_encode = bool(getattr(self, "en_qualities", None)) or (Config.ENABLE_ENCODE and (self.user_dict.get("ENABLE_ENCODE") if "ENABLE_ENCODE" in self.user_dict else True) if is_sudo_user else False)
-        enable_compress = Config.ENABLE_COMPRESS and (self.user_dict.get("ENABLE_COMPRESS") if "ENABLE_COMPRESS" in self.user_dict else True) if is_sudo_user else False
-        enable_watermark = Config.ENABLE_WATERMARK and (self.user_dict.get("ENABLE_WATERMARK") if "ENABLE_WATERMARK" in self.user_dict else True) if is_sudo_user else False
-
-        if enable_encode:
-            try:
-                up_path = await self._postprocess_or_keep("Encode", self.proceed_encode(up_path, gid), up_path)
-            except Exception as e:
-                LOGGER.error(f"Encode processing error: {e}")
-            if self.is_cancelled or not up_path:
-                return
-            self.is_file = await aiopath.isfile(up_path)
-            await self._set_name_from_path(up_path, up_dir)
-            self.size = await get_path_size(up_dir)
-            self.clear()
-
-        if enable_compress:
-            try:
-                up_path = await self._postprocess_or_keep("Video compression", self.proceed_compress_video(up_path, gid), up_path)
-            except Exception as e:
-                LOGGER.error(f"Compress processing error: {e}")
-            if self.is_cancelled or not up_path:
-                return
-            self.is_file = await aiopath.isfile(up_path)
-            await self._set_name_from_path(up_path, up_dir)
-            self.size = await get_path_size(up_dir)
-            self.clear()
-
-        if enable_watermark:
-            try:
-                up_path = await self._postprocess_or_keep("Watermark", self.proceed_watermark(up_path, gid), up_path)
-            except Exception as e:
-                LOGGER.error(f"Watermark processing error: {e}")
-            if self.is_cancelled or not up_path:
-                return
-            self.is_file = await aiopath.isfile(up_path)
-            await self._set_name_from_path(up_path, up_dir)
-            self.size = await get_path_size(up_dir)
-            self.clear()
-            await remove_excluded_files(up_dir, self.excluded_extensions)
-            if getattr(self, "included_extensions", None):
-                await remove_non_included_files(up_dir, self.included_extensions)
-
         # Merge runs later: after all processing, immediately before compress/upload.
 
         if getattr(self, "manual_trim", False):
