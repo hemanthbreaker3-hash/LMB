@@ -2,6 +2,7 @@ from asyncio import sleep
 from functools import partial
 from html import escape
 from pyrogram.enums import ChatType, ButtonStyle
+from pyrogram import StopPropagation
 from pyrogram.filters import create
 from pyrogram.handlers import MessageHandler
 
@@ -199,30 +200,31 @@ async def add_bot_cb(client, query):
             tok = (msg.text or "").strip()
             await delete_message(msg)
             if ":" not in tok or len(tok) < 20:
-                await send_message(msg, "<blockquote>Invalid Telegram Bot Token format! Please check and try again.</blockquote>")
+                await send_message(query.message, "<blockquote>Invalid Telegram Bot Token format! Please check and try again.</blockquote>")
             else:
                 curr_tokens = user_data.get(user_id, {}).get("BOT_TOKENS", [])
                 if not isinstance(curr_tokens, list):
                     curr_tokens = []
                 if len(curr_tokens) >= 5:
-                    await send_message(msg, "<blockquote>You can add up to 5 bot tokens maximum.</blockquote>")
+                    await send_message(query.message, "<blockquote>You can add up to 5 bot tokens maximum.</blockquote>")
                 elif tok in curr_tokens:
-                    await send_message(msg, "<blockquote>This bot token is already added!</blockquote>")
+                    await send_message(query.message, "<blockquote>This bot token is already added!</blockquote>")
                 else:
                     curr_tokens.append(tok)
                     update_user_ldata(user_id, "BOT_TOKENS", curr_tokens)
                     try:
                         await database.update_user_data(user_id)
-                        await send_message(msg, "<b>✅ Bot token added and saved successfully!</b>")
+                        await send_message(query.message, "<b>✅ Bot token added and saved successfully!</b>")
                     except Exception:
                         from .. import LOGGER
                         LOGGER.exception("Failed to save bot token for %s", user_id)
-                        await send_message(msg, "<blockquote>Bot token was added for this session, but database saving failed.</blockquote>")
+                        await send_message(query.message, "<blockquote>Bot token was added for this session, but database saving failed.</blockquote>")
             if not event_done.done():
                 event_done.set_result(True)
+            raise StopPropagation
 
         h_v2 = client.add_handler(
-            MessageHandler(token_handler_v2, filters=create(token_filter)), group=-1
+            MessageHandler(token_handler_v2, filters=create(token_filter)), group=-5
         )
         try:
             await wait_for(event_done, timeout=60)

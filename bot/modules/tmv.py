@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup
 import cloudscraper
 import requests
 
+from pyrogram import StopPropagation
 from pyrogram.enums import ButtonStyle, ChatType
 from pyrogram.filters import create, private, text, user
 from pyrogram.handlers import CallbackQueryHandler, MessageHandler
@@ -1241,6 +1242,7 @@ async def _wait_dm_input(client, uid: int, prompt_msg, prompt_text: str):
         if msg.from_user and msg.from_user.id == uid:
             got["text"] = (msg.text or "").strip()
             evt.set()
+            raise StopPropagation
 
     async def _on_cancel(_, query):
         if query.data == f"tmv {uid} cancel_input" and query.from_user.id == uid:
@@ -1248,7 +1250,7 @@ async def _wait_dm_input(client, uid: int, prompt_msg, prompt_text: str):
             got["cancelled"] = True
             evt.set()
 
-    mh = client.add_handler(MessageHandler(_on_msg, filters=text & user(uid) & private), group=-1)
+    mh = client.add_handler(MessageHandler(_on_msg, filters=text & user(uid) & private), group=-5)
     ch = client.add_handler(
         CallbackQueryHandler(
             _on_cancel,

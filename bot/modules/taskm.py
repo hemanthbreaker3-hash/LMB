@@ -1,6 +1,7 @@
 from asyncio import wait_for, get_running_loop
 from html import escape
 from pyrogram.enums import ChatType, ButtonStyle
+from pyrogram import StopPropagation
 from pyrogram.filters import command, regex, create
 from pyrogram.handlers import MessageHandler, CallbackQueryHandler
 
@@ -189,10 +190,10 @@ async def taskm_callback(client, query):
         origin_chat_id = query.message.chat.id
 
         async def limit_filter(_, __, event):
-            u = event.from_user
+            u = event.from_user or event.sender_chat
             return bool(
                 u and u.id == target_user_id
-                and event.chat and event.chat.id == origin_chat_id
+                and event.chat and event.chat.id in (origin_chat_id, target_user_id)
                 and event.text and not event.text.startswith('/')
             )
 
@@ -201,8 +202,9 @@ async def taskm_callback(client, query):
             await delete_message(msg)
             if not event_done.done():
                 event_done.set_result(True)
+            raise StopPropagation
 
-        h = client.add_handler(MessageHandler(limit_handler, filters=create(limit_filter)), group=-1)
+        h = client.add_handler(MessageHandler(limit_handler, filters=create(limit_filter)), group=-5)
         try:
             await wait_for(event_done, timeout=30)
             if user_input and user_input[0].isdigit():
@@ -394,8 +396,9 @@ async def taskuser_callback(client, query):
                 await delete_message(msg)
             if not event_done.done():
                 event_done.set_result(True)
+            raise StopPropagation
 
-        h = client.add_handler(MessageHandler(limit_handler, filters=create(limit_filter)), group=-1)
+        h = client.add_handler(MessageHandler(limit_handler, filters=create(limit_filter)), group=-5)
         cancelled_by_btn = False
         try:
             res = await wait_for(event_done, timeout=30)

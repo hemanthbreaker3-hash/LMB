@@ -1489,16 +1489,20 @@ async def ht_merge_callback(client, query):
             u = event.from_user or event.sender_chat
             return bool(u and u.id == task_info["user_id"] and event.chat.id == query.message.chat.id and event.text)
 
+        from pyrogram import StopPropagation
         async def trim_handler(_, msg):
-            user_input.append(msg.text.strip())
+            raw = (msg.text or "").strip()
             await delete_message(msg)
+            if raw.lower().split("@", 1)[0] not in ("cancel", "/cancel"):
+                user_input.append(raw)
             if not event_done.done():
                 event_done.set_result(True)
+            raise StopPropagation
 
         from pyrogram.handlers import MessageHandler
         from pyrogram.filters import create
         from asyncio import wait_for
-        h = client.add_handler(MessageHandler(trim_handler, filters=create(trim_filter)), group=-1)
+        h = client.add_handler(MessageHandler(trim_handler, filters=create(trim_filter)), group=-5)
         try:
             await wait_for(event_done, timeout=45)
             if user_input and ("-" in user_input[0] or " " in user_input[0]):
@@ -1528,16 +1532,20 @@ async def ht_merge_callback(client, query):
             u = event.from_user or event.sender_chat
             return bool(u and u.id == task_info["user_id"] and event.chat.id == query.message.chat.id and event.text)
 
+        from pyrogram import StopPropagation
         async def reorder_handler(_, msg):
-            user_input.append(msg.text.strip())
+            raw = (msg.text or "").strip()
             await delete_message(msg)
+            if raw.lower().split("@", 1)[0] not in ("cancel", "/cancel"):
+                user_input.append(raw)
             if not event_done.done():
                 event_done.set_result(True)
+            raise StopPropagation
 
         from pyrogram.handlers import MessageHandler
         from pyrogram.filters import create
         from asyncio import wait_for
-        h = client.add_handler(MessageHandler(reorder_handler, filters=create(reorder_filter)), group=-1)
+        h = client.add_handler(MessageHandler(reorder_handler, filters=create(reorder_filter)), group=-5)
         try:
             await wait_for(event_done, timeout=30)
             if user_input:
@@ -1705,16 +1713,20 @@ async def planner_callback(client, query):
                 u = event.from_user or event.sender_chat
                 return bool(u and u.id == user_id and event.chat.id == prompt_msg.chat.id and event.text)
 
+            from pyrogram import StopPropagation
             async def name_handler(_, msg):
-                user_input.append(msg.text.strip())
+                raw = (msg.text or "").strip()
                 await delete_message(msg)
+                if raw.lower().split("@", 1)[0] not in ("cancel", "/cancel"):
+                    user_input.append(raw)
                 if not event_done.done():
                     event_done.set_result(True)
+                raise StopPropagation
 
             from pyrogram.handlers import MessageHandler
             from pyrogram.filters import create
             from asyncio import wait_for
-            h = client.add_handler(MessageHandler(name_handler, filters=create(name_filter)), group=-1)
+            h = client.add_handler(MessageHandler(name_handler, filters=create(name_filter)), group=-5)
             try:
                 await wait_for(event_done, timeout=30)
                 if user_input and user_input[0]:

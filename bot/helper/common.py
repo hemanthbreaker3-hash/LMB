@@ -1532,18 +1532,20 @@ class TaskConfig:
                     or low.startswith(("http://", "https://", "magnet:", "www."))
                 )
 
+            from pyrogram import StopPropagation
             async def _multi_handler(_, msg):
                 if event_done.done():
                     return
                 collected["msg"] = msg
                 event_done.set_result(True)
+                raise StopPropagation
 
             from pyrogram.handlers import MessageHandler
             from pyrogram.filters import create
             from ..core.tg_client import TgClient
 
             handler = TgClient.bot.add_handler(
-                MessageHandler(_multi_handler, filters=create(_multi_filter)), group=-2
+                MessageHandler(_multi_handler, filters=create(_multi_filter)), group=-5
             )
             try:
                 await wait_for(event_done, timeout=180)
@@ -3083,6 +3085,7 @@ class TaskConfig:
         else:
             out_filename = out_base
 
+        from asyncio import wait_for
         merge_mode = getattr(self, "merge_mode", None) or self.user_dict.get("AUTO_MERGE_MODE") or getattr(Config, "AUTO_MERGE_MODE", "normal")
         if merge_mode == "advanced" and len(v_files) > 1:
             from bot import planner_tasks, bot_loop
@@ -3259,7 +3262,8 @@ class TaskConfig:
             prompt_msg = await send_message(self.user_id, prompt_str)
             lang = "eng"
             if prompt_msg and isinstance(prompt_msg, Message):
-                event_done = TgClient.bot.loop.create_future()
+                from pyrogram import StopPropagation
+                event_done = bot_loop.create_future()
                 user_lang = []
 
                 async def lang_filter(_, __, event):
@@ -3271,10 +3275,11 @@ class TaskConfig:
                     await delete_message(msg)
                     if not event_done.done():
                         event_done.set_result(True)
+                    raise StopPropagation
 
                 from pyrogram.handlers import MessageHandler
                 from pyrogram.filters import create
-                h = TgClient.bot.add_handler(MessageHandler(lang_handler, filters=create(lang_filter)), group=-1)
+                h = TgClient.bot.add_handler(MessageHandler(lang_handler, filters=create(lang_filter)), group=-5)
                 try:
                     await wait_for(event_done, timeout=30)
                     if user_lang:
@@ -3295,7 +3300,8 @@ class TaskConfig:
             prompt_msg = await send_message(self.user_id, prompt_str)
             lang = "eng"
             if prompt_msg and isinstance(prompt_msg, Message):
-                event_done = TgClient.bot.loop.create_future()
+                from pyrogram import StopPropagation
+                event_done = bot_loop.create_future()
                 user_lang = []
 
                 async def lang_filter(_, __, event):
@@ -3307,10 +3313,11 @@ class TaskConfig:
                     await delete_message(msg)
                     if not event_done.done():
                         event_done.set_result(True)
+                    raise StopPropagation
 
                 from pyrogram.handlers import MessageHandler
                 from pyrogram.filters import create
-                h = TgClient.bot.add_handler(MessageHandler(lang_handler, filters=create(lang_filter)), group=-1)
+                h = TgClient.bot.add_handler(MessageHandler(lang_handler, filters=create(lang_filter)), group=-5)
                 try:
                     await wait_for(event_done, timeout=30)
                     if user_lang:

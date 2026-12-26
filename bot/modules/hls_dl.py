@@ -410,6 +410,8 @@ class HlsLeech(TaskListener):
             "-ut": False,
             "-sp": 0,
             "-n": "",
+            "-m": "",
+            "-z": False,
             "-up": "",
             "-ud": "",
             "-t": "",
@@ -427,7 +429,14 @@ class HlsLeech(TaskListener):
         self.up_dest = args["-up"]
         self.dump_dest = args["-ud"]
         self.track_manager = bool(args.get("-tm", False))
-        self.te_extract = bool(args.get("-te", False))
+        self.folder_name = str(args.get("-m", "") or "").strip()
+        self.compress = args.get("-z", False)
+        _te_raw = args.get("-te", False)
+        self.te_requested = bool(_te_raw)
+        if isinstance(_te_raw, str) and _te_raw.strip().lower() in {"audio", "subs", "video", "all"}:
+            self.te_extract_kinds = [_te_raw.strip().lower()]
+        else:
+            self.te_extract_kinds = []
         self.trim_arg = str(args.get("-trim", "") or "").strip()
         self.no_dump = bool(args.get("-nodump", False))
         self.merge_videos = bool(args.get("-mv", False))

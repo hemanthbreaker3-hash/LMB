@@ -14,7 +14,7 @@ from asyncio import create_subprocess_exec
 
 from aiofiles.os import remove, path as aiopath
 from aioshutil import move
-from pyrogram import filters
+from pyrogram import StopPropagation, filters
 from pyrogram.types import CallbackQuery, Message
 from pyrogram.handlers import MessageHandler
 
@@ -622,6 +622,16 @@ async def tm_callback(client, query: CallbackQuery):
         caption, markup = format_tm_ui(session)
         await edit_message(session["msg"], caption, markup)
 
+    elif cmd == "cancel_edit":
+        session["pending_edit"] = None
+        old_prompt = session.pop("edit_prompt_msg", None)
+        if old_prompt:
+            with suppress(Exception):
+                await delete_message(old_prompt)
+        await query.answer("Metadata edit cancelled")
+        caption, markup = format_tm_ui(session)
+        await edit_message(session["msg"], caption, markup)
+
     elif cmd in ("edit_aud", "edit_sub"):
         track_pos = int(data[3])
         cur_file = files[cur_idx] if 0 <= cur_idx < len(files) else files[0]
@@ -630,16 +640,25 @@ async def tm_callback(client, query: CallbackQuery):
         if not 0 <= track_pos < len(tracks):
             return await query.answer("Track no longer exists", show_alert=True)
         track = tracks[track_pos]
+        old_prompt = session.pop("edit_prompt_msg", None)
+        if old_prompt:
+            with suppress(Exception):
+                await delete_message(old_prompt)
         session["pending_edit"] = {"kind": kind, "position": track_pos, "file_idx": cur_idx}
         await query.answer("Send track metadata in chat")
-        await send_message(
-            session["source_message"],
-            "<b>Edit Track Metadata</b>\n\n"
+        edit_btns = ButtonMaker()
+        edit_btns.data_button("❌ Cancel Edit", f"tmcb cancel_edit {mid}")
+        prompt_target = session.get("msg") or session["source_message"]
+        session["edit_prompt_msg"] = await send_message(
+            prompt_target,
+            "<b>✏️ Edit Track Metadata</b>\n\n"
             f"Track: <b>{escape(_track_display(track))}</b>\n"
-            "Send <code>language | title</code> in one message.\n"
-            "Examples: <code>eng | English Dub</code>, <code>tel | Telugu AAC</code>.\n"
-            "Use a 2–3 letter language code (such as <code>eng</code>, <code>tel</code>, <code>jpn</code>) and leave the title blank to clear it.\n"
-            "Send <code>cancel</code> to abandon this edit."
+            "• <code>eng | English Dub</code> — set language &amp; title\n"
+            "• <code>tel |</code> — set language &amp; clear title\n"
+            "• <code>| My Title</code> or plain <code>My Title</code> — update title only\n"
+            "• <code>tel</code> or <code>Telugu</code> — update language only\n"
+            "Send <code>cancel</code> or tap below to abort.",
+            edit_btns.build_menu(1),
         )
 
     elif cmd in ("toggle_default_aud", "toggle_default_sub", "toggle_forced_sub"):
@@ -810,6 +829,11 @@ async def tm_callback(client, query: CallbackQuery):
         await edit_message(session["msg"], caption, markup)
 
     elif cmd == "cancel":
+        session["pending_edit"] = None
+        old_prompt = session.pop("edit_prompt_msg", None)
+        if old_prompt:
+            with suppress(Exception):
+                await delete_message(old_prompt)
         await query.answer("Track Manager cancelled")
         fut = session.get("future")
         if fut and not fut.done():
@@ -841,38 +865,92 @@ async def tm_callback(client, query: CallbackQuery):
             fut.set_result(True)
 
 
+_TM_LANG_NAME_TO_CODE = {
+    "telugu": "tel", "tel": "tel", "te": "tel",
+    "tamil": "tam", "tam": "tam", "ta": "tam",
+    "hindi": "hin", "hin": "hin", "hi": "hin",
+    "english": "eng", "eng": "eng", "en": "eng",
+    "malayalam": "mal", "mal": "mal", "ml": "mal",
+    "kannada": "kan", "kan": "kan", "kn": "kan",
+    "japanese": "jpn", "jpn": "jpn", "ja": "jpn", "jap": "jpn",
+    "korean": "kor", "kor": "kor", "ko": "kor",
+    "chinese": "chi", "chi": "chi", "zho": "zho", "zh": "chi",
+    "spanish": "spa", "spa": "spa", "es": "spa",
+    "french": "fra", "fra": "fra", "fre": "fra", "fr": "fra",
+    "german": "deu", "deu": "deu", "ger": "deu", "de": "deu",
+    "italian": "ita", "ita": "ita", "it": "ita",
+    "russian": "rus", "rus": "rus", "ru": "rus",
+    "arabic": "ara", "ara": "ara", "ar": "ara",
+    "portuguese": "por", "por": "por", "pt": "por",
+    "bengali": "ben", "ben": "ben", "bn": "ben",
+    "marathi": "mar", "mar": "mar", "mr": "mar",
+    "gujarati": "guj", "guj": "guj", "gu": "guj",
+    "punjabi": "pan", "pan": "pan", "pa": "pan",
+    "urdu": "urd", "urd": "urd", "ur": "urd",
+    "indonesian": "ind", "ind": "ind", "id": "ind",
+    "thai": "tha", "tha": "tha", "th": "tha",
+    "vietnamese": "vie", "vie": "vie", "vi": "vie",
+    "turkish": "tur", "tur": "tur", "tr": "tur",
+    "unknown": "und", "und": "und",
+}
+
+
+def _parse_tm_edit_input(raw: str, current_lang: str, current_title: str):
+    """Parse flexible Track Manager metadata edit input into (lang_code, title, error)."""
+    cur_lang = (current_lang or "und").strip().lower() or "und"
+    cur_title = (current_title or "").strip()
+    if "|" in raw:
+        lang_part, title_part = (part.strip() for part in raw.split("|", 1))
+        if not lang_part:
+            language = cur_lang
+        else:
+            mapped = _TM_LANG_NAME_TO_CODE.get(lang_part.lower())
+            if mapped:
+                language = mapped
+            elif re.fullmatch(r"[A-Za-z]{2,3}", lang_part):
+                language = lang_part.lower()
+            else:
+                return None, None, (
+                    "Invalid language code. Use a 2–3 letter code (e.g. <code>eng</code>, <code>tel</code>, <code>jpn</code>) "
+                    "or language name (e.g. <code>Telugu</code>)."
+                )
+        title = title_part
+    else:
+        low = raw.lower()
+        if low in _TM_LANG_NAME_TO_CODE:
+            language = _TM_LANG_NAME_TO_CODE[low]
+            title = cur_title
+        elif re.fullmatch(r"[A-Za-z]{2,3}", raw):
+            language = low
+            title = cur_title
+        else:
+            language = cur_lang
+            title = raw
+    if len(title) > 200:
+        return None, None, "Track title must be 200 characters or fewer."
+    return language, title, None
+
+
 async def _tm_text_handler(client, message: Message, mid: int):
     session = track_manager_sessions.get(mid)
     pending = session.get("pending_edit") if session else None
-    if not session or not pending or not message.text:
+    raw = (message.text or message.caption or "").strip()
+    if not session or not pending or not raw:
         return
 
-    raw = message.text.strip()
-    if raw.lower() in {"cancel", "/cancel"}:
+    _sfx = str(Config.CMD_SUFFIX or "").strip().lower()
+    low_cmd = raw.lower().split("@", 1)[0]
+    if low_cmd in {"cancel", "/cancel", f"/cancel{_sfx}"}:
         session["pending_edit"] = None
+        old_prompt = session.pop("edit_prompt_msg", None)
+        if old_prompt:
+            with suppress(Exception):
+                await delete_message(old_prompt)
         with suppress(Exception):
             await message.delete()
         caption, markup = format_tm_ui(session)
         await edit_message(session["msg"], caption, markup)
-        return
-
-    if "|" not in raw:
-        await send_message(
-            session["source_message"],
-            "Invalid format. Send <code>language | title</code>, for example <code>eng | English Dub</code>."
-        )
-        return
-
-    language, title = (part.strip() for part in raw.split("|", 1))
-    if not re.fullmatch(r"[A-Za-z]{2,3}", language):
-        await send_message(
-            session["source_message"],
-            "Invalid language code. Use 2–3 letters such as <code>eng</code>, <code>tel</code>, or <code>jpn</code>."
-        )
-        return
-    if len(title) > 200:
-        await send_message(session["source_message"], "Track title must be 200 characters or fewer.")
-        return
+        raise StopPropagation
 
     file_idx = pending["file_idx"]
     cur_file = session["files"][file_idx]
@@ -880,20 +958,38 @@ async def _tm_text_handler(client, message: Message, mid: int):
     track_pos = pending["position"]
     if not 0 <= track_pos < len(cur_file[tracks_key]):
         session["pending_edit"] = None
-        await send_message(session["source_message"], "This track is no longer available. Please reopen Track Manager.")
-        return
+        old_prompt = session.pop("edit_prompt_msg", None)
+        if old_prompt:
+            with suppress(Exception):
+                await delete_message(old_prompt)
+        await send_message(session.get("msg") or session["source_message"], "This track is no longer available. Please reopen Track Manager.")
+        raise StopPropagation
 
     track = cur_file[tracks_key][track_pos]
+    language, title, err = _parse_tm_edit_input(
+        raw,
+        track.get("full_lang", "und"),
+        track.get("title", ""),
+    )
+    if err:
+        await send_message(session.get("msg") or session["source_message"], err)
+        raise StopPropagation
+
     track["full_lang"] = language.lower()
     track["title"] = title
     track["short_lang"] = get_short_lang({"tags": {"language": language.lower(), "title": title}})
     track["metadata_changed"] = True
     session["pending_edit"] = None
+    old_prompt = session.pop("edit_prompt_msg", None)
+    if old_prompt:
+        with suppress(Exception):
+            await delete_message(old_prompt)
     with suppress(Exception):
         await message.delete()
     _write_tm_sync_file(session)
     caption, markup = format_tm_ui(session)
     await edit_message(session["msg"], caption, markup)
+    raise StopPropagation
 
 
 async def proceed_track_manager(listener, dl_path, gid):
@@ -1023,12 +1119,25 @@ async def proceed_track_manager(listener, dl_path, gid):
 
     session["msg"] = msg
 
+    tm_chat_id = listener.message.chat.id
+
+    async def _tm_text_filter(_, __, event):
+        sess = track_manager_sessions.get(mid)
+        if not sess or not sess.get("pending_edit"):
+            return False
+        sender = event.from_user or event.sender_chat
+        if not sender or sender.id != user_id:
+            return False
+        if not event.chat or event.chat.id not in (tm_chat_id, user_id):
+            return False
+        return bool(event.text or event.caption)
+
     text_handler = listener.client.add_handler(
         MessageHandler(
             partial(_tm_text_handler, mid=mid),
-            filters.text & filters.user(user_id) & filters.chat(listener.message.chat.id),
+            filters.create(_tm_text_filter),
         ),
-        group=-3,
+        group=-5,
     )
     async def _watch_web_sync():
         while not fut.done():
@@ -1047,7 +1156,12 @@ async def proceed_track_manager(listener, dl_path, gid):
     finally:
         watcher.cancel()
         _sync_from_web_file(session)
-        listener.client.remove_handler(*text_handler)
+        with suppress(Exception):
+            listener.client.remove_handler(*text_handler)
+        old_prompt = session.pop("edit_prompt_msg", None)
+        if old_prompt:
+            with suppress(Exception):
+                await delete_message(old_prompt)
         track_manager_sessions.pop(mid, None)
         await delete_message(msg)
 

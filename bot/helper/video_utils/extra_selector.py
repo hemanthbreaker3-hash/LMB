@@ -4,6 +4,7 @@ from ast import literal_eval
 from asyncio import Event, wait_for, wrap_future, gather
 from functools import partial
 from html import escape
+from pyrogram import StopPropagation
 from pyrogram.filters import regex, user, text, create
 from pyrogram.handlers import CallbackQueryHandler
 from pyrogram.types import CallbackQuery
@@ -65,6 +66,9 @@ class ExtraSelect:
         )
 
         async def _extra_message_filter(_, __, message):
+            data = self.executor.data or {}
+            if not (data.get('waiting_audio_delay') is True or 'waiting' in data):
+                return False
             sender = message.from_user or message.sender_chat
             if not sender or sender.id not in allowed_ids:
                 return False
@@ -74,14 +78,14 @@ class ExtraSelect:
                 else None,
                 getattr(self._listener, 'user_id', None),
             }
-            return message.chat.id in allowed_chats
+            return bool(message.chat and message.chat.id in allowed_chats)
 
         msg_handler = self._listener.client.add_handler(
             MessageHandler(
                 partial(extra_message_handler, obj=self),
                 filters=text & create(_extra_message_filter),
             ),
-            group=-2,
+            group=-5,
         )
 
         try:
@@ -861,7 +865,7 @@ async def extra_message_handler(_, message, obj: ExtraSelect):
                 'Invalid delay. Enter only milliseconds, e.g. -5300 or +5300.',
                 message
             )
-            return
+            raise StopPropagation
 
         obj.executor.data['delay'] = int(value)
         obj.executor.data['waiting_audio_delay'] = False
@@ -881,9 +885,10 @@ async def extra_message_handler(_, message, obj: ExtraSelect):
             obj.executor.data.pop('delay_prompt_msg', None)
 
         obj.event.set()
-        return
+        raise StopPropagation
 
     await rename_message_handler(_, message, obj)
+    raise StopPropagation
 
 
 async def rename_message_handler(_, message, obj: ExtraSelect):

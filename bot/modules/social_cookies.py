@@ -3,7 +3,7 @@ from re import split as re_split
 from os import path as ospath
 from contextlib import suppress
 
-from pyrogram import filters
+from pyrogram import StopPropagation, filters
 from pyrogram.handlers import MessageHandler
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton as _InlineKeyboardButton
 
@@ -181,13 +181,14 @@ async def _wait_for_cookie(client, query, user_id, platform):
                 client.remove_handler(*handler)
             with suppress(Exception):
                 await _render(query.message, user_id)
+        raise StopPropagation
 
     handler = client.add_handler(
         MessageHandler(
             pfunc,
             filters=filters.create(cookie_filter),
         ),
-        group=-2,
+        group=-5,
     )
     _cookie_handlers[user_id] = (handler, platform)
 
@@ -235,7 +236,8 @@ async def _wait_for_login(client, query, user_id, platform):
         return bool(event.text)
 
     async def pfunc(_, msg):
-        if msg.chat.id != chat_id or not msg.from_user or msg.from_user.id != user_id:
+        sender = msg.from_user or msg.sender_chat
+        if msg.chat.id != chat_id or not sender or sender.id != user_id:
             return
 
         if not msg.text:
@@ -247,12 +249,12 @@ async def _wait_for_login(client, query, user_id, platform):
             await send_message(msg, "❌ Login input cancelled.")
             with suppress(Exception):
                 await _render(query.message, user_id)
-            return
+            raise StopPropagation
 
         parts = msg.text.splitlines()
         if len(parts) < 2 or not parts[0].strip() or not parts[1].strip():
             await send_message(msg, "❌ Invalid format. Use two lines: username/email then password.")
-            return
+            raise StopPropagation
 
         creds = user_data.get(user_id, {}).get("SOCIAL_LOGIN", {})
         if not isinstance(creds, dict):
@@ -272,13 +274,14 @@ async def _wait_for_login(client, query, user_id, platform):
             client.remove_handler(*handler)
         with suppress(Exception):
             await _render(query.message, user_id)
+        raise StopPropagation
 
     handler = client.add_handler(
         MessageHandler(
             pfunc,
             filters=filters.create(login_filter),
         ),
-        group=-2,
+        group=-5,
     )
     _cookie_handlers[user_id] = (handler, platform)
 

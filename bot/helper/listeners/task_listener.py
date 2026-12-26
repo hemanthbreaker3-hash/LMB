@@ -373,8 +373,9 @@ class TaskListener(TaskConfig):
             getattr(self, "auto_merge", False) or getattr(self, "manual_merge", False) or getattr(self, "merge_videos", False)
         )
 
+        from ..ext_utils.files_utils import is_archive, is_archive_split, is_first_archive_split
+
         if multi_archive_folder and not self.is_nzb:
-            from ..ext_utils.files_utils import is_archive, is_archive_split, is_first_archive_split
 
             def _count_archives(root):
                 n = 0

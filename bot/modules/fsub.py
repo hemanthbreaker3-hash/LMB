@@ -110,9 +110,11 @@ async def fsub_input(_, message):
     _cancel_sfx = str(Config.CMD_SUFFIX or "").strip().lower()
     if raw.lower().split("@", 1)[0] in {"/cancel", f"/cancel{_cancel_sfx}"}:
         _PENDING.pop(uid, None)
-        return await message.reply_text("❎ Force-sub setup cancelled.")
+        await message.reply_text("❎ Force-sub setup cancelled.")
+        raise StopPropagation
     if not raw or raw.startswith("/"):
-        return await message.reply_text("Send a channel username (e.g. @mychannel) or numeric chat ID, or /cancel to abort.")
+        await message.reply_text("Send a channel username (e.g. @mychannel) or numeric chat ID, or /cancel to abort.")
+        raise StopPropagation
     action, index = _PENDING.pop(uid)
     try:
         chat = await TgClient.bot.get_chat(raw)
@@ -138,10 +140,11 @@ async def fsub_input(_, message):
                 return await message.reply_text("That channel/group is already configured.", reply_markup=_menu())
             _CHANNELS.append(item)
         _save()
-        return await message.reply_text(f"✅ <b>{'Replaced' if action == 'replace' else 'Added'} force-subscription channel</b>\n{item['title']}", reply_markup=_menu())
+        await message.reply_text(f"✅ <b>{'Replaced' if action == 'replace' else 'Added'} force-subscription channel</b>\n{item['title']}", reply_markup=_menu())
     except Exception as exc:
         LOGGER.warning("FSub channel setup failed for %s: %s", uid, exc)
-        return await message.reply_text("❌ Could not access that channel/group. Check the chat ID/username and make sure the bot is an administrator.")
+        await message.reply_text("❌ Could not access that channel/group. Check the chat ID/username and make sure the bot is an administrator.")
+    raise StopPropagation
 
 
 async def _membership(uid):
@@ -265,4 +268,4 @@ def register_fsub_handlers(bot):
     from pyrogram.filters import command
     bot.add_handler(MessageHandler(fsub_command, command(BotCommands.all_names("Fsub"), case_sensitive=False)))
     bot.add_handler(CallbackQueryHandler(fsub_callback, regex(r"^fsub:(?:menu|add|del:\d+|rep:\d+)$")))
-    bot.add_handler(MessageHandler(fsub_input, create(lambda _, __, m: bool(getattr(getattr(m, 'from_user', None), 'id', None) in _PENDING and getattr(m, 'text', None)))))
+    bot.add_handler(MessageHandler(fsub_input, create(lambda _, __, m: bool(getattr(getattr(m, 'from_user', None), 'id', None) in _PENDING and getattr(m, 'text', None)))), group=-2)

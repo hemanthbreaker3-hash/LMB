@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from feedparser import parse as feed_parse
 from functools import partial
 from io import BytesIO
+from pyrogram import StopPropagation
 from pyrogram.filters import create
 from pyrogram.handlers import MessageHandler
 from time import time
@@ -573,18 +574,45 @@ async def event_handler(client, query, pfunc):
     start_time = time()
 
     async def event_filter(_, __, event):
+        if not handler_dict.get(user_id):
+            return False
         user = event.from_user or event.sender_chat
         return bool(
-            user.id == user_id and event.chat.id == query.message.chat.id and event.text
+            user
+            and user.id == user_id
+            and event.chat
+            and event.chat.id in (query.message.chat.id, user_id)
+            and event.text
         )
 
-    handler = client.add_handler(MessageHandler(pfunc, create(event_filter)), group=-1)
-    while handler_dict[user_id]:
-        await sleep(0.5)
-        if time() - start_time > 60:
+    async def _wrapped_rss(cli, msg):
+        if not handler_dict.get(user_id):
+            return
+        raw_txt = (msg.text or "").strip()
+        _sfx = str(Config.CMD_SUFFIX or "").strip().lower()
+        if raw_txt.lower().split("@", 1)[0] in {"/cancel", f"/cancel{_sfx}"}:
             handler_dict[user_id] = False
+            try:
+                await delete_message(msg)
+            except Exception:
+                pass
             await update_rss_menu(query)
-    client.remove_handler(*handler)
+            raise StopPropagation
+        await pfunc(cli, msg)
+        raise StopPropagation
+
+    handler = client.add_handler(MessageHandler(_wrapped_rss, create(event_filter)), group=-5)
+    try:
+        while handler_dict.get(user_id):
+            await sleep(0.5)
+            if time() - start_time > 60:
+                handler_dict[user_id] = False
+                await update_rss_menu(query)
+    finally:
+        try:
+            client.remove_handler(*handler)
+        except Exception:
+            pass
 
 
 @new_task

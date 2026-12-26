@@ -735,7 +735,6 @@ class TelegramUploader:
                         extras.append((kd_cid, kd_tid))
             # Match /tmv custom dump rules: "." = all files; keyword = match in filename or caption
             if tmv_rules := getattr(self._listener, "tmv_dump_rules", None):
-                from ...ext_utils.bot_utils import parse_dest
                 fname_low = str(entry.get("file_", "") or "").lower()
                 cap_low = str(entry.get("caption", "") or "").lower()
                 for rule in tmv_rules:

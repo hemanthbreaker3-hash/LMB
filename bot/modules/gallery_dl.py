@@ -88,6 +88,7 @@ class GalleryDL(TaskListener):
             "-up": "",
             "-ud": "",
             "-tm": False,
+            "-te": False,
             "-trim": "",
             "-nodump": False,
             "-rcf": "",
@@ -121,6 +122,7 @@ class GalleryDL(TaskListener):
         self.track_manager = bool(args.get("-tm", False))
         self.trim_arg = str(args.get("-trim", "") or "").strip()
         self.no_dump = bool(args.get("-nodump", False))
+        self.te_requested = bool(args.get("-te", False))
         self.rc_flags = args["-rcf"]
         self.link = args["link"]
         self.extract = args["-e"]

@@ -1,6 +1,7 @@
 from asyncio import sleep
 from contextvars import ContextVar
 from ast import literal_eval
+from pyrogram import StopPropagation
 from pyrogram.enums import ButtonStyle
 from functools import partial
 from html import escape
@@ -2893,6 +2894,19 @@ async def event_handler(client, query, pfunc, rfunc, photo=False, document=False
     async def _wrapped_pfunc(cli, msg):
         if handler_dict.get(user_id) != token:
             return
+        raw_txt = (getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()
+        _sfx = str(Config.CMD_SUFFIX or "").strip().lower()
+        if raw_txt and raw_txt.lower().split("@", 1)[0] in {"/cancel", f"/cancel{_sfx}"}:
+            handler_dict[user_id] = False
+            with suppress(Exception):
+                await delete_message(msg)
+            ctx_tok = _TMV_IND_CTX.set(is_tmv_scope)
+            try:
+                with suppress(Exception):
+                    await rfunc()
+            finally:
+                _TMV_IND_CTX.reset(ctx_tok)
+            raise StopPropagation
         ctx_tok = _TMV_IND_CTX.set(is_tmv_scope)
         try:
             await pfunc(cli, msg)
@@ -2903,9 +2917,10 @@ async def event_handler(client, query, pfunc, rfunc, photo=False, document=False
                 raise
         finally:
             _TMV_IND_CTX.reset(ctx_tok)
+        raise StopPropagation
 
     handler = client.add_handler(
-        MessageHandler(_wrapped_pfunc, filters=create(event_filter)), group=-4
+        MessageHandler(_wrapped_pfunc, filters=create(event_filter)), group=-5
     )
     try:
         while handler_dict.get(user_id) == token:
@@ -3388,12 +3403,15 @@ The session string is a private login credential and is never shown back.</block
                     "❌ Session validation failed. The session was not saved.",
                 )
                 return
+            handler_dict[user_id] = False
             _set_ud(user_id, "TELEGRAM_SESSION_STRING", session)
             cur_mode = _get_ud(user_id).get("TELEGRAM_SESSION_MODE")
             if not cur_mode or cur_mode == "disabled":
                 _set_ud(user_id, "TELEGRAM_SESSION_MODE", "both")
+            with suppress(Exception):
+                await delete_message(msg)
             await database.update_user_data(user_id)
-            await send_message(msg, "✅ Personal Telegram session saved and validated.")
+            await send_message(query.message, "✅ Personal Telegram session saved and validated.")
             await update_user_settings(query, stype="advanced")
 
         rfunc = partial(update_user_settings, query, stype="advanced")
@@ -3434,6 +3452,7 @@ The session string is a private login credential and is never shown back.</block
             if not raw:
                 await send_message(incoming, "Please send a non-empty value.")
                 return
+            handler_dict[user_id] = False
             all_values = {field_key: raw for field_key, _ in METADATA_FIELD_OPTIONS}
             _set_ud(user_id, "SET_ALL_METADATA", all_values)
             _set_ud(user_id, "SET_ALL_METADATA_ENABLE", True)
@@ -3456,6 +3475,7 @@ The session string is a private login credential and is never shown back.</block
         buttons.data_button("❌ Close", f"{_cb_prefix()} {user_id} close", "footer", style=ButtonStyle.DANGER)
         await edit_message(message, f"<b>Configure {escape(field_label)}</b>\n\nSend the value for this field. Send <code>-</code> to clear it.", buttons.build_menu(1))
         async def _save_metadata_field(_, incoming):
+            handler_dict[user_id] = False
             raw = (incoming.text or "").strip()
             current = MetadataProcessor.parse_string(_get_ud(user_id).get(option, {}))
             if raw == "-":
@@ -3905,6 +3925,7 @@ The session string is a private login credential and is never shown back.</block
         )
 
         async def save_auto_merge_dump(_, msg):
+            handler_dict[user_id] = False
             val = (msg.text or "").strip()
             with suppress(Exception):
                 await delete_message(msg)

@@ -2,6 +2,7 @@ from asyncio import Event, TimeoutError as AsyncTimeout, wait_for
 from contextlib import suppress
 
 from cbgram import Client, __version__ as cbgram_version
+from pyrogram import StopPropagation
 from pyrogram.enums import ChatType
 from pyrogram.errors import (
     ApiIdInvalid,
@@ -52,6 +53,7 @@ async def _ask_input(client, message, prompt_msg, uid, prompt_text, cancel_event
         if msg.chat.id == message.chat.id and msg.from_user and msg.from_user.id == uid:
             got["msg"] = msg
             evt.set()
+            raise StopPropagation
 
     async def _on_stop(_, query):
         await query.answer("Session generation cancelled.", show_alert=False)
@@ -59,7 +61,7 @@ async def _ask_input(client, message, prompt_msg, uid, prompt_text, cancel_event
         evt.set()
 
     msg_h = client.add_handler(
-        MessageHandler(_on_msg, filters=text & user(uid) & private), group=-1
+        MessageHandler(_on_msg, filters=text & user(uid) & private), group=-5
     )
     cb_h = client.add_handler(
         CallbackQueryHandler(_on_stop, filters=_stop_filter(uid)), group=-1

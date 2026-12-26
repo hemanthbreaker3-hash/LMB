@@ -3,7 +3,7 @@ import asyncio
 import re
 from urllib.parse import urlparse
 import requests
-from pyrogram import filters
+from pyrogram import StopPropagation, filters
 from pyrogram.handlers import MessageHandler, CallbackQueryHandler
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton as _InlineKeyboardButton
 from .. import LOGGER, user_data
@@ -157,10 +157,10 @@ async def api_input(_, message):
     pending=data.get(_PENDING)
     if not pending: return
     value=(message.text or "").strip()
-    if value == "/cancel":
-        data.pop(_PENDING, None); await message.reply_text("❎ API setup cancelled."); return
+    if value.lower().split("@", 1)[0] == "/cancel":
+        data.pop(_PENDING, None); await message.reply_text("❎ API setup cancelled."); raise StopPropagation
     if not _valid_api(value):
-        await message.reply_text("⚠️ Invalid API endpoint. Use a full HTTPS URL containing <code>/api/</code> and no spaces."); return
+        await message.reply_text("⚠️ Invalid API endpoint. Use a full HTTPS URL containing <code>/api/</code> and no spaces."); raise StopPropagation
     apis=list(data.get("DOWNLOAD_APIS", []))
     if pending == "replace" and apis:
         data["DOWNLOAD_APIS"]=[value]
@@ -169,11 +169,20 @@ async def api_input(_, message):
         data["DOWNLOAD_APIS"]=apis
     data.pop(_PENDING, None); await _save(uid)
     await message.reply_text("✅ API saved permanently.\n<code>"+value+"</code>", reply_markup=_menu(uid), disable_web_page_preview=True)
+    raise StopPropagation
 
 def register_api_handlers(bot):
     from ..helper.telegram_helper.bot_commands import BotCommands
     api_filter = filters.command(BotCommands.all_names("Api"), case_sensitive=False)
+    api_pending_filter = filters.create(
+        lambda _, __, m: bool(
+            getattr(m, "from_user", None)
+            and getattr(m, "text", None)
+            and _is_private_chat(m)
+            and user_data.get(m.from_user.id, {}).get(_PENDING)
+        )
+    )
     bot.add_handler(MessageHandler(api_command, api_filter), group=0)
     bot.add_handler(CallbackQueryHandler(api_callback, filters.regex(r"^api:(?:add|replace|delete|global):")))
     bot.add_handler(CallbackQueryHandler(api_delete_index, filters.regex(r"^api:delidx:")))
-    bot.add_handler(MessageHandler(api_input, filters.private & filters.text & ~api_filter), group=5)
+    bot.add_handler(MessageHandler(api_input, api_pending_filter & ~api_filter), group=-2)

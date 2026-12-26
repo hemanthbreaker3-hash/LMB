@@ -4,6 +4,7 @@ from os import path as ospath
 from time import time
 
 from pyrogram.enums import ButtonStyle
+from pyrogram import StopPropagation
 from pyrogram.filters import command, create, regex
 from pyrogram.handlers import CallbackQueryHandler, MessageHandler
 
@@ -494,8 +495,12 @@ async def _ask(client, query, prompt, handler):
             and (event.text or event.document)
         )
 
+    async def _wrapped_plugin_input(cli, msg):
+        await handler(cli, msg, query=query)
+        raise StopPropagation
+
     registered = client.add_handler(
-        MessageHandler(partial(handler, query=query), filters=create(_filter)), group=-1
+        MessageHandler(_wrapped_plugin_input, filters=create(_filter)), group=-5
     )
     started = time()
     try:

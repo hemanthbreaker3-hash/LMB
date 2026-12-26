@@ -3,6 +3,7 @@ from asyncio import (
     sleep,
 )
 from ast import literal_eval
+from pyrogram import StopPropagation
 from pyrogram.enums import ButtonStyle
 from functools import partial
 from io import BytesIO
@@ -1481,6 +1482,19 @@ async def event_handler(client, query, pfunc, rfunc, document=False):
     async def _wrapped_pfunc(cli, msg):
         if handler_dict.get(chat_id) != token:
             return
+        raw_txt = (getattr(msg, "text", None) or getattr(msg, "caption", None) or "").strip()
+        _sfx = str(Config.CMD_SUFFIX or "").strip().lower()
+        if raw_txt and raw_txt.lower().split("@", 1)[0] in {"/cancel", f"/cancel{_sfx}"}:
+            handler_dict[chat_id] = False
+            try:
+                await delete_message(msg)
+            except Exception:
+                pass
+            try:
+                await rfunc()
+            except Exception:
+                pass
+            raise StopPropagation
         try:
             await pfunc(cli, msg)
         except TypeError as exc:
@@ -1488,9 +1502,10 @@ async def event_handler(client, query, pfunc, rfunc, document=False):
                 await pfunc(msg)
             else:
                 raise
+        raise StopPropagation
 
     handler = client.add_handler(
-        MessageHandler(_wrapped_pfunc, filters=create(event_filter)), group=-4
+        MessageHandler(_wrapped_pfunc, filters=create(event_filter)), group=-5
     )
     try:
         while handler_dict.get(chat_id) == token:
