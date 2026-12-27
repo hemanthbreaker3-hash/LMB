@@ -786,6 +786,48 @@ async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", refere
     return resp_out
 
 
+@app.post("/api/hls/browser_upload_chunk")
+async def api_hls_browser_upload_chunk(request: Request, mid: str = "", token: str = "", index: int = 0):
+    p = _hls_session_file(mid, token)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "Session not found or expired"}, status_code=404)
+    bin_path = p[:-5] + "_browser.bin"
+    mode = "wb" if int(index) == 0 else "ab"
+    body = await request.body()
+    with open(bin_path, mode) as fh:
+        fh.write(body)
+    return JSONResponse({"ok": True, "bytes": len(body)})
+
+
+@app.post("/api/hls/browser_upload_finish")
+async def api_hls_browser_upload_finish(request: Request):
+    body = await request.json()
+    mid = str(body.get("mid") or "")
+    token = str(body.get("token") or "")
+    title = str(body.get("title") or "m3u8_video").strip()
+    container = str(body.get("container") or "mp4").strip().lower()
+    if container not in ("mp4", "mkv"):
+        container = "mp4"
+    p = _hls_session_file(mid, token)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "Session not found or expired"}, status_code=404)
+    bin_path = p[:-5] + "_browser.bin"
+    if not os.path.isfile(bin_path) or os.path.getsize(bin_path) == 0:
+        return JSONResponse({"error": "No uploaded video data found"}, status_code=400)
+    with open(p, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    data["status"] = "browser_ready"
+    data["uploaded_path"] = bin_path
+    data["uploaded_title"] = title
+    data["container"] = container
+    data["updated_at"] = time.time()
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, p)
+    return JSONResponse({"ok": True, "size": os.path.getsize(bin_path)})
+
+
 @app.post("/api/hls/cancel")
 async def api_hls_cancel(request: Request):
     body = await request.json()

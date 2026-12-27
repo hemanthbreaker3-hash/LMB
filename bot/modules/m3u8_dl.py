@@ -504,7 +504,77 @@ async def _launch_m3u8_download(session_obj: dict, items: list[dict]):
     await helper.start()
 
 
-async def _poll_web_m3u8_session(mid: int, token: str, session_obj: dict, timeout: int = 600):
+async def _launch_browser_uploaded_m3u8(session_obj: dict, data: dict):
+    listener: HlsLeech = session_obj["listener"]
+    msg = session_obj.get("msg")
+    src_bin = str(data.get("uploaded_path") or "")
+    container = str(data.get("container") or "mp4").lower()
+    if container not in ("mp4", "mkv"):
+        container = "mp4"
+    title = _safe_filename(listener.name or data.get("uploaded_title") or "m3u8_video")
+    base_name = title if title.lower().endswith(f".{container}") else f"{title}.{container}"
+
+    if msg:
+        await edit_message(
+            msg,
+            f"<b>📦 Browser Download Received — Remuxing &amp; Uploading to Telegram...</b>\n"
+            f"<b>📄 File:</b> <code>{_hesc(base_name)}</code>",
+        )
+
+    os.makedirs(listener.dir, exist_ok=True)
+    out_path = os.path.join(listener.dir, base_name)
+    try:
+        listener.name = base_name
+        listener.size = os.path.getsize(src_bin) if os.path.isfile(src_bin) else 0
+        await listener.on_download_start()
+
+        cmd = [
+            BinConfig.FFMPEG_NAME,
+            "-hide_banner",
+            "-loglevel", "error",
+            "-y",
+            "-i", src_bin,
+            "-c", "copy",
+        ]
+        if container == "mp4":
+            cmd.extend(["-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
+        cmd.append(out_path)
+        proc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
+        await proc.communicate()
+
+        if proc.returncode != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+            if container == "mp4":
+                cmd2 = [
+                    BinConfig.FFMPEG_NAME,
+                    "-hide_banner",
+                    "-loglevel", "error",
+                    "-y",
+                    "-i", src_bin,
+                    "-c", "copy",
+                    "-movflags", "+faststart",
+                    out_path,
+                ]
+                proc = await create_subprocess_exec(*cmd2, stdout=PIPE, stderr=PIPE)
+                await proc.communicate()
+
+        if proc.returncode != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+            shutil.move(src_bin, out_path)
+        else:
+            with suppress(Exception):
+                os.remove(src_bin)
+
+        listener.name = base_name
+        listener.is_leech = True
+        await listener.on_download_complete()
+    except Exception as exc:
+        LOGGER.error("Browser-uploaded M3U8 upload failed: %s", exc, exc_info=True)
+        with suppress(Exception):
+            if os.path.isfile(src_bin):
+                os.remove(src_bin)
+        await listener.on_download_error(f"M3U8 Telegram upload failed: {exc}")
+
+
+async def _poll_web_m3u8_session(mid: int, token: str, session_obj: dict, timeout: int = 1800):
     deadline = monotonic() + timeout
     while monotonic() < deadline:
         if session_obj.get("done"):
@@ -512,6 +582,11 @@ async def _poll_web_m3u8_session(mid: int, token: str, session_obj: dict, timeou
         data = _read_hls_session(mid, token)
         if data:
             st = data.get("status")
+            if st == "browser_ready" and data.get("uploaded_path"):
+                session_obj["done"] = True
+                _ACTIVE_M3U8_SESSIONS.pop(str(mid), None)
+                await _launch_browser_uploaded_m3u8(session_obj, data)
+                return
             if st == "start" and data.get("selected_items"):
                 session_obj["done"] = True
                 _ACTIVE_M3U8_SESSIONS.pop(str(mid), None)

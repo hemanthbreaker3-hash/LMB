@@ -34,6 +34,8 @@
   .status { font-size: 0.84rem; color: var(--muted); padding: 8px 11px; background: var(--card2); border-radius: 9px; border: 1px solid var(--border); }
   .status.ok { color: #6ee7b7; border-color: rgba(16,185,129,.4); }
   .status.err { color: #fca5a5; border-color: rgba(239,68,68,.4); }
+  .pbar-wrap { width: 100%; height: 8px; background: var(--card2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+  .pbar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--green)); transition: width .15s; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
   .stat { background: var(--card2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; }
   .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
@@ -47,7 +49,7 @@
 <body>
 <div class="wrap">
   <div class="hdr">
-    <h1>🎬 M3U8 Online Player &amp; Downloader <span class="badge">Direct + Proxy · Telegram Upload</span></h1>
+    <h1>🎬 M3U8 Online Player &amp; Downloader <span class="badge">Direct + Browser Relay · Telegram Upload</span></h1>
     <button class="btn ghost" id="cancelBtn" onclick="cancelSession()">✖ Close</button>
   </div>
 
@@ -65,24 +67,24 @@
     <div class="row">
       <button class="btn" onclick="playStream()">▶ Play Stream</button>
       <button class="btn ghost" onclick="parseStream()">🔍 Analyze</button>
-      <select id="playModeSel" style="width:auto;min-width:130px" title="Playback routing mode">
-        <option value="auto" selected>Auto (Direct → Proxy)</option>
-        <option value="direct">Direct (Browser)</option>
-        <option value="proxy">Server Proxy</option>
+      <select id="dlEngineSel" style="width:auto;min-width:175px" title="Download engine">
+        <option value="browser" selected>Browser → Telegram (Bypass IP-Lock)</option>
+        <option value="server">Server → Telegram (VPS Direct)</option>
       </select>
-      <select id="fmtSel" style="width:auto;min-width:86px">
+      <select id="fmtSel" style="width:auto;min-width:84px">
         <option value="mp4" selected>MP4</option>
         <option value="mkv">MKV</option>
       </select>
-      <select id="thrSel" style="width:auto;min-width:112px">
-        <option value="8">8 Threads</option>
-        <option value="16" selected>16 Threads</option>
+      <select id="thrSel" style="width:auto;min-width:110px">
+        <option value="6">6 Threads</option>
+        <option value="12" selected>12 Threads</option>
+        <option value="16">16 Threads</option>
         <option value="24">24 Threads</option>
-        <option value="32">32 Threads</option>
       </select>
-      <button class="btn green" id="dlBtn" onclick="startTelegramDownload()" disabled>⬇️ Download &amp; Upload to Telegram</button>
+      <button class="btn green" id="dlBtn" onclick="startTelegramDownload()">⬇️ Download &amp; Upload to Telegram</button>
     </div>
-    <div class="status" id="statusBar">Paste any .m3u8 URL above and tap Play Stream or Analyze.</div>
+    <div class="status" id="statusBar">Paste any .m3u8 URL above and tap Play Stream or Download &amp; Upload to Telegram.</div>
+    <div class="pbar-wrap hidden" id="pbarWrap"><div class="pbar" id="pbar"></div></div>
   </div>
 
   <div class="panel">
@@ -131,11 +133,24 @@ let parsedStreams = [];
 let selVariant = 0;
 let selAudios = new Set();
 let selSubs = new Set();
+let lastPlayViaProxy = false;
 
 function setStatus(msg, cls = "") {
   const el = document.getElementById("statusBar");
   el.textContent = msg;
   el.className = "status" + (cls ? " " + cls : "");
+}
+
+function setProgress(pct) {
+  const wrap = document.getElementById("pbarWrap");
+  const bar = document.getElementById("pbar");
+  if (pct === null) {
+    wrap.classList.add("hidden");
+    bar.style.width = "0%";
+  } else {
+    wrap.classList.remove("hidden");
+    bar.style.width = Math.max(0, Math.min(100, pct)).toFixed(1) + "%";
+  }
 }
 
 function normalizeUrl(u) {
@@ -151,7 +166,7 @@ function proxyUrl(target, referer) {
     "&url=" + encodeURIComponent(target);
 }
 
-function _loadInHls(src, label, onFatalFallback) {
+function _loadInHls(src, label, isProxy, onFatalFallback) {
   const video = document.getElementById("video");
   if (hls) { hls.destroy(); hls = null; }
   if (window.Hls && Hls.isSupported()) {
@@ -164,6 +179,7 @@ function _loadInHls(src, label, onFatalFallback) {
     hls.loadSource(src);
     hls.attachMedia(video);
     hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+      lastPlayViaProxy = isProxy;
       const sel = document.getElementById("liveQuality");
       sel.innerHTML = '<option value="-1">Auto</option>';
       (data.levels || []).forEach((lv, i) => {
@@ -173,7 +189,7 @@ function _loadInHls(src, label, onFatalFallback) {
         opt.textContent = q + (lv.bitrate ? " (" + Math.round(lv.bitrate / 1000) + " kbps)" : "");
         sel.appendChild(opt);
       });
-      setStatus("Playing via " + label + ".", "ok");
+      setStatus("Playing via " + label + ". Tap Download & Upload to Telegram anytime!", "ok");
       video.play().catch(() => {});
     });
     hls.on(Hls.Events.ERROR, (_, err) => {
@@ -182,7 +198,7 @@ function _loadInHls(src, label, onFatalFallback) {
           fellBack = true;
           onFatalFallback(err);
         } else {
-          setStatus("Playback error (" + (err.details || err.type) + "). Try switching mode or setting a Referer.", "err");
+          setStatus("Playback error (" + (err.details || err.type) + "). Try setting a Referer.", "err");
         }
       }
     });
@@ -198,25 +214,19 @@ function _loadInHls(src, label, onFatalFallback) {
 function playStream() {
   const raw = normalizeUrl(document.getElementById("m3u8Url").value);
   const ref = normalizeUrl(document.getElementById("refUrl").value);
-  const mode = document.getElementById("playModeSel").value || "auto";
   if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
 
-  const useProxyOnly = mode === "proxy" || (mode === "auto" && !!ref);
-  if (useProxyOnly) {
-    setStatus("Loading stream via Server Proxy...");
-    _loadInHls(proxyUrl(raw, ref), "Server Proxy", mode === "auto" ? () => {
+  if (ref) {
+    setStatus("Loading stream via Server Proxy (with Referer)...");
+    _loadInHls(proxyUrl(raw, ref), "Server Proxy", true, () => {
       setStatus("Server Proxy failed — retrying Direct in browser...");
-      _loadInHls(raw, "Direct (Browser)", null);
-    } : null);
-  } else if (mode === "direct") {
-    setStatus("Loading stream directly in browser...");
-    _loadInHls(raw, "Direct (Browser)", null);
+      _loadInHls(raw, "Direct (Browser)", false, null);
+    });
   } else {
-    // Auto with no Referer: try Direct first (like m3u8-player.net & m3u8player.online), fallback to Server Proxy on CORS/error
     setStatus("Loading stream directly in browser...");
-    _loadInHls(raw, "Direct (Browser)", () => {
+    _loadInHls(raw, "Direct (Browser)", false, () => {
       setStatus("Direct blocked (CORS/network) — switching to Server Proxy...");
-      _loadInHls(proxyUrl(raw, ref), "Server Proxy", null);
+      _loadInHls(proxyUrl(raw, ref), "Server Proxy", true, null);
     });
   }
 }
@@ -242,6 +252,14 @@ function _fmtDur(sec) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   const pad = (n) => String(n).padStart(2, "0");
   return h ? (pad(h) + ":" + pad(m) + ":" + pad(r)) : (pad(m) + ":" + pad(r));
+}
+
+function _fmtBytes(b) {
+  if (!b || b <= 0) return "0 B";
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0, v = b;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return v.toFixed(i === 0 ? 0 : 2) + " " + u[i];
 }
 
 async function _browserAnalyzeM3u8(url) {
@@ -310,7 +328,11 @@ async function parseStream() {
   }
 
   let streams = [];
-  if (MID && TOKEN) {
+  // Try browser direct analyze first when no Referer (matches m3u8player.online)
+  if (!ref) {
+    try { streams = await _browserAnalyzeM3u8(raw); } catch (_) {}
+  }
+  if (!streams.length && MID && TOKEN) {
     try {
       const r = await fetch("/api/hls/extract", {
         method: "POST",
@@ -318,18 +340,12 @@ async function parseStream() {
         body: JSON.stringify({ mid: MID, token: TOKEN, url: raw, headers })
       });
       const data = await r.json();
-      if (r.ok && data.streams && data.streams.length) {
-        streams = data.streams;
-      }
+      if (r.ok && data.streams && data.streams.length) streams = data.streams;
     } catch (_) {}
   }
-
-  // Fallback to direct browser-side M3U8 analyzer (exact m3u8player.online behavior!)
   if (!streams.length) {
-    try {
-      streams = await _browserAnalyzeM3u8(raw);
-    } catch (e) {
-      return setStatus("Could not analyze M3U8 (" + e.message + "). Try adding a Referer or check the link.", "err");
+    try { streams = await _browserAnalyzeM3u8(raw); } catch (e) {
+      return setStatus("Could not analyze M3U8 (" + e.message + "). Try adding a Referer.", "err");
     }
   }
 
@@ -338,8 +354,7 @@ async function parseStream() {
   selAudios = new Set((parsedStreams[0].audio_tracks || []).map((_, i) => i));
   selSubs = new Set((parsedStreams[0].subtitles || []).map((_, i) => i));
   renderDetails();
-  if (MID && TOKEN) document.getElementById("dlBtn").disabled = false;
-  setStatus("Analyzed " + parsedStreams.length + " stream(s). Tap Play Stream or Download & Upload to Telegram!", "ok");
+  setStatus("Analyzed " + parsedStreams.length + " stream(s). Tap Download & Upload to Telegram!", "ok");
 }
 
 function renderDetails() {
@@ -413,56 +428,225 @@ function renderDetails() {
   }
 }
 
+async function _fetchWithRetry(url, retries = 4) {
+  let err;
+  for (let i = 0; i < retries; i++) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return new Uint8Array(await r.arrayBuffer());
+      err = new Error("HTTP " + r.status);
+    } catch (e) { err = e; }
+    await new Promise(res => setTimeout(res, 500 * (i + 1)));
+  }
+  throw err || new Error("Fetch failed");
+}
+
+function _ivFromSeq(seq, hexIv) {
+  const iv = new Uint8Array(16);
+  if (hexIv) {
+    const clean = hexIv.replace(/^0x/i, "").padStart(32, "0");
+    for (let i = 0; i < 16; i++) iv[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    return iv;
+  }
+  let n = seq;
+  for (let i = 15; i >= 8; i--) { iv[i] = n & 0xff; n = Math.floor(n / 256); }
+  return iv;
+}
+
+async function _browserDownloadAndUpload(mediaUrl, title, container, threads) {
+  const ref = normalizeUrl(document.getElementById("refUrl").value);
+  const fetchUrl = (u) => (lastPlayViaProxy || ref) ? proxyUrl(u, ref) : u;
+
+  setStatus("Fetching M3U8 playlist in browser...");
+  setProgress(2);
+  let plResp = await fetch(fetchUrl(mediaUrl));
+  if (!plResp.ok) throw new Error("Playlist HTTP " + plResp.status);
+  let plText = (await plResp.text()).replace(/^\uFEFF/, "");
+  let baseUrl = mediaUrl;
+
+  // If master playlist, pick selected or highest quality variant
+  if (plText.includes("#EXT-X-STREAM-INF")) {
+    const lines = plText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const vars = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].startsWith("#EXT-X-STREAM-INF:") && lines[i + 1] && !lines[i + 1].startsWith("#")) {
+        const a = _parseAttrs(lines[i]);
+        const bw = parseInt(a.BANDWIDTH || "0", 10);
+        vars.push({ bw, url: new URL(lines[i + 1], baseUrl).href });
+        i++;
+      }
+    }
+    vars.sort((a, b) => b.bw - a.bw);
+    if (!vars.length) throw new Error("No variant found in master playlist");
+    baseUrl = vars[0].url;
+    plResp = await fetch(fetchUrl(baseUrl));
+    if (!plResp.ok) throw new Error("Variant HTTP " + plResp.status);
+    plText = (await plResp.text()).replace(/^\uFEFF/, "");
+  }
+
+  const lines = plText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  let mediaSeq = 0;
+  let curKey = null; // { method, uri, iv }
+  let initUrl = null;
+  const segs = [];
+  for (const ln of lines) {
+    if (ln.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+      mediaSeq = parseInt(ln.split(":")[1] || "0", 10) || 0;
+    } else if (ln.startsWith("#EXT-X-KEY:")) {
+      const a = _parseAttrs(ln);
+      if (a.METHOD === "AES-128" && a.URI) {
+        curKey = { method: "AES-128", uri: new URL(a.URI, baseUrl).href, iv: a.IV || "" };
+      } else {
+        curKey = null;
+      }
+    } else if (ln.startsWith("#EXT-X-MAP:")) {
+      const a = _parseAttrs(ln);
+      if (a.URI && !initUrl) initUrl = new URL(a.URI, baseUrl).href;
+    } else if (!ln.startsWith("#")) {
+      segs.push({ url: new URL(ln, baseUrl).href, seq: mediaSeq + segs.length, key: curKey ? { ...curKey } : null });
+    }
+  }
+  if (!segs.length) throw new Error("No media segments found in playlist");
+
+  const keyCache = new Map();
+  async function getCryptoKey(uri) {
+    if (keyCache.has(uri)) return keyCache.get(uri);
+    const rawKey = await _fetchWithRetry(fetchUrl(uri));
+    const ck = await crypto.subtle.importKey("raw", rawKey, { name: "AES-CBC" }, false, ["decrypt"]);
+    keyCache.set(uri, ck);
+    return ck;
+  }
+
+  const parts = new Array(segs.length + (initUrl ? 1 : 0));
+  let offset = 0;
+  let downloadedBytes = 0;
+  if (initUrl) {
+    const initBuf = await _fetchWithRetry(fetchUrl(initUrl));
+    parts[0] = initBuf;
+    downloadedBytes += initBuf.byteLength;
+    offset = 1;
+  }
+
+  let nextIdx = 0;
+  let done = 0;
+  const workerCount = Math.max(1, Math.min(threads, segs.length));
+
+  async function worker() {
+    while (nextIdx < segs.length) {
+      const i = nextIdx++;
+      const seg = segs[i];
+      let buf = await _fetchWithRetry(fetchUrl(seg.url));
+      if (seg.key && seg.key.method === "AES-128") {
+        const ck = await getCryptoKey(seg.key.uri);
+        const iv = _ivFromSeq(seg.seq, seg.key.iv);
+        buf = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv }, ck, buf));
+      }
+      parts[i + offset] = buf;
+      downloadedBytes += buf.byteLength;
+      done++;
+      const pct = (done / segs.length) * 70;
+      setProgress(pct);
+      setStatus("Downloading in browser: " + done + "/" + segs.length + " segments (" + _fmtBytes(downloadedBytes) + ")");
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  // Upload merged Blob to server in 4 MB chunks (bypasses Cloudflare 100 MB limit!)
+  const blob = new Blob(parts, { type: "application/octet-stream" });
+  const CHUNK_SIZE = 4 * 1024 * 1024;
+  const totalChunks = Math.ceil(blob.size / CHUNK_SIZE);
+  for (let c = 0; c < totalChunks; c++) {
+    const slice = blob.slice(c * CHUNK_SIZE, Math.min(blob.size, (c + 1) * CHUNK_SIZE));
+    const upUrl = "/api/hls/browser_upload_chunk?mid=" + encodeURIComponent(MID) +
+      "&token=" + encodeURIComponent(TOKEN) + "&index=" + c;
+    const r = await fetch(upUrl, { method: "POST", body: slice });
+    if (!r.ok) throw new Error("Chunk upload failed (HTTP " + r.status + ")");
+    const pct = 70 + ((c + 1) / totalChunks) * 28;
+    setProgress(pct);
+    setStatus("Uploading to Telegram bot: " + Math.round(((c + 1) / totalChunks) * 100) + "% (" + _fmtBytes(Math.min(blob.size, (c + 1) * CHUNK_SIZE)) + " / " + _fmtBytes(blob.size) + ")");
+  }
+
+  const fin = await fetch("/api/hls/browser_upload_finish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mid: MID, token: TOKEN, title, container })
+  });
+  const finData = await fin.json();
+  if (!fin.ok) throw new Error(finData.error || "Upload finish failed");
+  setProgress(100);
+  setStatus("✅ Sent to bot (" + _fmtBytes(blob.size) + ")! Remuxing & uploading to Telegram now — check your Telegram chat!", "ok");
+}
+
 async function startTelegramDownload() {
+  const raw = normalizeUrl(document.getElementById("m3u8Url").value);
+  if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
   if (!MID || !TOKEN) return setStatus("Open this page from /m3u8 in Telegram to upload.", "err");
-  if (!parsedStreams.length) await parseStream();
-  if (!parsedStreams.length) return;
+
+  const btn = document.getElementById("dlBtn");
+  btn.disabled = true;
   const container = document.getElementById("fmtSel").value || "mp4";
-  const workers = parseInt(document.getElementById("thrSel").value || "16", 10);
+  const workers = parseInt(document.getElementById("thrSel").value || "12", 10);
+  const engine = document.getElementById("dlEngineSel").value || "browser";
   const ref = normalizeUrl(document.getElementById("refUrl").value);
 
-  const items = parsedStreams.map((st, sIdx) => {
-    const vars = st.variants || [];
-    const variant = sIdx === 0 ? (vars[selVariant] || vars[0] || {}) : (vars[0] || {});
-    const audios = sIdx === 0 ? (st.audio_tracks || []).filter((_, i) => selAudios.has(i)) : (st.audio_tracks || []);
-    const subtitles = sIdx === 0 ? (st.subtitles || []).filter((_, i) => selSubs.has(i)) : (st.subtitles || []);
-    const hdrs = Object.assign({}, st.headers || {});
+  const st0 = parsedStreams[0] || null;
+  const vars0 = (st0 && st0.variants) || [];
+  const chosenVar = vars0[selVariant] || vars0[0] || { url: raw, quality: "Best" };
+  const targetUrl = chosenVar.url || raw;
+  const title = (st0 && st0.title) || (new URL(raw).pathname.split("/").pop() || "m3u8_video").replace(/\.m3u8$/i, "") || "m3u8_video";
+
+  try {
+    if (engine === "browser") {
+      await _browserDownloadAndUpload(targetUrl, title, container, workers);
+      return;
+    }
+
+    // Server-side VPS direct download
+    setStatus("Sending " + workers + "-thread server download job to Telegram bot...");
+    const hdrs = Object.assign({}, (st0 && st0.headers) || {});
     if (ref) {
       hdrs["Referer"] = ref;
       try { hdrs["Origin"] = new URL(ref).origin; } catch (_) {}
     }
-    return {
-      title: st.title || ("m3u8_" + (sIdx + 1)),
-      url: st.url,
-      source_page: st.source_page || st.url,
-      via_ytdlp: !!st.via_ytdlp,
-      variant, audios, subtitles,
-      duration: st.duration || 0,
-      duration_text: st.duration_text || "Unknown",
-      segments: st.segments || 0,
-      encryption: st.encryption || "None",
-      headers: hdrs,
-      container
-    };
-  });
+    const items = parsedStreams.length ? parsedStreams.map((st, sIdx) => {
+      const vars = st.variants || [];
+      const variant = sIdx === 0 ? (vars[selVariant] || vars[0] || { url: st.url }) : (vars[0] || { url: st.url });
+      const audios = sIdx === 0 ? (st.audio_tracks || []).filter((_, i) => selAudios.has(i)) : (st.audio_tracks || []);
+      const subtitles = sIdx === 0 ? (st.subtitles || []).filter((_, i) => selSubs.has(i)) : (st.subtitles || []);
+      return {
+        title: st.title || title,
+        url: st.url || raw,
+        source_page: st.source_page || raw,
+        via_ytdlp: !!st.via_ytdlp,
+        variant, audios, subtitles,
+        duration: st.duration || 0,
+        duration_text: st.duration_text || "Unknown",
+        segments: st.segments || 0,
+        encryption: st.encryption || "None",
+        headers: Object.assign({}, st.headers || {}, hdrs),
+        container
+      };
+    }) : [{
+      title, url: raw, source_page: raw, via_ytdlp: false,
+      variant: { url: raw, quality: "Best", resolution: "Auto", bitrate_text: "Auto", est_size: "Unknown" },
+      audios: [], subtitles: [],
+      duration: 0, duration_text: "Unknown", segments: 0, encryption: "None",
+      headers: hdrs, container
+    }];
 
-  document.getElementById("dlBtn").disabled = true;
-  setStatus("Sending fast " + workers + "-thread M3U8 download & Telegram upload job...");
-  try {
     const r = await fetch("/api/hls/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mid: MID, token: TOKEN, items, workers })
     });
     const d = await r.json();
-    if (!r.ok) {
-      document.getElementById("dlBtn").disabled = false;
-      return setStatus(d.error || "Failed to start download.", "err");
-    }
-    setStatus("✅ Download & Telegram upload started! Return to Telegram to track /status.", "ok");
+    if (!r.ok) throw new Error(d.error || "Failed to start server download");
+    setStatus("✅ Server download & Telegram upload started! Check Telegram /status.", "ok");
   } catch (e) {
-    document.getElementById("dlBtn").disabled = false;
-    setStatus("Error: " + e.message, "err");
+    btn.disabled = false;
+    setProgress(null);
+    setStatus("Download error: " + e.message, "err");
   }
 }
 
@@ -491,16 +675,12 @@ async function cancelSession() {
     if (data.initial_url) document.getElementById("m3u8Url").value = data.initial_url;
     if (data.referer) document.getElementById("refUrl").value = data.referer;
     if (data.container) document.getElementById("fmtSel").value = data.container;
-    if (data.workers) document.getElementById("thrSel").value = String(data.workers);
     if (data.streams && data.streams.length) {
       parsedStreams = data.streams;
       selAudios = new Set((parsedStreams[0].audio_tracks || []).map((_, i) => i));
       selSubs = new Set((parsedStreams[0].subtitles || []).map((_, i) => i));
       renderDetails();
-      document.getElementById("dlBtn").disabled = false;
       setStatus("Loaded " + parsedStreams.length + " M3U8 stream(s). Tap Play Stream or Download & Upload!", "ok");
-    } else if (data.initial_url) {
-      parseStream();
     }
   } catch (_) {}
 })();
