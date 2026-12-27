@@ -650,37 +650,67 @@ async def api_hls_start(request: Request):
 
 
 @app.get("/api/hls/proxy")
-async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", referer: str = ""):
-    """1DM-style browser proxy: loads webpage in iframe, strips frame blockers, and injects live HLS sniffer."""
+async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", referer: str = "", mode: str = ""):
+    """1DM-style browser & M3U8 proxy: streams M3U8/segments cleanly or loads webpage in iframe."""
     import html as _html
     import re as _re
     from urllib.parse import urljoin, urlparse, quote
 
     target = str(url or "").strip()
     if not target.startswith(("http://", "https://")):
-        return HTMLResponse("<h3>Invalid URL</h3>", status_code=400)
+        return Response(content="Invalid URL", status_code=400)
 
     from bot.helper.ext_utils.hls_extractor import DEFAULT_HLS_UA
     parsed = urlparse(target)
-    headers = {
-        "User-Agent": DEFAULT_HLS_UA,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Referer": referer or f"{parsed.scheme}://{parsed.netloc}/",
-    }
+    is_m3u8_mode = (mode or "").lower() == "m3u8" or ".m3u8" in target.lower()
+    ref_clean = str(referer or "").strip()
+
+    def _make_hdrs(ref_val: str):
+        h = {
+            "User-Agent": DEFAULT_HLS_UA,
+            "Accept": "*/*" if is_m3u8_mode else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+        if ref_val:
+            h["Referer"] = ref_val
+            rp = urlparse(ref_val)
+            if rp.scheme and rp.netloc:
+                h["Origin"] = f"{rp.scheme}://{rp.netloc}"
+        elif not is_m3u8_mode and parsed.scheme and parsed.netloc:
+            h["Referer"] = f"{parsed.scheme}://{parsed.netloc}/"
+        return h
+
     try:
         sess = await _get_http_session()
         async with sess.get(
             target,
-            headers=headers,
+            headers=_make_hdrs(ref_clean),
             allow_redirects=True,
             ssl=False,
-            timeout=ClientTimeout(total=18),
+            timeout=ClientTimeout(total=25),
         ) as resp:
+            status_code = resp.status
             final_url = str(resp.url)
-            ctype = (resp.headers.get("Content-Type") or "text/html").lower()
-            raw = await resp.content.read(4 * 1024 * 1024)
+            ctype = (resp.headers.get("Content-Type") or "application/octet-stream").lower()
+            raw = await resp.content.read(32 * 1024 * 1024)
+        # If clean M3U8 fetch got 401/403 and no custom referer was given, retry once with origin referer
+        if is_m3u8_mode and status_code in (401, 403) and not ref_clean and parsed.scheme and parsed.netloc:
+            async with sess.get(
+                target,
+                headers=_make_hdrs(f"{parsed.scheme}://{parsed.netloc}/"),
+                allow_redirects=True,
+                ssl=False,
+                timeout=ClientTimeout(total=25),
+            ) as resp2:
+                status_code = resp2.status
+                final_url = str(resp2.url)
+                ctype = (resp2.headers.get("Content-Type") or "application/octet-stream").lower()
+                raw = await resp2.content.read(32 * 1024 * 1024)
     except Exception as exc:
+        if is_m3u8_mode:
+            r_err = Response(content=f"Proxy fetch error: {exc}", status_code=502, media_type="text/plain")
+            r_err.headers["Access-Control-Allow-Origin"] = "*"
+            return r_err
         return HTMLResponse(
             f"<div style='font-family:sans-serif;background:#0b0f19;color:#f87171;padding:24px;'>"
             f"<h3>Could not load page in 1DM Browser</h3><p>{_html.escape(str(exc))}</p>"
@@ -688,31 +718,40 @@ async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", refere
             status_code=200,
         )
 
-    if "html" not in ctype:
-        media_ct = ctype.split(";")[0].strip() or "application/octet-stream"
-        # Rewrite relative URIs inside .m3u8 playlists so hls.js preview can load segments through the proxy
-        if "mpegurl" in media_ct or final_url.lower().split("?")[0].endswith(".m3u8"):
-            m3u_text = raw.decode("utf-8", errors="ignore")
-            m3u_pfx = f"/api/hls/proxy?mid={quote(mid)}&token={quote(token)}&referer={quote(referer or final_url)}&url="
-            out_lines = []
-            for ln in m3u_text.splitlines():
-                s = ln.strip()
-                if not s:
-                    out_lines.append(ln)
-                elif s.startswith("#"):
-                    out_lines.append(
-                        _re.sub(
-                            r'URI="([^"]+)"',
-                            lambda m: f'URI="{m3u_pfx}{quote(urljoin(final_url, m.group(1)))}"',
-                            ln,
-                        )
+    # Always content-sniff #EXTM3U FIRST regardless of Content-Type or URL extension!
+    stripped_head = raw.lstrip(b"\xef\xbb\xbf \t\r\n")
+    is_m3u8_body = stripped_head.startswith(b"#EXTM3U")
+    media_ct = ctype.split(";")[0].strip() or "application/octet-stream"
+
+    if is_m3u8_body or "mpegurl" in media_ct:
+        if status_code >= 400 and not is_m3u8_body:
+            r_err = Response(content=raw, status_code=status_code, media_type=media_ct)
+            r_err.headers["Access-Control-Allow-Origin"] = "*"
+            return r_err
+        m3u_text = raw.decode("utf-8", errors="ignore").lstrip("\ufeff")
+        m3u_pfx = f"/api/hls/proxy?mode=m3u8&mid={quote(mid)}&token={quote(token)}&referer={quote(ref_clean)}&url="
+        out_lines = []
+        for ln in m3u_text.splitlines():
+            s = ln.strip()
+            if not s:
+                out_lines.append(ln)
+            elif s.startswith("#"):
+                out_lines.append(
+                    _re.sub(
+                        r'URI="([^"]+)"',
+                        lambda m: f'URI="{m3u_pfx}{quote(urljoin(final_url, m.group(1)), safe="")}"',
+                        ln,
                     )
-                else:
-                    out_lines.append(f"{m3u_pfx}{quote(urljoin(final_url, s))}")
-            resp_m3u = Response(content="\n".join(out_lines), media_type="application/vnd.apple.mpegurl")
-            resp_m3u.headers["Access-Control-Allow-Origin"] = "*"
-            return resp_m3u
-        resp_bin = Response(content=raw, media_type=media_ct)
+                )
+            else:
+                out_lines.append(f"{m3u_pfx}{quote(urljoin(final_url, s), safe='')}")
+        resp_m3u = Response(content="\n".join(out_lines), media_type="application/vnd.apple.mpegurl")
+        resp_m3u.headers["Access-Control-Allow-Origin"] = "*"
+        resp_m3u.headers["Cache-Control"] = "no-cache"
+        return resp_m3u
+
+    if is_m3u8_mode or "html" not in ctype:
+        resp_bin = Response(content=raw, status_code=status_code, media_type=media_ct)
         resp_bin.headers["Access-Control-Allow-Origin"] = "*"
         return resp_bin
 

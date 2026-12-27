@@ -574,10 +574,18 @@ async def extract_hls_from_url(url: str, extra_headers: dict | None = None) -> l
     headers = _build_headers(url, extra_headers)
     connector = aiohttp.TCPConnector(limit=16, ssl=False)
     async with aiohttp.ClientSession(connector=connector) as session:
-        # 1. Direct .m3u8 check first
-        text, final_url = await _fetch_text(session, url, headers)
+        # 1. Direct .m3u8 check first (try clean headers without fake Referer first if none provided, then origin Referer)
+        clean_headers = {"User-Agent": headers.get("User-Agent", DEFAULT_HLS_UA), "Accept": "*/*"}
+        has_custom_ref = bool(extra_headers and any(k.lower() == "referer" for k in extra_headers))
+        first_hdrs = headers if has_custom_ref else clean_headers
+        text, final_url = await _fetch_text(session, url, first_hdrs)
+        used_hdrs = first_hdrs
+        if (not text or "#EXTM3U" not in text) and not has_custom_ref:
+            text2, final_url2 = await _fetch_text(session, url, headers)
+            if text2 and ("#EXTM3U" in text2 or not text):
+                text, final_url, used_hdrs = text2, final_url2, headers
         if text and "#EXTM3U" in text:
-            stream = await _inspect_single_m3u8(session, final_url, headers)
+            stream = await _inspect_single_m3u8(session, final_url, used_hdrs)
             if stream:
                 stream["source_page"] = url
                 return [stream]

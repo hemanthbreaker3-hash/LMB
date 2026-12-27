@@ -47,7 +47,7 @@
 <body>
 <div class="wrap">
   <div class="hdr">
-    <h1>🎬 M3U8 Online Player &amp; Downloader <span class="badge">HLS.js + Multi-Thread</span></h1>
+    <h1>🎬 M3U8 Online Player &amp; Downloader <span class="badge">Direct + Proxy · Telegram Upload</span></h1>
     <button class="btn ghost" id="cancelBtn" onclick="cancelSession()">✖ Close</button>
   </div>
 
@@ -64,12 +64,17 @@
     </div>
     <div class="row">
       <button class="btn" onclick="playStream()">▶ Play Stream</button>
-      <button class="btn ghost" onclick="parseStream()">🔍 Inspect Qualities</button>
-      <select id="fmtSel" style="width:auto;min-width:96px">
+      <button class="btn ghost" onclick="parseStream()">🔍 Analyze</button>
+      <select id="playModeSel" style="width:auto;min-width:130px" title="Playback routing mode">
+        <option value="auto" selected>Auto (Direct → Proxy)</option>
+        <option value="direct">Direct (Browser)</option>
+        <option value="proxy">Server Proxy</option>
+      </select>
+      <select id="fmtSel" style="width:auto;min-width:86px">
         <option value="mp4" selected>MP4</option>
         <option value="mkv">MKV</option>
       </select>
-      <select id="thrSel" style="width:auto;min-width:118px">
+      <select id="thrSel" style="width:auto;min-width:112px">
         <option value="8">8 Threads</option>
         <option value="16" selected>16 Threads</option>
         <option value="24">24 Threads</option>
@@ -77,12 +82,12 @@
       </select>
       <button class="btn green" id="dlBtn" onclick="startTelegramDownload()" disabled>⬇️ Download &amp; Upload to Telegram</button>
     </div>
-    <div class="status" id="statusBar">Paste any .m3u8 link above and tap Play Stream or Inspect Qualities.</div>
+    <div class="status" id="statusBar">Paste any .m3u8 URL above and tap Play Stream or Analyze.</div>
   </div>
 
   <div class="panel">
     <div class="player-box">
-      <video id="video" controls playsinline crossorigin="anonymous"></video>
+      <video id="video" controls playsinline></video>
     </div>
     <div class="row">
       <label style="margin-right:4px">Player Quality:</label>
@@ -140,48 +145,79 @@ function normalizeUrl(u) {
 }
 
 function proxyUrl(target, referer) {
-  return "/api/hls/proxy?mid=" + encodeURIComponent(MID) +
+  return "/api/hls/proxy?mode=m3u8&mid=" + encodeURIComponent(MID) +
     "&token=" + encodeURIComponent(TOKEN) +
     "&referer=" + encodeURIComponent(referer || "") +
     "&url=" + encodeURIComponent(target);
 }
 
-function playStream() {
-  const raw = normalizeUrl(document.getElementById("m3u8Url").value);
-  const ref = normalizeUrl(document.getElementById("refUrl").value);
-  if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
-  const src = proxyUrl(raw, ref);
+function _loadInHls(src, label, onFatalFallback) {
   const video = document.getElementById("video");
-
   if (hls) { hls.destroy(); hls = null; }
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+    hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      xhrSetup: (xhr) => { xhr.withCredentials = false; }
+    });
+    let fellBack = false;
     hls.loadSource(src);
     hls.attachMedia(video);
     hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
       const sel = document.getElementById("liveQuality");
       sel.innerHTML = '<option value="-1">Auto</option>';
       (data.levels || []).forEach((lv, i) => {
-        const label = lv.height ? (lv.height + "p") : ("Level " + (i + 1));
+        const q = lv.height ? (lv.height + "p") : ("Level " + (i + 1));
         const opt = document.createElement("option");
         opt.value = String(i);
-        opt.textContent = label + (lv.bitrate ? " (" + Math.round(lv.bitrate / 1000) + " kbps)" : "");
+        opt.textContent = q + (lv.bitrate ? " (" + Math.round(lv.bitrate / 1000) + " kbps)" : "");
         sel.appendChild(opt);
       });
-      setStatus("Stream loaded in player. Ready to play!", "ok");
+      setStatus("Playing via " + label + ".", "ok");
       video.play().catch(() => {});
     });
     hls.on(Hls.Events.ERROR, (_, err) => {
       if (err && err.fatal) {
-        setStatus("Player error: " + (err.details || err.type) + ". Try setting a Referer.", "err");
+        if (!fellBack && typeof onFatalFallback === "function") {
+          fellBack = true;
+          onFatalFallback(err);
+        } else {
+          setStatus("Playback error (" + (err.details || err.type) + "). Try switching mode or setting a Referer.", "err");
+        }
       }
     });
   } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
     video.src = src;
     video.play().catch(() => {});
-    setStatus("Loaded via native HLS player.", "ok");
+    setStatus("Playing via native HLS (" + label + ").", "ok");
   } else {
     setStatus("Your browser does not support HLS playback.", "err");
+  }
+}
+
+function playStream() {
+  const raw = normalizeUrl(document.getElementById("m3u8Url").value);
+  const ref = normalizeUrl(document.getElementById("refUrl").value);
+  const mode = document.getElementById("playModeSel").value || "auto";
+  if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
+
+  const useProxyOnly = mode === "proxy" || (mode === "auto" && !!ref);
+  if (useProxyOnly) {
+    setStatus("Loading stream via Server Proxy...");
+    _loadInHls(proxyUrl(raw, ref), "Server Proxy", mode === "auto" ? () => {
+      setStatus("Server Proxy failed — retrying Direct in browser...");
+      _loadInHls(raw, "Direct (Browser)", null);
+    } : null);
+  } else if (mode === "direct") {
+    setStatus("Loading stream directly in browser...");
+    _loadInHls(raw, "Direct (Browser)", null);
+  } else {
+    // Auto with no Referer: try Direct first (like m3u8-player.net & m3u8player.online), fallback to Server Proxy on CORS/error
+    setStatus("Loading stream directly in browser...");
+    _loadInHls(raw, "Direct (Browser)", () => {
+      setStatus("Direct blocked (CORS/network) — switching to Server Proxy...");
+      _loadInHls(proxyUrl(raw, ref), "Server Proxy", null);
+    });
   }
 }
 
@@ -189,40 +225,121 @@ function setLiveLevel(v) {
   if (hls) hls.currentLevel = parseInt(v, 10);
 }
 
+function _parseAttrs(line) {
+  const out = {};
+  const payload = line.includes(":") ? line.split(":").slice(1).join(":") : line;
+  const re = /([A-Z0-9-]+)=("([^"]*)"|[^,]*)/g;
+  let m;
+  while ((m = re.exec(payload)) !== null) {
+    out[m[1].toUpperCase()] = m[3] !== undefined ? m[3] : m[2].trim();
+  }
+  return out;
+}
+
+function _fmtDur(sec) {
+  const s = Math.round(sec || 0);
+  if (s <= 0) return "Unknown";
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h ? (pad(h) + ":" + pad(m) + ":" + pad(r)) : (pad(m) + ":" + pad(r));
+}
+
+async function _browserAnalyzeM3u8(url) {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error("HTTP " + resp.status);
+  const text = (await resp.text()).replace(/^\uFEFF/, "");
+  if (!text.includes("#EXTM3U")) throw new Error("Not a valid #EXTM3U playlist");
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const variants = [], audios = [], subs = [];
+  let dur = 0, segs = 0, enc = "None";
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (ln.startsWith("#EXT-X-STREAM-INF:")) {
+      const a = _parseAttrs(ln);
+      const next = lines[i + 1] && !lines[i + 1].startsWith("#") ? new URL(lines[i + 1], url).href : "";
+      if (next) {
+        const res = a.RESOLUTION || "Auto";
+        const h = res.includes("x") ? parseInt(res.split("x")[1], 10) : 0;
+        const bw = parseInt(a.BANDWIDTH || "0", 10);
+        variants.push({
+          url: next,
+          quality: h ? (h + "p") : (bw ? Math.round(bw / 1000) + "kbps" : "Best"),
+          resolution: res,
+          height: h,
+          bandwidth: bw,
+          bitrate_text: bw >= 1e6 ? (bw / 1e6).toFixed(2) + " Mbps" : (bw ? Math.round(bw / 1000) + " kbps" : "Auto"),
+          est_size: "Unknown"
+        });
+        i++;
+      }
+    } else if (ln.startsWith("#EXT-X-MEDIA:")) {
+      const a = _parseAttrs(ln);
+      const uri = a.URI ? new URL(a.URI, url).href : "";
+      if (a.TYPE === "AUDIO" && uri) audios.push({ label: a.NAME || a.LANGUAGE || "Audio", uri });
+      if (a.TYPE === "SUBTITLES" && uri) subs.push({ label: a.NAME || a.LANGUAGE || "Sub", uri });
+    } else if (ln.startsWith("#EXTINF:")) {
+      dur += parseFloat(ln.slice(8).split(",")[0]) || 0;
+      segs++;
+    } else if (ln.startsWith("#EXT-X-KEY:")) {
+      const a = _parseAttrs(ln);
+      if (a.METHOD && a.METHOD !== "NONE") enc = a.METHOD;
+    }
+  }
+  variants.sort((a, b) => (b.height - a.height) || (b.bandwidth - a.bandwidth));
+  if (!variants.length) {
+    variants.push({ url, quality: "Best", resolution: "Auto", bitrate_text: "Auto", est_size: "Unknown" });
+  }
+  const title = (new URL(url).pathname.split("/").pop() || "m3u8_video").replace(/\.m3u8$/i, "") || "m3u8_video";
+  return [{
+    title, url, source_page: url, via_ytdlp: false,
+    variants, audio_tracks: audios, subtitles: subs,
+    duration: dur, duration_text: _fmtDur(dur), segments: segs, encryption: enc, headers: {}
+  }];
+}
+
 async function parseStream() {
   const raw = normalizeUrl(document.getElementById("m3u8Url").value);
   const ref = normalizeUrl(document.getElementById("refUrl").value);
   if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
-  if (!MID || !TOKEN) {
-    playStream();
-    return setStatus("Standalone player mode: use /m3u8 in Telegram to enable Telegram uploads.", "ok");
-  }
-  setStatus("Inspecting M3U8 manifest, qualities, audio & segments...");
+
+  setStatus("Analyzing M3U8 playlist, qualities, audio tracks & segments...");
   const headers = {};
   if (ref) {
     headers["Referer"] = ref;
     try { headers["Origin"] = new URL(ref).origin; } catch (_) {}
   }
-  try {
-    const r = await fetch("/api/hls/extract", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mid: MID, token: TOKEN, url: raw, headers })
-    });
-    const data = await r.json();
-    if (!r.ok || !data.streams || !data.streams.length) {
-      return setStatus(data.error || "No playable M3U8 stream found. Try adding a Referer.", "err");
-    }
-    parsedStreams = data.streams;
-    selVariant = 0;
-    selAudios = new Set((parsedStreams[0].audio_tracks || []).map((_, i) => i));
-    selSubs = new Set((parsedStreams[0].subtitles || []).map((_, i) => i));
-    renderDetails();
-    document.getElementById("dlBtn").disabled = false;
-    setStatus("Parsed " + parsedStreams.length + " stream(s). Select quality and click Download & Upload!", "ok");
-  } catch (e) {
-    setStatus("Inspect failed: " + e.message, "err");
+
+  let streams = [];
+  if (MID && TOKEN) {
+    try {
+      const r = await fetch("/api/hls/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mid: MID, token: TOKEN, url: raw, headers })
+      });
+      const data = await r.json();
+      if (r.ok && data.streams && data.streams.length) {
+        streams = data.streams;
+      }
+    } catch (_) {}
   }
+
+  // Fallback to direct browser-side M3U8 analyzer (exact m3u8player.online behavior!)
+  if (!streams.length) {
+    try {
+      streams = await _browserAnalyzeM3u8(raw);
+    } catch (e) {
+      return setStatus("Could not analyze M3U8 (" + e.message + "). Try adding a Referer or check the link.", "err");
+    }
+  }
+
+  parsedStreams = streams;
+  selVariant = 0;
+  selAudios = new Set((parsedStreams[0].audio_tracks || []).map((_, i) => i));
+  selSubs = new Set((parsedStreams[0].subtitles || []).map((_, i) => i));
+  renderDetails();
+  if (MID && TOKEN) document.getElementById("dlBtn").disabled = false;
+  setStatus("Analyzed " + parsedStreams.length + " stream(s). Tap Play Stream or Download & Upload to Telegram!", "ok");
 }
 
 function renderDetails() {
@@ -330,7 +447,7 @@ async function startTelegramDownload() {
   });
 
   document.getElementById("dlBtn").disabled = true;
-  setStatus("Sending fast " + workers + "-thread M3U8 download job to Telegram bot...");
+  setStatus("Sending fast " + workers + "-thread M3U8 download & Telegram upload job...");
   try {
     const r = await fetch("/api/hls/start", {
       method: "POST",
@@ -342,7 +459,7 @@ async function startTelegramDownload() {
       document.getElementById("dlBtn").disabled = false;
       return setStatus(d.error || "Failed to start download.", "err");
     }
-    setStatus("✅ Download started on server! Return to Telegram to track /status progress.", "ok");
+    setStatus("✅ Download & Telegram upload started! Return to Telegram to track /status.", "ok");
   } catch (e) {
     document.getElementById("dlBtn").disabled = false;
     setStatus("Error: " + e.message, "err");
@@ -381,7 +498,7 @@ async function cancelSession() {
       selSubs = new Set((parsedStreams[0].subtitles || []).map((_, i) => i));
       renderDetails();
       document.getElementById("dlBtn").disabled = false;
-      setStatus("Loaded " + parsedStreams.length + " M3U8 stream(s). Tap Play Stream or Download!", "ok");
+      setStatus("Loaded " + parsedStreams.length + " M3U8 stream(s). Tap Play Stream or Download & Upload!", "ok");
     } else if (data.initial_url) {
       parseStream();
     }
