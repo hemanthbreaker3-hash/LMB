@@ -639,6 +639,12 @@ async def api_hls_start(request: Request):
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh)
         os.replace(tmp, p)
+        bin_path = p[:-5] + "_browser.bin"
+        if os.path.isfile(bin_path):
+            try:
+                os.remove(bin_path)
+            except Exception:
+                pass
         try:
             from bot.helper.ext_utils.hls_browser import chromium_hls_manager
             await chromium_hls_manager.close_session(f"{mid}_{token}")
@@ -786,8 +792,24 @@ async def api_hls_browser_proxy(url: str, mid: str = "", token: str = "", refere
     return resp_out
 
 
+def _sweep_stale_hls_sessions_web(max_age_sec: int = 7200) -> None:
+    d = os.path.join("downloads", ".hls_sessions")
+    if not os.path.isdir(d):
+        return
+    now = time.time()
+    for fn in os.listdir(d):
+        fp = os.path.join(d, fn)
+        try:
+            if os.path.isfile(fp) and (now - os.path.getmtime(fp)) > max_age_sec:
+                os.remove(fp)
+        except Exception:
+            pass
+
+
 @app.post("/api/hls/browser_upload_chunk")
 async def api_hls_browser_upload_chunk(request: Request, mid: str = "", token: str = "", index: int = 0):
+    if int(index) == 0:
+        _sweep_stale_hls_sessions_web()
     p = _hls_session_file(mid, token)
     if not os.path.isfile(p):
         return JSONResponse({"error": "Session not found or expired"}, status_code=404)

@@ -45,9 +45,11 @@ from ..helper.telegram_helper.message_utils import (
 from .hls_dl import (
     HlsDownloadHelper,
     HlsLeech,
+    _cleanup_hls_session_files,
     _ffmpeg_headers_str,
     _read_hls_session,
     _safe_filename,
+    _sweep_stale_hls_sessions,
     _write_hls_session,
 )
 
@@ -504,9 +506,59 @@ async def _launch_m3u8_download(session_obj: dict, items: list[dict]):
     await helper.start()
 
 
+class _BrowserRemuxTask:
+    def __init__(self, listener):
+        self._listener = listener
+        self.proc = None
+
+    async def cancel_task(self):
+        self._listener.is_cancelled = True
+        if self.proc and self.proc.returncode is None:
+            with suppress(Exception):
+                self.proc.kill()
+        await self._listener.on_download_error("M3U8 processing cancelled by user!")
+
+
+class _BrowserRemuxStatus:
+    def __init__(self, listener, task_obj, gid: str):
+        self.listener = listener
+        self._task = task_obj
+        self._gid = gid
+        self.engine = "M3U8 VPS Remux"
+
+    def gid(self):
+        return self._gid
+
+    def name(self):
+        return self.listener.name or "M3U8 Video"
+
+    def progress(self):
+        return "Processing..."
+
+    def processed_bytes(self):
+        return get_readable_file_size(self.listener.size)
+
+    def size(self):
+        return get_readable_file_size(self.listener.size)
+
+    def speed(self):
+        return "-"
+
+    def eta(self):
+        return "-"
+
+    def status(self):
+        return MirrorStatus.STATUS_CONVERT
+
+    def task(self):
+        return self._task
+
+
 async def _launch_browser_uploaded_m3u8(session_obj: dict, data: dict):
     listener: HlsLeech = session_obj["listener"]
     msg = session_obj.get("msg")
+    mid = session_obj.get("mid", listener.mid)
+    token = session_obj.get("token", "")
     src_bin = str(data.get("uploaded_path") or "")
     container = str(data.get("container") or "mp4").lower()
     if container not in ("mp4", "mkv"):
@@ -517,16 +569,22 @@ async def _launch_browser_uploaded_m3u8(session_obj: dict, data: dict):
     if msg:
         await edit_message(
             msg,
-            f"<b>📦 Browser Download Received — Remuxing &amp; Uploading to Telegram...</b>\n"
-            f"<b>📄 File:</b> <code>{_hesc(base_name)}</code>",
+            f"<b>📦 Saved to VPS — Processing &amp; Uploading to Telegram...</b>\n"
+            f"<b>📄 File:</b> <code>{_hesc(base_name)}</code>\n"
+            f"<i>Temporary VPS files will be cleaned automatically after upload.</i>",
         )
 
     os.makedirs(listener.dir, exist_ok=True)
     out_path = os.path.join(listener.dir, base_name)
+    remux_task = _BrowserRemuxTask(listener)
+    gid = token_hex(5)
     try:
         listener.name = base_name
         listener.size = os.path.getsize(src_bin) if os.path.isfile(src_bin) else 0
+        async with task_dict_lock:
+            task_dict[listener.mid] = _BrowserRemuxStatus(listener, remux_task, gid)
         await listener.on_download_start()
+        await send_status_message(listener.message)
 
         cmd = [
             BinConfig.FFMPEG_NAME,
@@ -539,10 +597,13 @@ async def _launch_browser_uploaded_m3u8(session_obj: dict, data: dict):
         if container == "mp4":
             cmd.extend(["-bsf:a", "aac_adtstoasc", "-movflags", "+faststart"])
         cmd.append(out_path)
-        proc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
-        await proc.communicate()
+        remux_task.proc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
+        await remux_task.proc.communicate()
 
-        if proc.returncode != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+        if listener.is_cancelled:
+            return
+
+        if remux_task.proc.returncode != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
             if container == "mp4":
                 cmd2 = [
                     BinConfig.FFMPEG_NAME,
@@ -554,24 +615,36 @@ async def _launch_browser_uploaded_m3u8(session_obj: dict, data: dict):
                     "-movflags", "+faststart",
                     out_path,
                 ]
-                proc = await create_subprocess_exec(*cmd2, stdout=PIPE, stderr=PIPE)
-                await proc.communicate()
+                remux_task.proc = await create_subprocess_exec(*cmd2, stdout=PIPE, stderr=PIPE)
+                await remux_task.proc.communicate()
 
-        if proc.returncode != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
+        if listener.is_cancelled:
+            return
+
+        if remux_task.proc.returncode != 0 or not os.path.isfile(out_path) or os.path.getsize(out_path) == 0:
             shutil.move(src_bin, out_path)
         else:
             with suppress(Exception):
                 os.remove(src_bin)
 
+        # Clean raw upload & session metadata from VPS immediately before Telegram upload
+        _cleanup_hls_session_files(mid, token)
+
         listener.name = base_name
+        listener.size = os.path.getsize(out_path) if os.path.isfile(out_path) else listener.size
         listener.is_leech = True
+        # Runs bot post-processing (-tm/-te/-am/-mv/-trim/thumb watermark), uploads to Telegram,
+        # and deletes listener.dir from VPS in on_upload_complete / on_upload_error.
         await listener.on_download_complete()
     except Exception as exc:
         LOGGER.error("Browser-uploaded M3U8 upload failed: %s", exc, exc_info=True)
+        if not listener.is_cancelled:
+            await listener.on_download_error(f"M3U8 Telegram upload failed: {exc}")
+    finally:
         with suppress(Exception):
-            if os.path.isfile(src_bin):
+            if src_bin and os.path.isfile(src_bin):
                 os.remove(src_bin)
-        await listener.on_download_error(f"M3U8 Telegram upload failed: {exc}")
+        _cleanup_hls_session_files(mid, token)
 
 
 async def _poll_web_m3u8_session(mid: int, token: str, session_obj: dict, timeout: int = 1800):
@@ -590,6 +663,7 @@ async def _poll_web_m3u8_session(mid: int, token: str, session_obj: dict, timeou
             if st == "start" and data.get("selected_items"):
                 session_obj["done"] = True
                 _ACTIVE_M3U8_SESSIONS.pop(str(mid), None)
+                _cleanup_hls_session_files(mid, token)
                 if data.get("workers"):
                     session_obj["workers"] = int(data["workers"])
                 await _launch_m3u8_download(session_obj, data["selected_items"])
@@ -597,6 +671,7 @@ async def _poll_web_m3u8_session(mid: int, token: str, session_obj: dict, timeou
             if st == "cancelled":
                 session_obj["done"] = True
                 _ACTIVE_M3U8_SESSIONS.pop(str(mid), None)
+                _cleanup_hls_session_files(mid, token)
                 if session_obj.get("msg"):
                     await edit_message(session_obj["msg"], "✖ M3U8 session cancelled.")
                 return
@@ -604,6 +679,7 @@ async def _poll_web_m3u8_session(mid: int, token: str, session_obj: dict, timeou
     if not session_obj.get("done"):
         session_obj["done"] = True
         _ACTIVE_M3U8_SESSIONS.pop(str(mid), None)
+        _cleanup_hls_session_files(mid, token)
         if session_obj.get("msg"):
             await edit_message(session_obj["msg"], "⏱ M3U8 session timed out.")
 
@@ -676,6 +752,7 @@ async def m3u8_leech(client, message):
         "status": "open",
         "created_at": time(),
     }
+    _sweep_stale_hls_sessions()
     _write_hls_session(mid, token, payload)
 
     session_obj = {
@@ -755,6 +832,7 @@ async def m3u8_leech(client, message):
     if auto_best:
         session_obj["done"] = True
         _ACTIVE_M3U8_SESSIONS.pop(str(mid), None)
+        _cleanup_hls_session_files(mid, token)
         items = _build_download_items(session_obj)
         await _launch_m3u8_download(session_obj, items)
         return
@@ -821,6 +899,7 @@ async def m3u8_callback(client, query):
     if action == "cancel":
         session_obj["done"] = True
         _ACTIVE_M3U8_SESSIONS.pop(mid_str, None)
+        _cleanup_hls_session_files(mid, token)
         await query.answer("Cancelled")
         await edit_message(query.message, "✖ M3U8 session cancelled.")
         return
@@ -927,6 +1006,7 @@ async def m3u8_callback(client, query):
     elif action == "go":
         session_obj["done"] = True
         _ACTIVE_M3U8_SESSIONS.pop(mid_str, None)
+        _cleanup_hls_session_files(mid, token)
         await query.answer("Starting fast M3U8 download...")
         items = _build_download_items(session_obj)
         await _launch_m3u8_download(session_obj, items)

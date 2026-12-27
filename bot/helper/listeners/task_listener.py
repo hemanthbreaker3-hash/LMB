@@ -1120,6 +1120,8 @@ class TaskListener(TaskConfig):
         await delete_links(self.message)
 
         await clean_download(self.dir)
+        if getattr(self, "up_dir", None) and self.up_dir != self.dir:
+            await clean_download(self.up_dir)
         if hasattr(self, "task_key") and self.task_key:
             await clear_task_state(self.task_key)
         async with task_dict_lock:

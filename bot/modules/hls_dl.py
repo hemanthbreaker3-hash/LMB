@@ -68,6 +68,34 @@ def _read_hls_session(mid: str | int, token: str) -> dict | None:
         return None
 
 
+def _cleanup_hls_session_files(mid: str | int, token: str) -> None:
+    """Delete temporary session JSON, .tmp, and browser-uploaded .bin files from VPS."""
+    path = _hls_session_path(mid, token)
+    for target in (path, path + ".tmp", path[:-5] + "_browser.bin"):
+        try:
+            if os.path.isfile(target):
+                os.remove(target)
+        except Exception:
+            pass
+
+
+def _sweep_stale_hls_sessions(max_age_sec: int = 7200) -> None:
+    """Remove abandoned HLS/M3U8 session files older than max_age_sec from VPS."""
+    try:
+        if not os.path.isdir(_HLS_SESSION_DIR):
+            return
+        now = time()
+        for fn in os.listdir(_HLS_SESSION_DIR):
+            fp = os.path.join(_HLS_SESSION_DIR, fn)
+            try:
+                if os.path.isfile(fp) and (now - os.path.getmtime(fp)) > max_age_sec:
+                    os.remove(fp)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def _hls_web_url(mid: str | int, token: str) -> str:
     candidates = [
         str(getattr(Config, "BASE_URL", "") or "").strip(),
@@ -532,6 +560,7 @@ async def _poll_web_hls_session(mid: int, token: str, session_obj: dict, timeout
             if st == "cancelled":
                 session_obj["done"] = True
                 _ACTIVE_HLS_SESSIONS.pop(str(mid), None)
+                _cleanup_hls_session_files(mid, token)
                 if session_obj.get("msg"):
                     await edit_message(session_obj["msg"], "✖ HLS session cancelled.")
                 return
@@ -539,6 +568,7 @@ async def _poll_web_hls_session(mid: int, token: str, session_obj: dict, timeout
     if not session_obj.get("done"):
         session_obj["done"] = True
         _ACTIVE_HLS_SESSIONS.pop(str(mid), None)
+        _cleanup_hls_session_files(mid, token)
         if session_obj.get("msg"):
             await edit_message(session_obj["msg"], "⏱ HLS session timed out.")
 
@@ -689,6 +719,7 @@ async def hls_callback(_, query):
     if action == "cancel":
         session_obj["done"] = True
         _ACTIVE_HLS_SESSIONS.pop(mid_str, None)
+        _cleanup_hls_session_files(mid, token)
         await query.answer("Cancelled")
         await edit_message(query.message, "✖ HLS session cancelled.")
         return
