@@ -71,6 +71,7 @@ from .users_settings import (
 )
 from .ytdlp import ytdl, ytdl_leech
 from .hls_dl import hls_leech, hls_callback
+from .m3u8_dl import m3u8_leech, m3u8_callback
 from .gallery_dl import gallery_dl, gallery_dl_leech
 from .crunchyroll import crunchy_mirror, crunchy_leech, crunchy_callback
 from .ott_dl import ott_mirror, ott_leech, ott_callback, ott_search_command, fetch_command, fetch_callback
@@ -156,6 +157,8 @@ __all__ = [
     "ytdl_leech",
     "hls_leech",
     "hls_callback",
+    "m3u8_leech",
+    "m3u8_callback",
     "gallery_dl",
     "gallery_dl_leech",
     "crunchy_mirror",

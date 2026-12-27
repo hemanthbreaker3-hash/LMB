@@ -370,6 +370,7 @@ class HlsDownloadHelper:
 
             if self._listener.is_cancelled:
                 return
+            self._listener.is_leech = True
             await self._listener.on_download_complete()
         except Exception as err:
             LOGGER.error(f"HLS download error: {err}", exc_info=True)
@@ -567,8 +568,10 @@ async def _launch_hls_download(session_obj: dict, items: list[dict]):
 async def hls_leech(client, message):
     """Authorized /hls command entry point (supports CMD_SUFFIX)."""
     listener = HlsLeech(client, message)
-    await listener.before_start()
     listener.parse_args(message.text or message.caption or "")
+    listener.is_leech = True
+    await listener.before_start()
+    listener.is_leech = True
 
     check_msg, check_button = await pre_task_check(message)
     if check_msg:

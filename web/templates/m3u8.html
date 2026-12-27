@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>M3U8 Online Player &amp; Downloader</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<style>
+  :root {
+    --bg: #0b0f17; --card: #131a26; --card2: #192232; --border: #253247;
+    --text: #eef3fb; --muted: #8ea0bc; --accent: #3b82f6; --green: #10b981; --red: #ef4444; --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; min-height: 100vh; padding: 14px; }
+  .wrap { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .hdr h1 { font-size: 1.15rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .badge { font-size: 0.72rem; padding: 3px 8px; border-radius: 999px; background: rgba(59,130,246,.18); color: #93c5fd; border: 1px solid rgba(59,130,246,.35); }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .field { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px; }
+  label { font-size: 0.75rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  input, select { width: 100%; background: var(--card2); border: 1px solid var(--border); color: var(--text); border-radius: 10px; padding: 10px 12px; font-size: 0.92rem; outline: none; }
+  input:focus, select:focus { border-color: var(--accent); }
+  .btn { border: none; border-radius: 10px; padding: 10px 15px; font-size: 0.88rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: opacity .15s, transform .1s; color: #fff; background: var(--accent); }
+  .btn:hover { opacity: .92; }
+  .btn:active { transform: scale(.98); }
+  .btn.green { background: var(--green); }
+  .btn.red { background: var(--red); }
+  .btn.ghost { background: var(--card2); border: 1px solid var(--border); color: var(--text); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .player-box { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; width: 100%; border: 1px solid var(--border); }
+  video { width: 100%; height: 100%; display: block; background: #000; }
+  .status { font-size: 0.84rem; color: var(--muted); padding: 8px 11px; background: var(--card2); border-radius: 9px; border: 1px solid var(--border); }
+  .status.ok { color: #6ee7b7; border-color: rgba(16,185,129,.4); }
+  .status.err { color: #fca5a5; border-color: rgba(239,68,68,.4); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .stat { background: var(--card2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.9rem; font-weight: 600; margin-top: 2px; word-break: break-word; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip { padding: 7px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--card2); color: var(--text); font-size: 0.82rem; cursor: pointer; font-weight: 600; }
+  .chip.active { background: rgba(59,130,246,.22); border-color: var(--accent); color: #bfdbfe; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <h1>🎬 M3U8 Online Player &amp; Downloader <span class="badge">HLS.js + Multi-Thread</span></h1>
+    <button class="btn ghost" id="cancelBtn" onclick="cancelSession()">✖ Close</button>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <div class="field" style="flex:2">
+        <label for="m3u8Url">M3U8 Stream URL</label>
+        <input id="m3u8Url" type="url" placeholder="https://example.com/playlist/master.m3u8" autocomplete="off">
+      </div>
+      <div class="field" style="flex:1">
+        <label for="refUrl">Referer (Optional)</label>
+        <input id="refUrl" type="text" placeholder="https://example.com/" autocomplete="off">
+      </div>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="playStream()">▶ Play Stream</button>
+      <button class="btn ghost" onclick="parseStream()">🔍 Inspect Qualities</button>
+      <select id="fmtSel" style="width:auto;min-width:96px">
+        <option value="mp4" selected>MP4</option>
+        <option value="mkv">MKV</option>
+      </select>
+      <select id="thrSel" style="width:auto;min-width:118px">
+        <option value="8">8 Threads</option>
+        <option value="16" selected>16 Threads</option>
+        <option value="24">24 Threads</option>
+        <option value="32">32 Threads</option>
+      </select>
+      <button class="btn green" id="dlBtn" onclick="startTelegramDownload()" disabled>⬇️ Download &amp; Upload to Telegram</button>
+    </div>
+    <div class="status" id="statusBar">Paste any .m3u8 link above and tap Play Stream or Inspect Qualities.</div>
+  </div>
+
+  <div class="panel">
+    <div class="player-box">
+      <video id="video" controls playsinline crossorigin="anonymous"></video>
+    </div>
+    <div class="row">
+      <label style="margin-right:4px">Player Quality:</label>
+      <select id="liveQuality" style="width:auto;min-width:120px" onchange="setLiveLevel(this.value)">
+        <option value="-1">Auto</option>
+      </select>
+      <label style="margin-left:8px;margin-right:4px">Speed:</label>
+      <select id="speedSel" style="width:auto;min-width:90px" onchange="document.getElementById('video').playbackRate=parseFloat(this.value)">
+        <option value="0.5">0.5x</option>
+        <option value="1" selected>1.0x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2.0x</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="panel hidden" id="detailsPanel">
+    <div class="grid" id="metaGrid"></div>
+    <div>
+      <label style="display:block;margin-bottom:6px">Video Quality</label>
+      <div class="chips" id="qualityChips"></div>
+    </div>
+    <div id="audioWrap" class="hidden">
+      <label style="display:block;margin-bottom:6px">Audio Tracks</label>
+      <div class="chips" id="audioChips"></div>
+    </div>
+    <div id="subWrap" class="hidden">
+      <label style="display:block;margin-bottom:6px">Subtitles</label>
+      <div class="chips" id="subChips"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const qs = new URLSearchParams(location.search);
+const MID = qs.get("mid") || "";
+const TOKEN = qs.get("token") || "";
+let hls = null;
+let parsedStreams = [];
+let selVariant = 0;
+let selAudios = new Set();
+let selSubs = new Set();
+
+function setStatus(msg, cls = "") {
+  const el = document.getElementById("statusBar");
+  el.textContent = msg;
+  el.className = "status" + (cls ? " " + cls : "");
+}
+
+function normalizeUrl(u) {
+  u = (u || "").trim();
+  if (u && !/^https?:\/\//i.test(u)) u = "https://" + u.replace(/^\/+/, "");
+  return u;
+}
+
+function proxyUrl(target, referer) {
+  return "/api/hls/proxy?mid=" + encodeURIComponent(MID) +
+    "&token=" + encodeURIComponent(TOKEN) +
+    "&referer=" + encodeURIComponent(referer || "") +
+    "&url=" + encodeURIComponent(target);
+}
+
+function playStream() {
+  const raw = normalizeUrl(document.getElementById("m3u8Url").value);
+  const ref = normalizeUrl(document.getElementById("refUrl").value);
+  if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
+  const src = proxyUrl(raw, ref);
+  const video = document.getElementById("video");
+
+  if (hls) { hls.destroy(); hls = null; }
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+    hls.loadSource(src);
+    hls.attachMedia(video);
+    hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+      const sel = document.getElementById("liveQuality");
+      sel.innerHTML = '<option value="-1">Auto</option>';
+      (data.levels || []).forEach((lv, i) => {
+        const label = lv.height ? (lv.height + "p") : ("Level " + (i + 1));
+        const opt = document.createElement("option");
+        opt.value = String(i);
+        opt.textContent = label + (lv.bitrate ? " (" + Math.round(lv.bitrate / 1000) + " kbps)" : "");
+        sel.appendChild(opt);
+      });
+      setStatus("Stream loaded in player. Ready to play!", "ok");
+      video.play().catch(() => {});
+    });
+    hls.on(Hls.Events.ERROR, (_, err) => {
+      if (err && err.fatal) {
+        setStatus("Player error: " + (err.details || err.type) + ". Try setting a Referer.", "err");
+      }
+    });
+  } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+    video.src = src;
+    video.play().catch(() => {});
+    setStatus("Loaded via native HLS player.", "ok");
+  } else {
+    setStatus("Your browser does not support HLS playback.", "err");
+  }
+}
+
+function setLiveLevel(v) {
+  if (hls) hls.currentLevel = parseInt(v, 10);
+}
+
+async function parseStream() {
+  const raw = normalizeUrl(document.getElementById("m3u8Url").value);
+  const ref = normalizeUrl(document.getElementById("refUrl").value);
+  if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
+  if (!MID || !TOKEN) {
+    playStream();
+    return setStatus("Standalone player mode: use /m3u8 in Telegram to enable Telegram uploads.", "ok");
+  }
+  setStatus("Inspecting M3U8 manifest, qualities, audio & segments...");
+  const headers = {};
+  if (ref) {
+    headers["Referer"] = ref;
+    try { headers["Origin"] = new URL(ref).origin; } catch (_) {}
+  }
+  try {
+    const r = await fetch("/api/hls/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mid: MID, token: TOKEN, url: raw, headers })
+    });
+    const data = await r.json();
+    if (!r.ok || !data.streams || !data.streams.length) {
+      return setStatus(data.error || "No playable M3U8 stream found. Try adding a Referer.", "err");
+    }
+    parsedStreams = data.streams;
+    selVariant = 0;
+    selAudios = new Set((parsedStreams[0].audio_tracks || []).map((_, i) => i));
+    selSubs = new Set((parsedStreams[0].subtitles || []).map((_, i) => i));
+    renderDetails();
+    document.getElementById("dlBtn").disabled = false;
+    setStatus("Parsed " + parsedStreams.length + " stream(s). Select quality and click Download & Upload!", "ok");
+  } catch (e) {
+    setStatus("Inspect failed: " + e.message, "err");
+  }
+}
+
+function renderDetails() {
+  if (!parsedStreams.length) return;
+  const st = parsedStreams[0];
+  const vars = st.variants || [];
+  const curV = vars[selVariant] || vars[0] || {};
+  document.getElementById("detailsPanel").classList.remove("hidden");
+
+  const stats = [
+    ["Title", st.title || "M3U8 Stream"],
+    ["Quality", (curV.quality || "Best") + " (" + (curV.resolution || "Auto") + ")"],
+    ["Duration", st.duration_text || "Unknown"],
+    ["Segments", String(st.segments || "Auto")],
+    ["Est. Size", curV.est_size || "Unknown"],
+    ["Encryption", st.encryption || "None"]
+  ];
+  const mg = document.getElementById("metaGrid");
+  mg.innerHTML = "";
+  stats.forEach(([k, v]) => {
+    const d = document.createElement("div");
+    d.className = "stat";
+    d.innerHTML = '<div class="k"></div><div class="v"></div>';
+    d.querySelector(".k").textContent = k;
+    d.querySelector(".v").textContent = v;
+    mg.appendChild(d);
+  });
+
+  const qc = document.getElementById("qualityChips");
+  qc.innerHTML = "";
+  vars.forEach((v, i) => {
+    const b = document.createElement("button");
+    b.className = "chip" + (i === selVariant ? " active" : "");
+    b.textContent = (v.quality || "Auto") + (v.bitrate_text ? " · " + v.bitrate_text : "");
+    b.onclick = () => { selVariant = i; renderDetails(); };
+    qc.appendChild(b);
+  });
+
+  const auds = st.audio_tracks || [];
+  const aw = document.getElementById("audioWrap");
+  const ac = document.getElementById("audioChips");
+  ac.innerHTML = "";
+  if (auds.length) {
+    aw.classList.remove("hidden");
+    auds.forEach((a, i) => {
+      const b = document.createElement("button");
+      b.className = "chip" + (selAudios.has(i) ? " active" : "");
+      b.textContent = (selAudios.has(i) ? "🔊 " : "🔇 ") + (a.label || "Audio");
+      b.onclick = () => { selAudios.has(i) ? selAudios.delete(i) : selAudios.add(i); renderDetails(); };
+      ac.appendChild(b);
+    });
+  } else {
+    aw.classList.add("hidden");
+  }
+
+  const subs = st.subtitles || [];
+  const sw = document.getElementById("subWrap");
+  const sc = document.getElementById("subChips");
+  sc.innerHTML = "";
+  if (subs.length) {
+    sw.classList.remove("hidden");
+    subs.forEach((s, i) => {
+      const b = document.createElement("button");
+      b.className = "chip" + (selSubs.has(i) ? " active" : "");
+      b.textContent = (selSubs.has(i) ? "💬 " : "▫️ ") + (s.label || "Sub");
+      b.onclick = () => { selSubs.has(i) ? selSubs.delete(i) : selSubs.add(i); renderDetails(); };
+      sc.appendChild(b);
+    });
+  } else {
+    sw.classList.add("hidden");
+  }
+}
+
+async function startTelegramDownload() {
+  if (!MID || !TOKEN) return setStatus("Open this page from /m3u8 in Telegram to upload.", "err");
+  if (!parsedStreams.length) await parseStream();
+  if (!parsedStreams.length) return;
+  const container = document.getElementById("fmtSel").value || "mp4";
+  const workers = parseInt(document.getElementById("thrSel").value || "16", 10);
+  const ref = normalizeUrl(document.getElementById("refUrl").value);
+
+  const items = parsedStreams.map((st, sIdx) => {
+    const vars = st.variants || [];
+    const variant = sIdx === 0 ? (vars[selVariant] || vars[0] || {}) : (vars[0] || {});
+    const audios = sIdx === 0 ? (st.audio_tracks || []).filter((_, i) => selAudios.has(i)) : (st.audio_tracks || []);
+    const subtitles = sIdx === 0 ? (st.subtitles || []).filter((_, i) => selSubs.has(i)) : (st.subtitles || []);
+    const hdrs = Object.assign({}, st.headers || {});
+    if (ref) {
+      hdrs["Referer"] = ref;
+      try { hdrs["Origin"] = new URL(ref).origin; } catch (_) {}
+    }
+    return {
+      title: st.title || ("m3u8_" + (sIdx + 1)),
+      url: st.url,
+      source_page: st.source_page || st.url,
+      via_ytdlp: !!st.via_ytdlp,
+      variant, audios, subtitles,
+      duration: st.duration || 0,
+      duration_text: st.duration_text || "Unknown",
+      segments: st.segments || 0,
+      encryption: st.encryption || "None",
+      headers: hdrs,
+      container
+    };
+  });
+
+  document.getElementById("dlBtn").disabled = true;
+  setStatus("Sending fast " + workers + "-thread M3U8 download job to Telegram bot...");
+  try {
+    const r = await fetch("/api/hls/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mid: MID, token: TOKEN, items, workers })
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      document.getElementById("dlBtn").disabled = false;
+      return setStatus(d.error || "Failed to start download.", "err");
+    }
+    setStatus("✅ Download started on server! Return to Telegram to track /status progress.", "ok");
+  } catch (e) {
+    document.getElementById("dlBtn").disabled = false;
+    setStatus("Error: " + e.message, "err");
+  }
+}
+
+async function cancelSession() {
+  if (MID && TOKEN) {
+    try {
+      await fetch("/api/hls/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mid: MID, token: TOKEN })
+      });
+    } catch (_) {}
+  }
+  setStatus("Session cancelled.", "err");
+}
+
+(async function init() {
+  if (!MID || !TOKEN) {
+    document.getElementById("cancelBtn").classList.add("hidden");
+    return;
+  }
+  try {
+    const r = await fetch("/api/hls/session?mid=" + encodeURIComponent(MID) + "&token=" + encodeURIComponent(TOKEN));
+    if (!r.ok) return;
+    const data = await r.json();
+    if (data.initial_url) document.getElementById("m3u8Url").value = data.initial_url;
+    if (data.referer) document.getElementById("refUrl").value = data.referer;
+    if (data.container) document.getElementById("fmtSel").value = data.container;
+    if (data.workers) document.getElementById("thrSel").value = String(data.workers);
+    if (data.streams && data.streams.length) {
+      parsedStreams = data.streams;
+      selAudios = new Set((parsedStreams[0].audio_tracks || []).map((_, i) => i));
+      selSubs = new Set((parsedStreams[0].subtitles || []).map((_, i) => i));
+      renderDetails();
+      document.getElementById("dlBtn").disabled = false;
+      setStatus("Loaded " + parsedStreams.length + " M3U8 stream(s). Tap Play Stream or Download!", "ok");
+    } else if (data.initial_url) {
+      parseStream();
+    }
+  } catch (_) {}
+})();
+</script>
+</body>
+</html>

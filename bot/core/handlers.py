@@ -350,6 +350,16 @@ async def add_handlers():
     )
     TgClient.bot.add_handler(
         MessageHandler(
+            m3u8_leech,
+            filters=command(BotCommands.all_names("M3u8"), case_sensitive=False)
+            & CustomFilters.authorized,
+        )
+    )
+    TgClient.bot.add_handler(
+        CallbackQueryHandler(m3u8_callback, filters=regex("^m3u8cb "))
+    )
+    TgClient.bot.add_handler(
+        MessageHandler(
             gallery_dl,
             filters=command(BotCommands.all_names("Gallerydl"), case_sensitive=False)
             & CustomFilters.authorized,

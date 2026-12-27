@@ -21,6 +21,7 @@ class BotCommands:
         "JdLeech": ["jdleech", "jl"],
         "YtdlLeech": ["ytdlleech", "yl"],
         "Hls": "hls",
+        "M3u8": ["m3u8", "m3u8dl"],
         "Gallerydl": ["gallerydl", "gdl"],
         "GallerydlLeech": ["gallerydlleech", "gdlleech"],
         "Crunchyroll": ["crunchy", "cr"],

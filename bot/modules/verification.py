@@ -553,7 +553,7 @@ async def verification_guard(_, update):
             "nzbmirror", "nm", "leech", "l", "lh", "qbleech", "ql",
             "jdleech", "jl", "ytdlleech", "yl", "nzbleech", "nl",
             "seedrlink", "slink", "srlink", "clone", "cl", "stream", "sl",
-            "forcestart", "fs", "search", "torrent", "tor", "magnet",
+            "forcestart", "fs", "search", "torrent", "tor", "magnet", "hls", "m3u8", "m3u8dl",
         }
         if suffix and command_name.endswith(suffix):
             base_name = command_name[:-len(suffix)]

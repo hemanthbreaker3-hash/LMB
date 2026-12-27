@@ -422,6 +422,7 @@ def get_bot_commands():
         "Gallerydl": "[link] Mirror supported sites via gallery-dl",
     "GallerydlLeech": "[link] Leech supported sites via gallery-dl",
     "Hls": "1DM+ HLS Browser & Sniffer (extract, preview & upload to Telegram)",
+    "M3u8": "M3U8 Online Player & Fast Multi-Threaded Downloader (/m3u8 or /m3u8dl)",
         "YtdlLeech": "[link] Leech YouTube and supported websites",
         "Clone": "[link] Copy files/folders to Google Drive or Rclone",
         "UserSet": "Manage personal user settings",

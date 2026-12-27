@@ -498,6 +498,15 @@ async def hls_browser_page(request: Request):
     return response
 
 
+@app.api_route("/app/m3u8", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def m3u8_player_page(request: Request):
+    response = templates.TemplateResponse(request, "m3u8.html")
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
 @app.get("/api/hls/engine")
 async def api_hls_engine():
     try:
@@ -619,6 +628,11 @@ async def api_hls_start(request: Request):
         with open(p, "r", encoding="utf-8") as fh:
             data = json.load(fh)
         data["selected_items"] = items
+        if body.get("workers"):
+            try:
+                data["workers"] = max(1, min(32, int(body.get("workers"))))
+            except Exception:
+                pass
         data["status"] = "start"
         data["updated_at"] = time.time()
         tmp = p + ".tmp"
