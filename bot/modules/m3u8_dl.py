@@ -385,6 +385,8 @@ class FastM3U8DownloadHelper:
                 files = [f for f in os.listdir(listener.dir) if not f.startswith(".")]
                 if files:
                     listener.name = files[0]
+            listener.is_yt = False
+            listener.is_uphoster = False
             listener.is_leech = True
             await listener.on_download_complete()
         except Exception as exc:
@@ -506,6 +508,88 @@ async def _launch_m3u8_download(session_obj: dict, items: list[dict]):
     await helper.start()
 
 
+class _M3U8BrowserRelayTask:
+    def __init__(self, listener, mid: int, token: str):
+        self._listener = listener
+        self._mid = mid
+        self._token = token
+
+    async def cancel_task(self):
+        self._listener.is_cancelled = True
+        _ACTIVE_M3U8_SESSIONS.pop(str(self._mid), None)
+        _cleanup_hls_session_files(self._mid, self._token)
+        await self._listener.on_download_error("M3U8 download cancelled by user!")
+
+
+class M3U8BrowserRelayStatus:
+    """Live /status adapter showing Downloaded / Total while streaming M3U8 to VPS."""
+
+    def __init__(self, listener, task_obj, gid: str):
+        self.listener = listener
+        self._task = task_obj
+        self._gid = gid
+        self.engine = "M3U8 Relay → VPS"
+        self.downloaded_bytes = 0
+        self.total_bytes = 0
+        self.done_segs = 0
+        self.total_segs = 0
+        self.speed_bps = 0.0
+        self.pct = 0.0
+        self.stage = "Downloading"
+
+    def update(self, prog: dict):
+        if prog.get("title") and not self.listener.name:
+            self.listener.name = _safe_filename(prog["title"])
+        self.downloaded_bytes = max(self.downloaded_bytes, int(prog.get("downloaded_bytes") or 0))
+        tot = int(prog.get("total_bytes") or 0)
+        if tot > 0:
+            self.total_bytes = max(tot, self.downloaded_bytes)
+            self.listener.size = self.total_bytes
+        self.done_segs = max(self.done_segs, int(prog.get("done_segs") or 0))
+        if int(prog.get("total_segs") or 0) > 0:
+            self.total_segs = int(prog["total_segs"])
+        self.speed_bps = float(prog.get("speed_bps") or self.speed_bps or 0.0)
+        if float(prog.get("pct") or 0.0) > 0:
+            self.pct = min(99.5, float(prog["pct"]))
+        elif self.total_bytes > 0:
+            self.pct = min(99.5, (self.downloaded_bytes / self.total_bytes) * 100.0)
+        self.stage = str(prog.get("stage") or self.stage)
+        self.engine = f"M3U8 ({self.stage})"
+
+    def gid(self):
+        return self._gid
+
+    def name(self):
+        return self.listener.name or "M3U8 Stream"
+
+    def progress(self):
+        return f"{round(self.pct, 2)}%"
+
+    def processed_bytes(self):
+        sz = get_readable_file_size(self.downloaded_bytes)
+        if self.total_segs > 0:
+            return f"{sz} ({self.done_segs}/{self.total_segs})"
+        return sz
+
+    def size(self):
+        est = self.total_bytes or self.listener.size
+        return get_readable_file_size(est) if est > 0 else "Estimating..."
+
+    def speed(self):
+        return f"{get_readable_file_size(self.speed_bps)}/s" if self.speed_bps > 0 else "-"
+
+    def eta(self):
+        if self.speed_bps > 0 and self.total_bytes > self.downloaded_bytes:
+            return get_readable_time((self.total_bytes - self.downloaded_bytes) / self.speed_bps)
+        return "-"
+
+    def status(self):
+        return MirrorStatus.STATUS_DOWNLOAD
+
+    def task(self):
+        return self._task
+
+
 class _BrowserRemuxTask:
     def __init__(self, listener):
         self._listener = listener
@@ -583,8 +667,10 @@ async def _launch_browser_uploaded_m3u8(session_obj: dict, data: dict):
         listener.size = os.path.getsize(src_bin) if os.path.isfile(src_bin) else 0
         async with task_dict_lock:
             task_dict[listener.mid] = _BrowserRemuxStatus(listener, remux_task, gid)
-        await listener.on_download_start()
-        await send_status_message(listener.message)
+        if not session_obj.get("dl_started"):
+            session_obj["dl_started"] = True
+            await listener.on_download_start()
+            await send_status_message(listener.message)
 
         cmd = [
             BinConfig.FFMPEG_NAME,
@@ -632,6 +718,8 @@ async def _launch_browser_uploaded_m3u8(session_obj: dict, data: dict):
 
         listener.name = base_name
         listener.size = os.path.getsize(out_path) if os.path.isfile(out_path) else listener.size
+        listener.is_yt = False
+        listener.is_uphoster = False
         listener.is_leech = True
         # Runs bot post-processing (-tm/-te/-am/-mv/-trim/thumb watermark), uploads to Telegram,
         # and deletes listener.dir from VPS in on_upload_complete / on_upload_error.
@@ -649,12 +737,30 @@ async def _launch_browser_uploaded_m3u8(session_obj: dict, data: dict):
 
 async def _poll_web_m3u8_session(mid: int, token: str, session_obj: dict, timeout: int = 1800):
     deadline = monotonic() + timeout
+    relay_status = None
     while monotonic() < deadline:
         if session_obj.get("done"):
             return
         data = _read_hls_session(mid, token)
         if data:
             st = data.get("status")
+            if st == "browser_downloading":
+                prog = data.get("relay_progress") or {}
+                listener: HlsLeech = session_obj["listener"]
+                if relay_status is None:
+                    gid = token_hex(5)
+                    relay_status = M3U8BrowserRelayStatus(listener, _M3U8BrowserRelayTask(listener, mid, token), gid)
+                    relay_status.update(prog)
+                    async with task_dict_lock:
+                        task_dict[listener.mid] = relay_status
+                    if not session_obj.get("dl_started"):
+                        session_obj["dl_started"] = True
+                        await listener.on_download_start()
+                        await send_status_message(listener.message)
+                else:
+                    relay_status.update(prog)
+                await sleep(0.8)
+                continue
             if st == "browser_ready" and data.get("uploaded_path"):
                 session_obj["done"] = True
                 _ACTIVE_M3U8_SESSIONS.pop(str(mid), None)

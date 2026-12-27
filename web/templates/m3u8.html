@@ -67,9 +67,10 @@
     <div class="row">
       <button class="btn" onclick="playStream()">▶ Play Stream</button>
       <button class="btn ghost" onclick="parseStream()">🔍 Analyze</button>
-      <select id="dlEngineSel" style="width:auto;min-width:175px" title="Download engine">
-        <option value="browser" selected>Browser → Telegram (Bypass IP-Lock)</option>
-        <option value="server">Server → Telegram (VPS Direct)</option>
+      <select id="dlEngineSel" style="width:auto;min-width:190px" title="Download engine">
+        <option value="auto" selected>Auto (VPS First → Relay Fallback)</option>
+        <option value="server">VPS Direct → Telegram</option>
+        <option value="browser">Browser Relay → VPS → Telegram</option>
       </select>
       <select id="fmtSel" style="width:auto;min-width:84px">
         <option value="mp4" selected>MP4</option>
@@ -89,7 +90,7 @@
 
   <div class="panel">
     <div class="player-box">
-      <video id="video" controls playsinline></video>
+      <video id="video" controls controlsList="nodownload" oncontextmenu="return false;" playsinline></video>
     </div>
     <div class="row">
       <label style="margin-right:4px">Player Quality:</label>
@@ -453,18 +454,30 @@ function _ivFromSeq(seq, hexIv) {
   return iv;
 }
 
+async function _reportRelayProgress(payload) {
+  if (!MID || !TOKEN) return;
+  try {
+    await fetch("/api/hls/browser_progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ mid: MID, token: TOKEN }, payload))
+    });
+  } catch (_) {}
+}
+
 async function _browserDownloadAndUpload(mediaUrl, title, container, threads) {
   const ref = normalizeUrl(document.getElementById("refUrl").value);
   const fetchUrl = (u) => (lastPlayViaProxy || ref) ? proxyUrl(u, ref) : u;
+  const startedAt = Date.now();
+  let lastReportAt = 0;
 
-  setStatus("Fetching M3U8 playlist in browser...");
+  setStatus("Fetching M3U8 playlist for VPS → Telegram relay...");
   setProgress(2);
   let plResp = await fetch(fetchUrl(mediaUrl));
   if (!plResp.ok) throw new Error("Playlist HTTP " + plResp.status);
   let plText = (await plResp.text()).replace(/^\uFEFF/, "");
   let baseUrl = mediaUrl;
 
-  // If master playlist, pick selected or highest quality variant
   if (plText.includes("#EXT-X-STREAM-INF")) {
     const lines = plText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const vars = [];
@@ -486,7 +499,7 @@ async function _browserDownloadAndUpload(mediaUrl, title, container, threads) {
 
   const lines = plText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   let mediaSeq = 0;
-  let curKey = null; // { method, uri, iv }
+  let curKey = null;
   let initUrl = null;
   const segs = [];
   for (const ln of lines) {
@@ -517,55 +530,121 @@ async function _browserDownloadAndUpload(mediaUrl, title, container, threads) {
     return ck;
   }
 
-  const parts = new Array(segs.length + (initUrl ? 1 : 0));
-  let offset = 0;
+  // Stream ordered segments directly to VPS in 4 MB chunks (never saves to device storage!)
+  const CHUNK_TARGET = 4 * 1024 * 1024;
+  let chunkIdx = 0;
+  let sentBytes = 0;
   let downloadedBytes = 0;
-  if (initUrl) {
-    const initBuf = await _fetchWithRetry(fetchUrl(initUrl));
-    parts[0] = initBuf;
-    downloadedBytes += initBuf.byteLength;
-    offset = 1;
+  let doneSegs = 0;
+  let pendingBufs = [];
+  let pendingLen = 0;
+
+  async function flushToVps(force = false) {
+    if (pendingLen === 0) return;
+    if (!force && pendingLen < CHUNK_TARGET) return;
+    const out = new Uint8Array(pendingLen);
+    let pos = 0;
+    for (const b of pendingBufs) { out.set(b, pos); pos += b.byteLength; }
+    pendingBufs = [];
+    pendingLen = 0;
+
+    const estTotal = doneSegs > 0 ? Math.max(downloadedBytes, Math.round((downloadedBytes / doneSegs) * segs.length)) : 0;
+    const upUrl = "/api/hls/browser_upload_chunk?mid=" + encodeURIComponent(MID) +
+      "&token=" + encodeURIComponent(TOKEN) +
+      "&index=" + (chunkIdx++) +
+      "&total_bytes=" + estTotal +
+      "&sent_bytes=" + (sentBytes + out.byteLength) +
+      "&done_segs=" + doneSegs +
+      "&total_segs=" + segs.length +
+      "&title=" + encodeURIComponent(title);
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await fetch(upUrl, { method: "POST", body: out });
+        if (r.ok) {
+          sentBytes += out.byteLength;
+          return;
+        }
+        lastErr = new Error("VPS chunk upload HTTP " + r.status);
+      } catch (e) { lastErr = e; }
+      await new Promise(res => setTimeout(res, 600 * (attempt + 1)));
+    }
+    throw lastErr || new Error("VPS chunk upload failed");
   }
 
-  let nextIdx = 0;
-  let done = 0;
-  const workerCount = Math.max(1, Math.min(threads, segs.length));
+  await _reportRelayProgress({
+    stage: "Streaming to VPS",
+    title,
+    downloaded_bytes: 0,
+    total_bytes: 0,
+    done_segs: 0,
+    total_segs: segs.length,
+    speed_bps: 0,
+    pct: 1
+  });
 
-  async function worker() {
-    while (nextIdx < segs.length) {
-      const i = nextIdx++;
-      const seg = segs[i];
-      let buf = await _fetchWithRetry(fetchUrl(seg.url));
-      if (seg.key && seg.key.method === "AES-128") {
-        const ck = await getCryptoKey(seg.key.uri);
-        const iv = _ivFromSeq(seg.seq, seg.key.iv);
-        buf = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv }, ck, buf));
+  if (initUrl) {
+    const initBuf = await _fetchWithRetry(fetchUrl(initUrl));
+    downloadedBytes += initBuf.byteLength;
+    pendingBufs.push(initBuf);
+    pendingLen += initBuf.byteLength;
+  }
+
+  // Process in parallel ordered windows so segments stream to VPS immediately & RAM stays low
+  const batchSize = Math.max(4, Math.min(threads, 16));
+  for (let start = 0; start < segs.length; start += batchSize) {
+    const end = Math.min(segs.length, start + batchSize);
+    const batchResults = new Array(end - start);
+    await Promise.all(
+      Array.from({ length: end - start }, async (_, offset) => {
+        const seg = segs[start + offset];
+        let buf = await _fetchWithRetry(fetchUrl(seg.url));
+        if (seg.key && seg.key.method === "AES-128") {
+          const ck = await getCryptoKey(seg.key.uri);
+          const iv = _ivFromSeq(seg.seq, seg.key.iv);
+          buf = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv }, ck, buf));
+        }
+        batchResults[offset] = buf;
+        downloadedBytes += buf.byteLength;
+        doneSegs++;
+      })
+    );
+
+    for (const buf of batchResults) {
+      pendingBufs.push(buf);
+      pendingLen += buf.byteLength;
+      if (pendingLen >= CHUNK_TARGET) {
+        await flushToVps(false);
       }
-      parts[i + offset] = buf;
-      downloadedBytes += buf.byteLength;
-      done++;
-      const pct = (done / segs.length) * 70;
-      setProgress(pct);
-      setStatus("Downloading in browser: " + done + "/" + segs.length + " segments (" + _fmtBytes(downloadedBytes) + ")");
+    }
+
+    const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
+    const speedBps = downloadedBytes / elapsedSec;
+    const estTotal = Math.max(downloadedBytes, Math.round((downloadedBytes / Math.max(1, doneSegs)) * segs.length));
+    const pct = Math.min(98, (doneSegs / segs.length) * 98);
+    setProgress(pct);
+    setStatus(
+      "Streaming to VPS → Telegram: " + doneSegs + "/" + segs.length +
+      " (" + _fmtBytes(downloadedBytes) + " / ~" + _fmtBytes(estTotal) + " · " + _fmtBytes(speedBps) + "/s)"
+    );
+
+    const now = Date.now();
+    if (now - lastReportAt >= 1200) {
+      lastReportAt = now;
+      await _reportRelayProgress({
+        stage: "Streaming to VPS",
+        title,
+        downloaded_bytes: downloadedBytes,
+        total_bytes: estTotal,
+        done_segs: doneSegs,
+        total_segs: segs.length,
+        speed_bps: speedBps,
+        pct
+      });
     }
   }
 
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-  // Upload merged Blob to server in 4 MB chunks (bypasses Cloudflare 100 MB limit!)
-  const blob = new Blob(parts, { type: "application/octet-stream" });
-  const CHUNK_SIZE = 4 * 1024 * 1024;
-  const totalChunks = Math.ceil(blob.size / CHUNK_SIZE);
-  for (let c = 0; c < totalChunks; c++) {
-    const slice = blob.slice(c * CHUNK_SIZE, Math.min(blob.size, (c + 1) * CHUNK_SIZE));
-    const upUrl = "/api/hls/browser_upload_chunk?mid=" + encodeURIComponent(MID) +
-      "&token=" + encodeURIComponent(TOKEN) + "&index=" + c;
-    const r = await fetch(upUrl, { method: "POST", body: slice });
-    if (!r.ok) throw new Error("Chunk upload failed (HTTP " + r.status + ")");
-    const pct = 70 + ((c + 1) / totalChunks) * 28;
-    setProgress(pct);
-    setStatus("Uploading to Telegram bot: " + Math.round(((c + 1) / totalChunks) * 100) + "% (" + _fmtBytes(Math.min(blob.size, (c + 1) * CHUNK_SIZE)) + " / " + _fmtBytes(blob.size) + ")");
-  }
+  await flushToVps(true);
 
   const fin = await fetch("/api/hls/browser_upload_finish", {
     method: "POST",
@@ -575,19 +654,19 @@ async function _browserDownloadAndUpload(mediaUrl, title, container, threads) {
   const finData = await fin.json();
   if (!fin.ok) throw new Error(finData.error || "Upload finish failed");
   setProgress(100);
-  setStatus("✅ Sent to bot (" + _fmtBytes(blob.size) + ")! Remuxing & uploading to Telegram now — check your Telegram chat!", "ok");
+  setStatus("✅ Saved to VPS (" + _fmtBytes(sentBytes) + ")! Processing, uploading to Telegram & auto-cleaning VPS — check /status!", "ok");
 }
 
 async function startTelegramDownload() {
   const raw = normalizeUrl(document.getElementById("m3u8Url").value);
   if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
-  if (!MID || !TOKEN) return setStatus("Open this page from /m3u8 in Telegram to upload.", "err");
+  if (!MID || !TOKEN) return setStatus("Open this page from /m3u8 in Telegram to upload to Telegram.", "err");
 
   const btn = document.getElementById("dlBtn");
   btn.disabled = true;
   const container = document.getElementById("fmtSel").value || "mp4";
   const workers = parseInt(document.getElementById("thrSel").value || "12", 10);
-  const engine = document.getElementById("dlEngineSel").value || "browser";
+  let engine = document.getElementById("dlEngineSel").value || "auto";
   const ref = normalizeUrl(document.getElementById("refUrl").value);
 
   const st0 = parsedStreams[0] || null;
@@ -597,13 +676,28 @@ async function startTelegramDownload() {
   const title = (st0 && st0.title) || (new URL(raw).pathname.split("/").pop() || "m3u8_video").replace(/\.m3u8$/i, "") || "m3u8_video";
 
   try {
+    if (engine === "auto") {
+      setStatus("Checking if VPS can download directly...");
+      let vpsOk = false;
+      try {
+        const pr = await fetch("/api/hls/probe_vps", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: targetUrl, referer: ref })
+        });
+        const pd = await pr.json();
+        vpsOk = !!(pr.ok && pd.ok);
+      } catch (_) {}
+      engine = vpsOk ? "server" : "browser";
+    }
+
     if (engine === "browser") {
       await _browserDownloadAndUpload(targetUrl, title, container, workers);
       return;
     }
 
-    // Server-side VPS direct download
-    setStatus("Sending " + workers + "-thread server download job to Telegram bot...");
+    // VPS Direct download -> process -> upload to Telegram -> clean VPS
+    setStatus("Starting " + workers + "-thread VPS download → Telegram upload...");
     const hdrs = Object.assign({}, (st0 && st0.headers) || {});
     if (ref) {
       hdrs["Referer"] = ref;
@@ -641,8 +735,8 @@ async function startTelegramDownload() {
       body: JSON.stringify({ mid: MID, token: TOKEN, items, workers })
     });
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || "Failed to start server download");
-    setStatus("✅ Server download & Telegram upload started! Check Telegram /status.", "ok");
+    if (!r.ok) throw new Error(d.error || "Failed to start VPS download");
+    setStatus("✅ VPS download & Telegram upload started! Check Telegram /status for Downloaded / Total.", "ok");
   } catch (e) {
     btn.disabled = false;
     setProgress(null);

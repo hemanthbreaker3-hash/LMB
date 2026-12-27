@@ -806,8 +806,84 @@ def _sweep_stale_hls_sessions_web(max_age_sec: int = 7200) -> None:
             pass
 
 
+@app.post("/api/hls/probe_vps")
+async def api_hls_probe_vps(request: Request):
+    """Fast 4s check whether the VPS IP can fetch this M3U8 playlist directly (no browser relay needed)."""
+    body = await request.json()
+    url = str(body.get("url") or "").strip()
+    referer = str(body.get("referer") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return JSONResponse({"ok": False, "reason": "invalid_url"})
+    hdrs = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+    }
+    if referer:
+        hdrs["Referer"] = referer
+        rp = urlparse(referer)
+        if rp.scheme and rp.netloc:
+            hdrs["Origin"] = f"{rp.scheme}://{rp.netloc}"
+    try:
+        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=False)) as sess:
+            async with sess.get(url, headers=hdrs, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                if resp.status != 200:
+                    return JSONResponse({"ok": False, "reason": f"http_{resp.status}"})
+                head = await resp.content.read(16384)
+                txt = head.decode("utf-8", errors="ignore").lstrip("\ufeff \t\r\n")
+                if not txt.startswith("#EXTM3U"):
+                    return JSONResponse({"ok": False, "reason": "not_m3u8"})
+                return JSONResponse({"ok": True})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "reason": str(exc)[:120]})
+
+
+@app.post("/api/hls/browser_progress")
+async def api_hls_browser_progress(request: Request):
+    """Update live browser-relay download/upload progress so Telegram /status shows Downloaded / Total."""
+    body = await request.json()
+    mid = str(body.get("mid") or "")
+    token = str(body.get("token") or "")
+    p = _hls_session_file(mid, token)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "Session not found"}, status_code=404)
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if data.get("status") in ("cancelled", "browser_ready", "start"):
+            return JSONResponse({"ok": True, "status": data.get("status")})
+        data["status"] = "browser_downloading"
+        data["relay_progress"] = {
+            "stage": str(body.get("stage") or "Downloading"),
+            "title": str(body.get("title") or data.get("uploaded_title") or "M3U8 Stream"),
+            "downloaded_bytes": int(body.get("downloaded_bytes") or 0),
+            "total_bytes": int(body.get("total_bytes") or 0),
+            "done_segs": int(body.get("done_segs") or 0),
+            "total_segs": int(body.get("total_segs") or 0),
+            "speed_bps": float(body.get("speed_bps") or 0.0),
+            "pct": float(body.get("pct") or 0.0),
+        }
+        data["updated_at"] = time.time()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, p)
+        return JSONResponse({"ok": True})
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
+
+
 @app.post("/api/hls/browser_upload_chunk")
-async def api_hls_browser_upload_chunk(request: Request, mid: str = "", token: str = "", index: int = 0):
+async def api_hls_browser_upload_chunk(
+    request: Request,
+    mid: str = "",
+    token: str = "",
+    index: int = 0,
+    total_bytes: int = 0,
+    sent_bytes: int = 0,
+    done_segs: int = 0,
+    total_segs: int = 0,
+    title: str = "",
+):
     if int(index) == 0:
         _sweep_stale_hls_sessions_web()
     p = _hls_session_file(mid, token)
@@ -818,7 +894,32 @@ async def api_hls_browser_upload_chunk(request: Request, mid: str = "", token: s
     body = await request.body()
     with open(bin_path, mode) as fh:
         fh.write(body)
-    return JSONResponse({"ok": True, "bytes": len(body)})
+    cur_size = os.path.getsize(bin_path)
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if data.get("status") not in ("cancelled", "browser_ready"):
+            prev = data.get("relay_progress") or {}
+            data["status"] = "browser_downloading"
+            est_tot = max(int(total_bytes or 0), cur_size, int(prev.get("total_bytes") or 0))
+            data["relay_progress"] = {
+                "stage": "Relaying to VPS",
+                "title": title or prev.get("title") or "M3U8 Stream",
+                "downloaded_bytes": max(int(sent_bytes or 0), cur_size),
+                "total_bytes": est_tot,
+                "done_segs": int(done_segs or prev.get("done_segs") or 0),
+                "total_segs": int(total_segs or prev.get("total_segs") or 0),
+                "speed_bps": float(prev.get("speed_bps") or 0.0),
+                "pct": round(min(99.0, (cur_size / est_tot) * 100.0), 2) if est_tot > 0 else float(prev.get("pct") or 0.0),
+            }
+            data["updated_at"] = time.time()
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            os.replace(tmp, p)
+    except Exception:
+        pass
+    return JSONResponse({"ok": True, "bytes": len(body), "vps_saved": cur_size})
 
 
 @app.post("/api/hls/browser_upload_finish")
