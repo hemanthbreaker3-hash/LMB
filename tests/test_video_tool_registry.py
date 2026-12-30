@@ -322,8 +322,8 @@ def test_nodump_excludes_only_user_dumps_keeps_auth_dumps():
 def test_cbcrypto_and_cbgram_git_pins():
     for rel in ("requirements.txt", "Dockerfile", "deploy-user.vps", "update.py"):
         txt = (ROOT / rel).read_text(encoding="utf-8")
-        assert "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" in txt, f"Missing cbcrypto git pin in {rel}"
-        assert "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a" in txt, f"Missing cbgram git pin in {rel}"
+        assert "cbcrypto>=0.8.4" in txt, f"Missing cbcrypto git pin in {rel}"
+        assert "cbgram>=3.1.11" in txt, f"Missing cbgram git pin in {rel}"
 
 
 def test_mtproto_cbgram_rust_speed_tuning():
@@ -470,8 +470,8 @@ def test_docker_deps_and_1dm_browser_proxy():
 
     reqs = Path("requirements.txt").read_text(encoding="utf-8")
     assert "APScheduler>=3.10.4,<4" in reqs
-    assert "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" in reqs
-    assert "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a" in reqs
+    assert "cbcrypto>=0.8.4" in reqs
+    assert "cbgram>=3.1.11" in reqs
 
     start_sh = Path("start.sh").read_text(encoding="utf-8")
     assert 'CBGRAM_MAX_CONCURRENT="${CBGRAM_MAX_CONCURRENT:-32}"' in start_sh

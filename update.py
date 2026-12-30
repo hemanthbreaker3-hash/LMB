@@ -275,20 +275,33 @@ def _ensure_youtube_js_runtime():
     return True
 
 
+MIN_CBGRAM_VERSION = "3.1.11"
+MIN_CBCRYPTO_VERSION = "0.8.4"
+
+
+def _ensure_cbgram_versions():
+    """Auto-upgrade cbgram & cbcrypto to latest PyPI release (>=3.1.11 / >=0.8.4) on startup."""
+    _LOGGER.info(
+        "Checking & auto-upgrading MTProto stack to latest cbgram>=%s & cbcrypto>=%s...",
+        MIN_CBGRAM_VERSION,
+        MIN_CBCRYPTO_VERSION,
+    )
+    _pip_install("uninstall pyrogram kurigram pyrofork wzgram wzxpyro")
+    _pip_install(f'install -U "cbcrypto>={MIN_CBCRYPTO_VERSION}" "cbgram>={MIN_CBGRAM_VERSION}"')
+
+
 def _update_packages():
     _pip_install("uninstall pyrogram kurigram pyrofork wzgram wzxpyro")
     if path.exists("requirements.txt"):
         with open("requirements.txt", "r", encoding="utf-8") as fh:
-            base_lines = [ln for ln in fh if not ln.lstrip().startswith(("cbcrypto @", "cbcrypto@", "cbgram @", "cbgram@"))]
+            base_lines = [
+                ln for ln in fh
+                if not ln.lstrip().startswith(("cbcrypto @", "cbcrypto@", "cbcrypto==", "cbcrypto>=", "cbgram @", "cbgram@", "cbgram==", "cbgram>="))
+            ]
         with open("/tmp/lmb-req-base.txt", "w", encoding="utf-8") as fh:
             fh.writelines(base_lines)
         _pip_install("install -U -r /tmp/lmb-req-base.txt")
-    with open("/tmp/lmb-uv-overrides.txt", "w", encoding="utf-8") as fh:
-        fh.write("cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582\n")
-    _pip_install('install -U "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582"')
-    if _pip_install('install -U --override /tmp/lmb-uv-overrides.txt "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a"') != 0:
-        _pip_install("install -U pyaes pysocks")
-        _pip_install('install --no-deps --reinstall "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a"')
+    _pip_install(f'install -U "cbcrypto>={MIN_CBCRYPTO_VERSION}" "cbgram>={MIN_CBGRAM_VERSION}"')
     has_megasdk = srun([py_exe, "-c", "from mega import MegaApi"], capture_output=True).returncode == 0
     if not has_megasdk:
         _LOGGER.info("MegaSDK not detected in venv; keeping existing Mega configuration")
@@ -309,6 +322,7 @@ def _cleanup():
 
 def main():
     _setup_logging()
+    _ensure_cbgram_versions()
     config_file = _load_config()
     version = _get_version()
     bot_token = str(config_file.get("BOT_TOKEN", "") or "").strip()

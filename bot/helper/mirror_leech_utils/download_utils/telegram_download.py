@@ -92,9 +92,10 @@ class TelegramDownloadHelper:
             self._listener.up_dest if self._listener.is_leech else None
         ) or Config.LEECH_LOG_CHAT
         self._access_client = None
-        # Use HypertgDownload (parallel cbgram MtprotoPool DC lanes + cbcrypto AES-CTR)
-        # as primary for max multi-connection speed, with native cbgram download_media fallback.
-        self._cb_native = False
+        # Prefer cbgram>=3.1.11 + cbcrypto>=0.8.4 native Rust pipeline_download engine
+        # (zero-copy disk I/O, multi-socket Rust transport, AES-NI/VAES, zero GIL) as primary,
+        # with HypertgDownload automatic fallback if native fails.
+        self._cb_native = os.environ.get("CBGRAM_RUST_CORE", "1") == "1"
         self._hyper_dl = (
             Config.USE_HYPER
             and (
@@ -171,7 +172,7 @@ class TelegramDownloadHelper:
             elif TgClient.bot is not None:
                 TgClient.bot.stop_transmission()
             return
-        now = time()
+        now = monotonic()
         if self._transfer_start <= 0 and current > 0:
             self._transfer_start = now
             self._speed_samples.clear()
@@ -197,7 +198,7 @@ class TelegramDownloadHelper:
             if dir_path := ospath.dirname(path):
                 await makedirs(dir_path, exist_ok=True)
             download = None
-            if self._hyper_dl:
+            if self._hyper_dl and not self._cb_native:
                 try:
                     self._hyper_dl_instance = HypertgDownload(self)
                     download = await self._hyper_dl_instance.download_media(

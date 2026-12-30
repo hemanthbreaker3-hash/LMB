@@ -190,7 +190,7 @@ class HlsStatus:
 
     def size(self):
         est = self._helper.total_bytes or self.listener.size
-        return get_readable_file_size(est) if est > 0 else "Unknown"
+        return get_readable_file_size(est) if est > 0 else "Estimating..."
 
     def speed(self):
         return f"{get_readable_file_size(self._helper.speed)}/s"
@@ -218,7 +218,17 @@ class HlsDownloadHelper:
         self._proc = None
         self._start_ts = monotonic()
         self.downloaded_bytes = 0
-        self.total_bytes = sum(int((it.get("variant") or {}).get("est_bytes") or 0) for it in items)
+        est_total = 0
+        for it in items:
+            v = it.get("variant") or {}
+            eb = int(v.get("est_bytes") or 0)
+            if eb <= 0:
+                bw = int(v.get("bandwidth") or 0)
+                dur = float(it.get("duration") or 0)
+                if bw > 0 and dur > 0:
+                    eb = int((bw * dur) / 8.0)
+            est_total += eb
+        self.total_bytes = est_total
         self.progress_pct = 0.0
         self.speed = 0.0
         self._gid = token_hex(5)
@@ -542,18 +552,44 @@ def _build_tg_hls_buttons(mid: int, token: str, session_obj: dict):
     return buttons.build_menu(2)
 
 
-async def _poll_web_hls_session(mid: int, token: str, session_obj: dict, timeout: int = 600):
+async def _poll_web_hls_session(mid: int, token: str, session_obj: dict, timeout: int = 1800):
     """Poll session JSON so clicking Start Download in the Web Address Bar starts the Telegram task."""
     deadline = monotonic() + timeout
+    relay_status = None
     while monotonic() < deadline:
         if session_obj.get("done"):
             return
         data = _read_hls_session(mid, token)
         if data:
             st = data.get("status")
+            if st == "browser_downloading":
+                from .m3u8_dl import M3U8BrowserRelayStatus, _M3U8BrowserRelayTask
+                prog = data.get("relay_progress") or {}
+                listener: HlsLeech = session_obj["listener"]
+                if relay_status is None:
+                    gid = token_hex(5)
+                    relay_status = M3U8BrowserRelayStatus(listener, _M3U8BrowserRelayTask(listener, mid, token), gid)
+                    relay_status.update(prog)
+                    async with task_dict_lock:
+                        task_dict[listener.mid] = relay_status
+                    if not session_obj.get("dl_started"):
+                        session_obj["dl_started"] = True
+                        await listener.on_download_start()
+                        await send_status_message(listener.message)
+                else:
+                    relay_status.update(prog)
+                await sleep(0.8)
+                continue
+            if st == "browser_ready" and data.get("uploaded_path"):
+                from .m3u8_dl import _launch_browser_uploaded_m3u8
+                session_obj["done"] = True
+                _ACTIVE_HLS_SESSIONS.pop(str(mid), None)
+                await _launch_browser_uploaded_m3u8(session_obj, data)
+                return
             if st == "start" and data.get("selected_items"):
                 session_obj["done"] = True
                 _ACTIVE_HLS_SESSIONS.pop(str(mid), None)
+                _cleanup_hls_session_files(mid, token)
                 items = data["selected_items"]
                 await _launch_hls_download(session_obj, items)
                 return
@@ -623,6 +659,7 @@ async def hls_leech(client, message):
         "status": "open",
         "created_at": time(),
     }
+    _sweep_stale_hls_sessions()
     _write_hls_session(mid, token, payload)
 
     session_obj = {

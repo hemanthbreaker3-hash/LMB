@@ -1,14 +1,37 @@
 # ruff: noqa: E402
 import os as _os
 _os.environ.setdefault("CBGRAM_RUST_CORE", "1")
+_os.environ.setdefault("CBGRAM_RUST_AUTH", "1")
 _os.environ.setdefault("CBGRAM_UVLOOP", "1")
-# Telegram MTProto DC-optimal concurrency for cbgram + cbcrypto Rust engine:
-# Over-provisioning (128-2048) triggers server-side DC throttling, bufferbloat,
-# and descending speed decay. 16 workers / 32 concurrent sustains full line rate.
-_os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "32")
+_os.environ.setdefault("CBGRAM_NATIVE_TL", "1")
+_os.environ.setdefault("CBGRAM_PIPELINE", "1")
+_os.environ.setdefault("CBGRAM_PIPELINE_CONNS", "16")
+_os.environ.setdefault("CBGRAM_PIPELINE_SOCKETS", "16")
+_os.environ.setdefault("CBGRAM_PIPELINE_THREADS", "8")
+_os.environ.setdefault("CBGRAM_PIPELINE_PREFETCH", "32")
+_os.environ.setdefault("CBGRAM_PIPELINE_BLOCK_MIB", "4")
+_os.environ.setdefault("CBGRAM_DL_PARALLEL", "1")
+_os.environ.setdefault("CBGRAM_DL_ADAPTIVE", "1")
+_os.environ.setdefault("CBGRAM_WARM_DCS", "1")
+_os.environ.setdefault("CBGRAM_SLOW_START", "0")
+_os.environ.setdefault("CBGRAM_SOCKET_BUFFER", "4194304")
+_os.environ.setdefault("CBCRYPTO_MAX_SOCKETS", "32")
+_os.environ.setdefault("CBCRYPTO_MIN_CONNS", "8")
+# Max-throughput Telegram MTProto tuning for cbgram>=3.1.11 + cbcrypto>=0.8.4 Rust engine:
+_os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "64")
 _os.environ.setdefault("CBGRAM_WORKERS", "64")
-_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS", "16")
-_os.environ.setdefault("CBGRAM_DOWNLOAD_WORKERS", "16")
+_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_BOT", "16")
+_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_USER", "24")
+_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_PREMIUM", "32")
+_os.environ.setdefault("CBGRAM_UPLOAD_POOL_BOT", "8")
+_os.environ.setdefault("CBGRAM_UPLOAD_POOL_USER", "16")
+_os.environ.setdefault("CBGRAM_UPLOAD_POOL_PREMIUM", "24")
+_os.environ.setdefault("CBGRAM_DL_WORKERS_BOT", "16")
+_os.environ.setdefault("CBGRAM_DL_WORKERS_USER", "24")
+_os.environ.setdefault("CBGRAM_DL_WORKERS_PREMIUM", "32")
+_os.environ.setdefault("CBGRAM_DL_POOL_BOT", "8")
+_os.environ.setdefault("CBGRAM_DL_POOL_USER", "16")
+_os.environ.setdefault("CBGRAM_DL_POOL_PREMIUM", "24")
 
 try:
     from uvloop import install

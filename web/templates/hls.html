@@ -205,7 +205,7 @@
     }
     .kb-drawer.open { display: flex; align-items: center; }
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/movi-player/dist/element.js"></script>
 </head>
 <body>
   <!-- 1DM Browser Top Address Bar -->
@@ -310,8 +310,8 @@
           </div>
 
           <div class="card">
-            <div class="section-title"><span>▶️ Stream Preview</span><button class="mini-btn" onclick="playPreview()">▶ Play Selected</button></div>
-            <video id="hlsPreviewVideo" controls controlsList="nodownload" oncontextmenu="return false;" playsinline style="width:100%;max-height:220px;border-radius:10px;background:#000;display:none;"></video>
+            <div class="section-title"><span>▶️ MoviPlayer Preview</span><div style="display:flex;gap:6px;"><button class="mini-btn" onclick="playPreview()">▶ Play</button><button class="mini-btn" onclick="pausePreview()">⏸ Pause</button><button class="mini-btn" onclick="stopPreview()">⏹ Stop</button></div></div>
+            <movi-player id="hlsPreviewVideo" controls playsinline preload="auto" sw="auto" resume fastseek stablevolume spinnerdelay="0 0" crossorigin="anonymous" style="width:100%;height:220px;border-radius:10px;background:#000;display:none;"></movi-player>
           </div>
 
           <div class="card">
@@ -329,6 +329,10 @@
             <div id="subPills" class="pill-list"></div>
           </div>
         </div>
+      </div>
+      <div id="hlsRelayBar" style="display:none;padding:8px 14px;background:rgba(15,23,42,.92);border-top:1px solid rgba(148,163,184,.2);">
+        <div id="hlsRelayText" style="font-size:.78rem;color:#93c5fd;margin-bottom:5px;">Preparing VPS → Telegram...</div>
+        <div style="width:100%;height:7px;background:#1e293b;border-radius:999px;overflow:hidden;"><div id="hlsRelayFill" style="height:100%;width:0%;background:linear-gradient(90deg,#3b82f6,#10b981);transition:width .15s;"></div></div>
       </div>
       <div class="sheet-foot">
         <button class="btn btn-danger" onclick="cancelSession()">✖ Cancel</button>
@@ -363,11 +367,15 @@
 
     function toggleHeaders() { document.getElementById("headersDrawer").classList.toggle("open"); }
     function openMediaSheet() { document.getElementById("sheetBackdrop").classList.add("open"); }
-    let _hlsPreviewInst = null;
+    function pausePreview() {
+      const v = document.getElementById("hlsPreviewVideo");
+      if (v) { try { v.pause(); } catch (e) {} }
+    }
     function stopPreview() {
       const v = document.getElementById("hlsPreviewVideo");
-      if (_hlsPreviewInst) { try { _hlsPreviewInst.destroy(); } catch (e) {} _hlsPreviewInst = null; }
-      if (v) { try { v.pause(); v.removeAttribute("src"); v.load(); v.style.display = "none"; } catch (e) {} }
+      if (v) {
+        try { v.pause(); v.currentTime = 0; v.removeAttribute("src"); v.style.display = "none"; } catch (e) {}
+      }
     }
     function playPreview() {
       const st = extractedStreams[activeIdx];
@@ -381,15 +389,16 @@
       v.style.display = "block";
       const previewRef = normalizeReferer(document.getElementById("refererInput").value.trim() || (st.headers && st.headers.Referer) || st.source_page || "");
       const proxied = `/api/hls/proxy?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&referer=${encodeURIComponent(previewRef)}&url=${encodeURIComponent(srcUrl)}`;
-      if (window.Hls && window.Hls.isSupported() && srcUrl.toLowerCase().includes(".m3u8")) {
-        _hlsPreviewInst = new window.Hls();
-        _hlsPreviewInst.loadSource(proxied);
-        _hlsPreviewInst.attachMedia(v);
-        _hlsPreviewInst.on(window.Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
-        _hlsPreviewInst.on(window.Hls.Events.ERROR, (_, d) => { if (d && d.fatal) showToast("Preview blocked by remote host; you can still Download to Telegram.", "err"); });
-      } else {
+      const attach = () => {
+        v.setAttribute("resumekey", "hls_" + srcUrl.slice(0, 180));
         v.src = proxied;
-        v.play().catch(() => {});
+        const pr = v.play();
+        if (pr && typeof pr.catch === "function") pr.catch(() => {});
+      };
+      if (window.customElements && customElements.whenDefined) {
+        customElements.whenDefined("movi-player").then(attach);
+      } else {
+        attach();
       }
     }
     function closeMediaSheet() { stopPreview(); document.getElementById("sheetBackdrop").classList.remove("open"); }
@@ -871,11 +880,115 @@
       renderSubs(st);
     }
 
+    function _fmtHlsBytes(b) {
+      if (!b || b <= 0) return "0 B";
+      const u = ["B", "KB", "MB", "GB"];
+      let i = 0, v = b;
+      while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+      return v.toFixed(i === 0 ? 0 : 2) + " " + u[i];
+    }
+
+    async function _hlsRelayToVps(mediaUrl, title, container) {
+      const bar = document.getElementById("hlsRelayBar");
+      const txt = document.getElementById("hlsRelayText");
+      const fill = document.getElementById("hlsRelayFill");
+      bar.style.display = "block";
+      fill.style.width = "2%";
+      txt.textContent = "VPS IP blocked — streaming directly to VPS → Telegram...";
+      const startedAt = Date.now();
+      let lastReport = 0;
+
+      let resp = await fetch(mediaUrl);
+      if (!resp.ok) throw new Error("Playlist HTTP " + resp.status);
+      let plText = (await resp.text()).replace(/^\uFEFF/, "");
+      let baseUrl = mediaUrl;
+      if (plText.includes("#EXT-X-STREAM-INF")) {
+        const ls = plText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const vs = [];
+        for (let i = 0; i < ls.length; i++) {
+          if (ls[i].startsWith("#EXT-X-STREAM-INF:") && ls[i + 1] && !ls[i + 1].startsWith("#")) {
+            const bm = ls[i].match(/BANDWIDTH=(\d+)/i);
+            vs.push({ bw: bm ? parseInt(bm[1], 10) : 0, url: new URL(ls[i + 1], baseUrl).href });
+            i++;
+          }
+        }
+        vs.sort((a, b) => b.bw - a.bw);
+        if (!vs.length) throw new Error("No variant in master playlist");
+        baseUrl = vs[0].url;
+        resp = await fetch(baseUrl);
+        if (!resp.ok) throw new Error("Variant HTTP " + resp.status);
+        plText = (await resp.text()).replace(/^\uFEFF/, "");
+      }
+      const lines = plText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const segs = [];
+      let initUrl = null;
+      for (const ln of lines) {
+        if (ln.startsWith("#EXT-X-MAP:")) {
+          const um = ln.match(/URI="([^"]+)"/i);
+          if (um && !initUrl) initUrl = new URL(um[1], baseUrl).href;
+        } else if (!ln.startsWith("#")) {
+          segs.push(new URL(ln, baseUrl).href);
+        }
+      }
+      if (!segs.length) throw new Error("No media segments found");
+
+      const CHUNK_TARGET = 4 * 1024 * 1024;
+      let chunkIdx = 0, sentBytes = 0, dlBytes = 0, done = 0, pending = [], pendingLen = 0;
+      async function flush(force) {
+        if (!pendingLen || (!force && pendingLen < CHUNK_TARGET)) return;
+        const out = new Uint8Array(pendingLen);
+        let p = 0;
+        for (const b of pending) { out.set(b, p); p += b.byteLength; }
+        pending = []; pendingLen = 0;
+        const est = done > 0 ? Math.max(dlBytes, Math.round((dlBytes / done) * segs.length)) : 0;
+        const u = `/api/hls/browser_upload_chunk?mid=${encodeURIComponent(MID)}&token=${encodeURIComponent(TOKEN)}&index=${chunkIdx++}&total_bytes=${est}&sent_bytes=${sentBytes + out.byteLength}&done_segs=${done}&total_segs=${segs.length}&title=${encodeURIComponent(title)}`;
+        const r = await fetch(u, { method: "POST", body: out });
+        if (!r.ok) throw new Error("Chunk upload HTTP " + r.status);
+        sentBytes += out.byteLength;
+      }
+      if (initUrl) {
+        const ir = await fetch(initUrl);
+        if (ir.ok) { const ib = new Uint8Array(await ir.arrayBuffer()); dlBytes += ib.byteLength; pending.push(ib); pendingLen += ib.byteLength; }
+      }
+      for (let s = 0; s < segs.length; s += 8) {
+        const e = Math.min(segs.length, s + 8);
+        const batch = await Promise.all(segs.slice(s, e).map(async (u) => {
+          const r = await fetch(u);
+          if (!r.ok) throw new Error("Segment HTTP " + r.status);
+          const b = new Uint8Array(await r.arrayBuffer());
+          dlBytes += b.byteLength; done++;
+          return b;
+        }));
+        for (const b of batch) { pending.push(b); pendingLen += b.byteLength; if (pendingLen >= CHUNK_TARGET) await flush(false); }
+        const pct = Math.min(98, (done / segs.length) * 98);
+        const est = Math.max(dlBytes, Math.round((dlBytes / Math.max(1, done)) * segs.length));
+        const spd = dlBytes / Math.max(0.2, (Date.now() - startedAt) / 1000);
+        fill.style.width = pct.toFixed(1) + "%";
+        txt.textContent = `Streaming to VPS → Telegram: ${done}/${segs.length} (${_fmtHlsBytes(dlBytes)} / ~${_fmtHlsBytes(est)})`;
+        if (Date.now() - lastReport >= 1200) {
+          lastReport = Date.now();
+          fetch("/api/hls/browser_progress", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mid: MID, token: TOKEN, stage: "Streaming to VPS", title, downloaded_bytes: dlBytes, total_bytes: est, done_segs: done, total_segs: segs.length, speed_bps: spd, pct })
+          }).catch(() => {});
+        }
+      }
+      await flush(true);
+      const fin = await fetch("/api/hls/browser_upload_finish", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mid: MID, token: TOKEN, title, container })
+      });
+      const fd = await fin.json();
+      if (!fin.ok) throw new Error(fd.error || "Finish failed");
+      fill.style.width = "100%";
+      txt.textContent = `✅ Saved to VPS (${_fmtHlsBytes(sentBytes)}) — Uploading to Telegram & auto-cleaning VPS!`;
+    }
+
     async function startDownload() {
       const chosenIdxs = Array.from(selectedStreamIdxs).sort((a, b) => a - b);
       if (!chosenIdxs.length) return showToast("Select at least 1 stream", "err");
       const btn = document.getElementById("startBtn");
-      btn.disabled = true; btn.textContent = "🚀 Starting in Telegram...";
+      btn.disabled = true; btn.textContent = "🚀 Checking VPS & Starting...";
       const container = document.getElementById("containerSelect").value;
       const customTitle = document.getElementById("titleInput").value.trim();
       const items = chosenIdxs.map((sIdx) => {
@@ -893,14 +1006,33 @@
         };
       });
       try {
+        // For single .m3u8 without separate tracks, probe VPS first and relay automatically if VPS IP is blocked
+        if (items.length === 1 && !items[0].via_ytdlp && !(items[0].audios && items[0].audios.length)) {
+          const tUrl = (items[0].variant && items[0].variant.url) || items[0].url;
+          const ref = (items[0].headers && items[0].headers.Referer) || "";
+          let vpsOk = true;
+          try {
+            const pr = await fetch("/api/hls/probe_vps", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url: tUrl, referer: ref })
+            });
+            const pd = await pr.json();
+            vpsOk = Boolean(pr.ok && pd.ok);
+          } catch (_) {}
+          if (!vpsOk) {
+            await _hlsRelayToVps(tUrl, items[0].title, container);
+            showToast("✅ Relayed to VPS → Uploading to Telegram!", "ok");
+            return;
+          }
+        }
         const res = await fetch("/api/hls/start", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ mid: MID, token: TOKEN, items }),
         });
         const data = await res.json();
         if (!res.ok) { showToast(data.error || "Start failed", "err"); btn.disabled = false; btn.textContent = "⬇️ Download & Upload to Telegram"; return; }
-        showToast("✅ Started in Telegram!", "ok");
-        try { if (window.Telegram && window.Telegram.WebApp) setTimeout(() => window.Telegram.WebApp.close(), 800); } catch (e) {}
+        showToast("✅ VPS download & Telegram upload started! Check /status.", "ok");
+        try { if (window.Telegram && window.Telegram.WebApp) window.Telegram.WebApp.close(); } catch (e) {}
       } catch (e) { showToast("Error: " + e.message, "err"); btn.disabled = false; btn.textContent = "⬇️ Download & Upload to Telegram"; }
     }
 

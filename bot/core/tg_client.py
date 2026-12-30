@@ -31,13 +31,37 @@ except OSError:
 # transfers (save_file / download_media) through compiled Rust cbcrypto.
 # CBGRAM_UVLOOP=1 enables uvloop on Linux and macOS.
 os.environ.setdefault("CBGRAM_RUST_CORE", "1")
+os.environ.setdefault("CBGRAM_RUST_AUTH", "1")
 os.environ.setdefault("CBGRAM_UVLOOP", "1")
-# Telegram DC-optimal defaults for cbgram + cbcrypto Rust core:
-# Keeps full MTProto throughput without server-side DC throttling or bufferbloat.
-os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "32")
+os.environ.setdefault("CBGRAM_NATIVE_TL", "1")
+os.environ.setdefault("CBGRAM_PIPELINE", "1")
+os.environ.setdefault("CBGRAM_PIPELINE_CONNS", "16")
+os.environ.setdefault("CBGRAM_PIPELINE_SOCKETS", "16")
+os.environ.setdefault("CBGRAM_PIPELINE_THREADS", "8")
+os.environ.setdefault("CBGRAM_PIPELINE_PREFETCH", "32")
+os.environ.setdefault("CBGRAM_PIPELINE_BLOCK_MIB", "4")
+os.environ.setdefault("CBGRAM_DL_PARALLEL", "1")
+os.environ.setdefault("CBGRAM_DL_ADAPTIVE", "1")
+os.environ.setdefault("CBGRAM_WARM_DCS", "1")
+os.environ.setdefault("CBGRAM_SLOW_START", "0")
+os.environ.setdefault("CBGRAM_SOCKET_BUFFER", "4194304")
+os.environ.setdefault("CBCRYPTO_MAX_SOCKETS", "32")
+os.environ.setdefault("CBCRYPTO_MIN_CONNS", "8")
+# Max-throughput Telegram MTProto defaults for cbgram>=3.1.11 + cbcrypto>=0.8.4 Rust core:
+os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "64")
 os.environ.setdefault("CBGRAM_WORKERS", "64")
-os.environ.setdefault("CBGRAM_UPLOAD_WORKERS", "16")
-os.environ.setdefault("CBGRAM_DOWNLOAD_WORKERS", "16")
+os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_BOT", "16")
+os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_USER", "24")
+os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_PREMIUM", "32")
+os.environ.setdefault("CBGRAM_UPLOAD_POOL_BOT", "8")
+os.environ.setdefault("CBGRAM_UPLOAD_POOL_USER", "16")
+os.environ.setdefault("CBGRAM_UPLOAD_POOL_PREMIUM", "24")
+os.environ.setdefault("CBGRAM_DL_WORKERS_BOT", "16")
+os.environ.setdefault("CBGRAM_DL_WORKERS_USER", "24")
+os.environ.setdefault("CBGRAM_DL_WORKERS_PREMIUM", "32")
+os.environ.setdefault("CBGRAM_DL_POOL_BOT", "8")
+os.environ.setdefault("CBGRAM_DL_POOL_USER", "16")
+os.environ.setdefault("CBGRAM_DL_POOL_PREMIUM", "24")
 
 _DB_PARTITION_SALT = b"wzmlx_v3_db_partition_salt"
 
@@ -312,20 +336,24 @@ class TgClient:
         client._close_fast_upload_sessions = _close_media_sessions
         client._cb_fast_upload_installed = True
         try:
+            import cbgram as _cbgram_pkg
             import cbcrypto
+            _cb_ver = getattr(_cbgram_pkg, "__version__", "3.1.11")
+            _cc_ver = getattr(cbcrypto, "__version__", "0.8.4")
             _cb_backend = cbcrypto.backend() if hasattr(cbcrypto, "backend") else "active"
         except Exception:
-            _cb_backend = "unavailable"
+            _cb_ver, _cc_ver, _cb_backend = "unknown", "unknown", "unavailable"
         LOGGER.info(
-            "LMB cbgram engine ready "
-            "(cbcrypto Rust core=%s backend=%s, uvloop=%s, max_concurrent=%s, workers=%s, ul_workers=%s, dl_workers=%s)",
+            "LMB cbgram v%s + cbcrypto v%s ready "
+            "(rust_core=%s pipeline=%s backend=%s, uvloop=%s, max_concurrent=%s, workers=%s)",
+            _cb_ver,
+            _cc_ver,
             os.environ.get("CBGRAM_RUST_CORE", "1"),
+            os.environ.get("CBGRAM_PIPELINE", "1"),
             _cb_backend,
             os.environ.get("CBGRAM_UVLOOP", "1"),
             os.environ.get("CBGRAM_MAX_CONCURRENT", "32"),
             os.environ.get("CBGRAM_WORKERS", "64"),
-            os.environ.get("CBGRAM_UPLOAD_WORKERS", "16"),
-            os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "16"),
         )
         return client
 
@@ -351,13 +379,14 @@ class TgClient:
         # DC-optimal concurrency via cbgram + cbcrypto Rust core.
         for param, value in {
             "max_concurrent_transmissions": max(
-                1, min(64, int(os.environ.get("CBGRAM_MAX_CONCURRENT", "32")))
+                1, min(64, int(os.environ.get("CBGRAM_MAX_CONCURRENT", "64")))
             ),
             "workers": eff_workers,
             "upload_workers": max(4, min(32, int(os.environ.get("CBGRAM_UPLOAD_WORKERS", "16")))),
             "download_workers": max(4, min(32, int(os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "16")))),
             "sleep_threshold": kwargs.get("sleep_threshold", 30),
             "skip_updates": False,
+            "flood_control": True,
             "auto_no_updates": True,
             "fetch_stories": False,
             "fetch_stickers": False,

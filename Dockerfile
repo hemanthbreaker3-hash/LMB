@@ -29,18 +29,14 @@ ARG CACHE_BUST=1
 RUN set -e && \
     (command -v cargo >/dev/null 2>&1 || (curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal)) && \
     (PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip uninstall --python /wzvenv/bin/python pyrogram kurigram pyrofork wzgram wzxpyro || true) && \
-    grep -vE '^[[:space:]]*(cbcrypto|cbgram)[[:space:]]*@' requirements.txt > /tmp/req-base.txt && \
-    printf '%s\n' 'cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582' > /tmp/uv-overrides.txt && \
-    PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir -U -r /tmp/req-base.txt && \
-    PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir -U "cbcrypto @ git+https://github.com/abhiadi23/cbcrypto@3cba582" && \
-    (PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir -U --override /tmp/uv-overrides.txt "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a" || \
-      (uv pip install --python /wzvenv/bin/python --no-cache-dir -U pyaes pysocks && \
-       PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --no-cache-dir --no-deps --reinstall "cbgram @ git+https://github.com/abhiadi23/cbgram@4115b9a")) && \
-    rm -f /tmp/req-base.txt /tmp/uv-overrides.txt && \
+    grep -vE '^[[:space:]]*(cbcrypto|cbgram)([[:space:]]*@|==|>=)' requirements.txt > /tmp/req-base.txt && \
+    uv pip install --python /wzvenv/bin/python --no-cache-dir -U -r /tmp/req-base.txt && \
+    uv pip install --python /wzvenv/bin/python --no-cache-dir -U "cbcrypto>=0.8.4" "cbgram>=3.1.11" && \
+    rm -f /tmp/req-base.txt && \
     (uv pip install --python /wzvenv/bin/python --no-cache-dir -U --pre "yt-dlp[default,curl-cffi]" yt-dlp-ejs || true) && \
     (/wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python mega mega.py || true) && \
     (/wzvenv/bin/playwright install --with-deps chromium || true) && \
-    /wzvenv/bin/python -c "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK')" && \
+    /wzvenv/bin/python -c "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK', 'cbgram=' + cbgram.__version__, 'cbcrypto=' + cbcrypto.__version__, cbcrypto.backend())" && \
     (command -v mp4decrypt >/dev/null 2>&1 || ( \
       ARCH="$(uname -m)" && \
       if [ "$ARCH" = "x86_64" ]; then BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip"; \

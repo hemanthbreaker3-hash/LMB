@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>M3U8 Online Player &amp; Downloader</title>
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/movi-player/dist/element.js"></script>
 <style>
   :root {
     --bg: #0b0f17; --card: #131a26; --card2: #192232; --border: #253247;
     --text: #eef3fb; --muted: #8ea0bc; --accent: #3b82f6; --green: #10b981; --red: #ef4444; --amber: #f59e0b;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; min-height: 100vh; padding: 14px; }
+  body { background: radial-gradient(circle at top, #131e33 0%, var(--bg) 60%); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; min-height: 100vh; padding: 16px; }
   .wrap { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
   .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .hdr h1 { font-size: 1.15rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
@@ -25,12 +25,12 @@
   .btn { border: none; border-radius: 10px; padding: 10px 15px; font-size: 0.88rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: opacity .15s, transform .1s; color: #fff; background: var(--accent); }
   .btn:hover { opacity: .92; }
   .btn:active { transform: scale(.98); }
-  .btn.green { background: var(--green); }
+  .btn.green { background: linear-gradient(135deg, #10b981, #059669); box-shadow: 0 4px 16px rgba(16,185,129,.28); }
   .btn.red { background: var(--red); }
   .btn.ghost { background: var(--card2); border: 1px solid var(--border); color: var(--text); }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
   .player-box { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; width: 100%; border: 1px solid var(--border); }
-  video { width: 100%; height: 100%; display: block; background: #000; }
+  movi-player { width: 100%; height: 100%; display: block; background: #000; --movi-primary-color: #3b82f6; --movi-progress-color: #3b82f6; }
   .status { font-size: 0.84rem; color: var(--muted); padding: 8px 11px; background: var(--card2); border-radius: 9px; border: 1px solid var(--border); }
   .status.ok { color: #6ee7b7; border-color: rgba(16,185,129,.4); }
   .status.err { color: #fca5a5; border-color: rgba(239,68,68,.4); }
@@ -90,15 +90,15 @@
 
   <div class="panel">
     <div class="player-box">
-      <video id="video" controls controlsList="nodownload" oncontextmenu="return false;" playsinline></video>
+      <movi-player id="player" controls playsinline preload="auto" sw="auto" resume fastseek stablevolume subtitlepicker spinnerdelay="0 0" crossorigin="anonymous"></movi-player>
     </div>
     <div class="row">
-      <label style="margin-right:4px">Player Quality:</label>
-      <select id="liveQuality" style="width:auto;min-width:120px" onchange="setLiveLevel(this.value)">
-        <option value="-1">Auto</option>
-      </select>
+      <button class="btn ghost" onclick="playerPlay()">▶ Play</button>
+      <button class="btn ghost" onclick="playerPause()">⏸ Pause</button>
+      <button class="btn ghost" onclick="playerStop()">⏹ Stop</button>
+      <button class="btn ghost" onclick="copyM3u8Url()">📋 Copy URL</button>
       <label style="margin-left:8px;margin-right:4px">Speed:</label>
-      <select id="speedSel" style="width:auto;min-width:90px" onchange="document.getElementById('video').playbackRate=parseFloat(this.value)">
+      <select id="speedSel" style="width:auto;min-width:90px" onchange="setPlayerSpeed(this.value)">
         <option value="0.5">0.5x</option>
         <option value="1" selected>1.0x</option>
         <option value="1.25">1.25x</option>
@@ -129,12 +129,12 @@
 const qs = new URLSearchParams(location.search);
 const MID = qs.get("mid") || "";
 const TOKEN = qs.get("token") || "";
-let hls = null;
 let parsedStreams = [];
 let selVariant = 0;
 let selAudios = new Set();
 let selSubs = new Set();
 let lastPlayViaProxy = false;
+let _moviWired = false;
 
 function setStatus(msg, cls = "") {
   const el = document.getElementById("statusBar");
@@ -167,49 +167,22 @@ function proxyUrl(target, referer) {
     "&url=" + encodeURIComponent(target);
 }
 
-function _loadInHls(src, label, isProxy, onFatalFallback) {
-  const video = document.getElementById("video");
-  if (hls) { hls.destroy(); hls = null; }
-  if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({
-      enableWorker: true,
-      lowLatencyMode: false,
-      xhrSetup: (xhr) => { xhr.withCredentials = false; }
-    });
-    let fellBack = false;
-    hls.loadSource(src);
-    hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
-      lastPlayViaProxy = isProxy;
-      const sel = document.getElementById("liveQuality");
-      sel.innerHTML = '<option value="-1">Auto</option>';
-      (data.levels || []).forEach((lv, i) => {
-        const q = lv.height ? (lv.height + "p") : ("Level " + (i + 1));
-        const opt = document.createElement("option");
-        opt.value = String(i);
-        opt.textContent = q + (lv.bitrate ? " (" + Math.round(lv.bitrate / 1000) + " kbps)" : "");
-        sel.appendChild(opt);
-      });
-      setStatus("Playing via " + label + ". Tap Download & Upload to Telegram anytime!", "ok");
-      video.play().catch(() => {});
-    });
-    hls.on(Hls.Events.ERROR, (_, err) => {
-      if (err && err.fatal) {
-        if (!fellBack && typeof onFatalFallback === "function") {
-          fellBack = true;
-          onFatalFallback(err);
-        } else {
-          setStatus("Playback error (" + (err.details || err.type) + "). Try setting a Referer.", "err");
-        }
-      }
-    });
-  } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-    video.src = src;
-    video.play().catch(() => {});
-    setStatus("Playing via native HLS (" + label + ").", "ok");
-  } else {
-    setStatus("Your browser does not support HLS playback.", "err");
-  }
+function getPlayer() {
+  return document.getElementById("player");
+}
+
+function wireMoviEvents() {
+  if (_moviWired) return;
+  const p = getPlayer();
+  if (!p) return;
+  _moviWired = true;
+  p.addEventListener("waiting", () => setStatus("Buffering stream in MoviPlayer..."));
+  p.addEventListener("playing", () => setStatus("Playing in MoviPlayer. Tap Download & Upload to Telegram anytime!", "ok"));
+  p.addEventListener("pause", () => {
+    if (!p.ended && p.currentTime > 0) setStatus("Paused at " + _fmtDur(p.currentTime) + " (MoviPlayer resume saved).");
+  });
+  p.addEventListener("ended", () => setStatus("Playback finished.", "ok"));
+  p.addEventListener("error", () => setStatus("MoviPlayer error. Check URL or add Referer.", "err"));
 }
 
 function playStream() {
@@ -217,23 +190,58 @@ function playStream() {
   const ref = normalizeUrl(document.getElementById("refUrl").value);
   if (!raw) return setStatus("Please paste an .m3u8 URL first.", "err");
 
-  if (ref) {
-    setStatus("Loading stream via Server Proxy (with Referer)...");
-    _loadInHls(proxyUrl(raw, ref), "Server Proxy", true, () => {
-      setStatus("Server Proxy failed — retrying Direct in browser...");
-      _loadInHls(raw, "Direct (Browser)", false, null);
-    });
+  const src = ref ? proxyUrl(raw, ref) : raw;
+  lastPlayViaProxy = !!ref;
+  setStatus("Loading stream in MoviPlayer...");
+
+  const attach = () => {
+    wireMoviEvents();
+    const p = getPlayer();
+    p.setAttribute("resumekey", "m3u8_" + raw.slice(0, 180));
+    p.src = src;
+    const pr = p.play();
+    if (pr && typeof pr.catch === "function") pr.catch(() => {});
+  };
+
+  if (window.customElements && customElements.whenDefined) {
+    customElements.whenDefined("movi-player").then(attach);
   } else {
-    setStatus("Loading stream directly in browser...");
-    _loadInHls(raw, "Direct (Browser)", false, () => {
-      setStatus("Direct blocked (CORS/network) — switching to Server Proxy...");
-      _loadInHls(proxyUrl(raw, ref), "Server Proxy", true, null);
-    });
+    attach();
   }
 }
 
-function setLiveLevel(v) {
-  if (hls) hls.currentLevel = parseInt(v, 10);
+function playerPlay() {
+  const p = getPlayer();
+  if (!p) return;
+  if (!p.src) return playStream();
+  const pr = p.play();
+  if (pr && typeof pr.catch === "function") pr.catch(() => {});
+}
+
+function playerPause() {
+  const p = getPlayer();
+  if (p) p.pause();
+}
+
+function playerStop() {
+  const p = getPlayer();
+  if (!p) return;
+  p.pause();
+  p.currentTime = 0;
+  setStatus("Stopped playback.");
+}
+
+function setPlayerSpeed(v) {
+  const p = getPlayer();
+  if (p) p.playbackRate = parseFloat(v) || 1;
+}
+
+function copyM3u8Url() {
+  const raw = normalizeUrl(document.getElementById("m3u8Url").value);
+  if (!raw) return setStatus("Nothing to copy.", "err");
+  navigator.clipboard.writeText(raw)
+    .then(() => setStatus("Stream URL copied to clipboard.", "ok"))
+    .catch(() => setStatus("Could not copy URL.", "err"));
 }
 
 function _parseAttrs(line) {

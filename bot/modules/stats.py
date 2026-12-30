@@ -77,6 +77,14 @@ commands = {
         ],
         r"([\d.]+)",
     ),
+    "cbcrypto": (
+        [
+            "python3",
+            "-c",
+            "import importlib.metadata; print(importlib.metadata.version('cbcrypto'))",
+        ],
+        r"([\d.]+)",
+    ),
     "gapi": (
         [
             "python3",
@@ -212,7 +220,7 @@ async def get_stats(event, key="home"):
 • <b>FFmpeg:</b> v{get_v("ffmpeg", "9.1")}
 • <b>7-Zip:</b> v{get_v("7z", "26.06")}
 • <b>Aiohttp:</b> v{get_v("aiohttp", "3.14.5")}
-• <b>CBGram:</b> v{get_v("cbgram", "0.3.1")}
+• <b>CBGram:</b> v{get_v("cbgram", "3.1.11")} | <b>CBCrypto:</b> v{get_v("cbcrypto", "0.8.4")}
 • <b>Google API:</b> v{get_v("gapi", "2.202.0")}
 • <b>MegaSDK:</b> v{get_v("mega", "10.20.20")}</blockquote>
 """

@@ -418,7 +418,7 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
 
         <section class="stage-wrap">
             <div class="stage" id="stage">
-                <movi-player id="player" controls playsinline preload="auto" crossorigin="anonymous"></movi-player>
+                <movi-player id="player" controls playsinline preload="auto" sw="auto" resume fastseek stablevolume subtitlepicker spinnerdelay="0 0" crossorigin="anonymous"></movi-player>
                 <div class="overlay" id="overlay">
                     <div class="spinner" id="spinner"></div>
                     <b id="overlayTitle">Preparing LMB Stream</b>
@@ -724,7 +724,11 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
                 if (MIME) addChip(MIME);
                 wirePlaylist(info.playlist);
                 buildAppMenu();
-                wireResume();
+                player.addEventListener("loadedmetadata", function () {
+                    hideOverlay();
+                    var dur = player.duration;
+                    if (isFinite(dur) && dur > 0) addChip(fmtClock(dur));
+                });
                 attachSubtitles();
 
                 var posterImg = new Image();
@@ -755,6 +759,7 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
                             });
                         }
                     } catch (_) {}
+                    player.setAttribute("resumekey", "lmb_" + TOKEN);
                     player.src = STREAM;
                     hideOverlay();
                 };

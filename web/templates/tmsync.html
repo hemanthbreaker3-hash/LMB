@@ -349,7 +349,7 @@
     <!-- Player -->
     <div class="card player-box">
       <div class="stage" id="playerStage">
-        <movi-player id="videoEl" controls playsinline preload="metadata" fallback="native" subtitlepicker></movi-player>
+        <movi-player id="videoEl" controls playsinline preload="auto" sw="auto" resume fastseek stablevolume subtitlepicker spinnerdelay="0 0"></movi-player>
         <div id="bufferOverlay" class="buffer-overlay">⏳ Buffering…</div>
         <div id="tapFlashLeft" class="tap-flash left">⏪ -10s</div>
         <div id="tapFlashRight" class="tap-flash right">+10s ⏩</div>
@@ -818,7 +818,7 @@
         try { if (m && typeof m.pause === "function") m.pause(); else videoEl.pause(); } catch (_) {}
         syncAudioEl.pause();
       }
-      setTimeout(updatePlayBtn, 60);
+      updatePlayBtn();
     }
     function toggleMute() {
       userMuted = !userMuted;
