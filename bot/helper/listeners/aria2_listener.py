@@ -23,7 +23,7 @@ async def _on_download_started(api, data):
     gid = data["params"][0]["gid"]
     with suppress(TimeoutError, ClientError, Exception):
         download, options = await api.tellStatus(gid), await api.getOption(gid)
-        if options.get("follow-torrent", "") == "false":
+        if options.get("enable-metalink", "") == "false" or options.get("follow-torrent", "") == "false":
             return
     if is_metadata(download):
         LOGGER.info(f"onDownloadStarted: {gid} METADATA")
@@ -74,7 +74,7 @@ async def _on_download_complete(api, data):
     gid = data["params"][0]["gid"]
     try:
         download, options = await api.tellStatus(gid), await api.getOption(gid)
-        if options.get("follow-torrent", "") == "false":
+        if options.get("enable-metalink", "") == "false" or options.get("follow-torrent", "") == "false":
             return
     except (TimeoutError, ClientError, Exception) as e:
         if "not found" in str(e):
@@ -193,7 +193,7 @@ async def _on_download_error(api, data):
         download, options = await api.tellStatus(gid), await api.getOption(gid)
         error = download.get("errorMessage", "")
         LOGGER.info(f"Download Error: {error}")
-        if options.get("follow-torrent", "") == "false":
+        if options.get("enable-metalink", "") == "false" or options.get("follow-torrent", "") == "false":
             return
     if task := await get_task_by_gid(gid):
         await task.listener.on_download_error(error)

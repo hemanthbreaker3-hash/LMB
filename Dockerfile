@@ -12,17 +12,24 @@ COPY requirements.txt .
 RUN apt-get update -qq && apt-get install -y --reinstall \
     build-essential gcc libc6-dev pkg-config \
     libmagic1 libmagic-dev libffi-dev libssl-dev \
-    aria2 ffmpeg p7zip-full par2 rclone qbittorrent-nox sabnzbdplus \
+    ffmpeg p7zip-full par2 rclone qbittorrent-nox sabnzbdplus \
     cpulimit mediainfo curl procps lsof iproute2 git wget && \
     (apt-cache show p7zip-rar >/dev/null 2>&1 && apt-get install -y p7zip-rar || true) && \
     rm -rf /var/lib/apt/lists/* && \
-    rm -f /usr/local/bin/aria2c && \
+    rm -f /usr/local/bin/aria2c /usr/local/bin/varno /usr/bin/aria2c && \
+    VARNO_ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)" && \
+    case "$VARNO_ARCH" in x86_64|amd64) VARNO_ARCH="amd64" ;; aarch64|arm64) VARNO_ARCH="arm64" ;; esac && \
+    curl -fsSL "https://github.com/DownloaderZone/Varno/releases/latest/download/varno-linux-${VARNO_ARCH}.tar.gz" -o /tmp/varno.tar.gz && \
+    mkdir -p /tmp/varno_extract && tar -xzf /tmp/varno.tar.gz -C /tmp/varno_extract && \
+    install -m 0755 /tmp/varno_extract/varno /usr/local/bin/varno && \
+    ln -sf /usr/local/bin/varno /usr/local/bin/aria2c && \
+    rm -rf /tmp/varno.tar.gz /tmp/varno_extract && \
     for bin in ffmpeg 7z rclone qbittorrent-nox; do \
       if [ -e "/usr/local/bin/$bin" ] && ! "/usr/local/bin/$bin" --version >/dev/null 2>&1 && [ -x "/usr/bin/$bin" ]; then \
         rm -f "/usr/local/bin/$bin"; \
       fi; \
     done && \
-    test -x /usr/bin/aria2c && /usr/bin/aria2c --version >/dev/null && ffmpeg -version >/dev/null && 7z --help >/dev/null && rclone --version >/dev/null && qbittorrent-nox --version >/dev/null && \
+    test -x /usr/local/bin/varno && /usr/local/bin/varno --version >/dev/null && ffmpeg -version >/dev/null && 7z --help >/dev/null && rclone --version >/dev/null && qbittorrent-nox --version >/dev/null && \
     true
 
 ARG CACHE_BUST=1

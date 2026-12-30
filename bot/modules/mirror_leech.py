@@ -666,7 +666,7 @@ class Mirror(TaskListener):
                 cli_extract = "✅ ON (-e)" if self.extract else "OFF"
                 prompt_msg = await send_message(
                     self.message,
-                    f"<b>💎 LMB · Pre-Upload Options (-ht)</b>\n\n"
+                    f"<b>💎 LAMBU · Pre-Upload Options (-ht)</b>\n\n"
                     f"Configure merge, trim and extract before upload.\n"
                     f"Settings apply to all links sharing the same <code>-m</code> folder.\n\n"
                     f"• <b>Merge:</b> {initial_merge}\n"
@@ -1449,7 +1449,7 @@ async def ht_merge_callback(client, query):
             types = ", ".join(t_info.get("extract_types", [])) or "Not set"
             ex_disp = f"✅ ON · {types}"
         return (
-            f"<b>💎 LMB · Pre-Upload Options (-ht)</b>\n\n"
+            f"<b>💎 LAMBU · Pre-Upload Options (-ht)</b>\n\n"
             f"Settings apply to every link that shares the same <code>-m</code> folder.\n\n"
             f"• <b>Merge:</b> {m_disp}\n"
             f"• <b>Trim:</b> {trim_disp}\n"

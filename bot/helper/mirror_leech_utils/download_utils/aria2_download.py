@@ -14,44 +14,44 @@ from ...telegram_helper.message_utils import send_status_message, send_message
 
 
 async def add_aria2_download(listener, dpath, header, ratio, seed_time):
-    if Config.DISABLE_TORRENTS and (
-        listener.link.startswith("magnet:") or listener.link.endswith(".torrent")
-    ):
-        await listener.on_download_error("Torrent and magnet downloads are disabled.")
+    is_torrent_input = (
+        listener.link.startswith("magnet:")
+        or listener.link.endswith(".torrent")
+        or await aiopath.exists(listener.link)
+    )
+    if is_torrent_input:
+        if Config.DISABLE_TORRENTS:
+            await listener.on_download_error("Torrent and magnet downloads are disabled.")
+            return
+        # Varno replaces aria2c for high-speed HTTP/HTTPS/FTP/Metalink and excludes BitTorrent/DHT;
+        # automatically route magnet links and .torrent files to qBittorrent.
+        if await TorrentManager.ensure_qbit():
+            from .qbit_download import add_qb_torrent
+            LOGGER.info("Routing torrent/magnet task to qBittorrent (LAMBU handles HTTP/HTTPS/Metalink).")
+            await add_qb_torrent(listener, dpath, ratio, seed_time)
+            return
+        await listener.on_download_error(
+            "Torrent/magnet downloads require qBittorrent (LAMBU Engine handles HTTP/HTTPS/Metalink), "
+            "but qBittorrent is not running."
+        )
         return
+
     a2c_opt = {"dir": dpath}
     if listener.name:
         a2c_opt["out"] = listener.name
     if header:
         a2c_opt["header"] = header
-    if ratio:
-        a2c_opt["seed-ratio"] = ratio
-    if seed_time:
-        a2c_opt["seed-time"] = seed_time
-    if TORRENT_TIMEOUT := Config.TORRENT_TIMEOUT:
-        a2c_opt["bt-stop-timeout"] = f"{TORRENT_TIMEOUT}"
 
     add_to_queue, event = await check_running_tasks(listener)
     if add_to_queue:
-        if listener.link.startswith("magnet:"):
-            a2c_opt["pause-metadata"] = "true"
-        else:
-            a2c_opt["pause"] = "true"
+        a2c_opt["pause"] = "true"
 
     try:
-        if await aiopath.exists(listener.link):
-            async with aiopen(listener.link, "rb") as tf:
-                torrent = await tf.read()
-            encoded = b64encode(torrent).decode()
-            params = [encoded, [], a2c_opt]
-            gid = await TorrentManager.aria2.jsonrpc("addTorrent", params)
-            """gid = await TorrentManager.aria2.add_torrent(path=listener.link, options=a2c_opt)"""
-        else:
-            gid = await TorrentManager.aria2.addUri(
-                uris=[listener.link], options=a2c_opt
-            )
+        gid = await TorrentManager.aria2.addUri(
+            uris=[listener.link], options=a2c_opt
+        )
     except (TimeoutError, ClientError, Exception) as e:
-        LOGGER.info(f"Aria2c Download Error: {e}")
+        LOGGER.info(f"LAMBU Download Error: {e}")
         await listener.on_download_error(f"{e}")
         return
     download = await TorrentManager.aria2.tellStatus(gid)

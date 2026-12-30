@@ -47,15 +47,16 @@ def _qbit_password():
 
 
 async def _connect_aria2(retries=30, delay=1):
-    """Wait for the local aria2 RPC daemon instead of failing on its startup race."""
+    """Wait for the local Varno (aria2-compatible) RPC daemon instead of failing on startup race."""
+    from os import environ
     from aioaria2.exceptions import Aria2rpcException
 
+    rpc_token = environ.get("VARNO_RPC_SECRET") or environ.get("ARIA2_RPC_SECRET") or "lambu_rpc"
     last_error = None
     for attempt in range(retries):
         try:
-            # Use IPv4 explicitly; localhost may resolve to ::1 while aria2
-            # is bound only to 127.0.0.1 on some VPS configurations.
-            return await Aria2WebsocketClient.new("http://127.0.0.1:6800/jsonrpc")
+            # Use IPv4 explicitly; Varno binds to 127.0.0.1:6800 and authenticates via token:<secret>.
+            return await Aria2WebsocketClient.new("http://127.0.0.1:6800/jsonrpc", token=rpc_token)
         except (Aria2rpcException, ClientError, OSError, TimeoutError) as exc:
             last_error = exc
             if attempt + 1 < retries:
@@ -92,7 +93,7 @@ class TorrentManager:
             return
         try:
             cls.aria2 = await _connect_aria2()
-            LOGGER.info("Aria2 initialized successfully.")
+            LOGGER.info("LAMBU RPC initialized successfully.")
 
             if Config.DISABLE_TORRENTS:
                 LOGGER.info("Torrents are disabled.")
@@ -213,8 +214,27 @@ class TorrentManager:
             pause_tasks.append(cls.qbittorrent.torrents.stop("all"))
         await gather(*pause_tasks)
 
+    _VARNO_UNSUPPORTED_OPTIONS = frozenset({
+        "bt-detach-seed-only",
+        "bt-load-saved-metadata",
+        "bt-max-peers",
+        "bt-remove-unselected-file",
+        "bt-stop-timeout",
+        "bt-tracker",
+        "enable-dht",
+        "enable-dht6",
+        "follow-metalink",
+        "follow-torrent",
+        "pause-metadata",
+        "seed-ratio",
+        "seed-time",
+    })
+
     @classmethod
     async def change_aria2_option(cls, key, value):
+        if key in cls._VARNO_UNSUPPORTED_OPTIONS:
+            LOGGER.debug(f"Skipping legacy BitTorrent option '{key}' (not supported by LAMBU Engine)")
+            return
         downloads = []
         results = await gather(cls.aria2.tellActive(), cls.aria2.tellWaiting(0, 1000))
         for res in results:
@@ -230,8 +250,11 @@ class TorrentManager:
             except Exception as e:
                 LOGGER.error(e)
         if key not in ["checksum", "index-out", "out", "pause", "select-file"]:
-            await cls.aria2.changeGlobalOption({key: value})
-            aria2_options[key] = value
+            try:
+                await cls.aria2.changeGlobalOption({key: value})
+                aria2_options[key] = value
+            except Exception as e:
+                LOGGER.warning(f"LAMBU changeGlobalOption({key}) ignored: {e}")
 
 
 def aria2_name(download_info):

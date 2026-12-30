@@ -344,7 +344,7 @@ class TgClient:
         except Exception:
             _cb_ver, _cc_ver, _cb_backend = "unknown", "unknown", "unavailable"
         LOGGER.info(
-            "LMB cbgram v%s + cbcrypto v%s ready "
+            "LAMBU cbgram v%s + cbcrypto v%s ready "
             "(rust_core=%s pipeline=%s backend=%s, uvloop=%s, max_concurrent=%s, workers=%s)",
             _cb_ver,
             _cc_ver,
@@ -419,7 +419,7 @@ class TgClient:
         await sleep(delay)
         try:
             hbot = cls.cbtgClient(
-                f"LMB-HBot{no}",
+                f"LAMBU-HBot{no}",
                 bot_token=b_token,
                 no_updates=True,
                 proxy=proxy,
@@ -443,7 +443,7 @@ class TgClient:
     async def start_hclient(cls, no, b_token, proxy=None):
         try:
             hbot = cls.cbtgClient(
-                f"LMB-HBot{no}",
+                f"LAMBU-HBot{no}",
                 bot_token=b_token,
                 no_updates=True,
                 proxy=proxy,
@@ -494,7 +494,7 @@ class TgClient:
         await sleep(delay)
         try:
             sbot = cls.cbtgClient(
-                f"LMB-SBot{no}",
+                f"LAMBU-SBot{no}",
                 bot_token=b_token,
                 no_updates=True,
                 proxy=proxy,
@@ -512,7 +512,7 @@ class TgClient:
     async def start_sclient(cls, no, b_token, proxy=None):
         try:
             sbot = cls.cbtgClient(
-                f"LMB-SBot{no}",
+                f"LAMBU-SBot{no}",
                 bot_token=b_token,
                 no_updates=True,
                 proxy=proxy,
@@ -550,7 +550,7 @@ class TgClient:
         await sleep(delay)
         try:
             huser = cls.cbtgClient(
-                f"LMB-HUser{no}",
+                f"LAMBU-HUser{no}",
                 session_string=session_string,
                 sleep_threshold=60,
                 no_updates=True,
@@ -578,7 +578,7 @@ class TgClient:
     async def start_huser(cls, no, session_string, proxy=None):
         try:
             huser = cls.cbtgClient(
-                f"LMB-HUser{no}",
+                f"LAMBU-HUser{no}",
                 session_string=session_string,
                 sleep_threshold=60,
                 no_updates=True,
@@ -634,7 +634,7 @@ class TgClient:
         cls.ID = Config.BOT_TOKEN.split(":", 1)[0]
         cls.PARTITION = db_partition_id(cls.ID)
         cls.bot = cls.cbtgClient(
-            f"LMB-Bot{cls.ID}",
+            f"LAMBU-Bot{cls.ID}",
             bot_token=Config.BOT_TOKEN,
             workdir=str(SESSION_STORAGE_DIR),
             no_updates=False,
@@ -658,7 +658,7 @@ class TgClient:
             await sync_bot_premium_emojis(cls.bot)
         except Exception as exc:
             LOGGER.debug("Premium emoji sync skipped: %s", exc)
-        LOGGER.info(f"LMB Bot : [@{cls.BNAME}] Started!")
+        LOGGER.info(f"LAMBU Bot : [@{cls.BNAME}] Started!")
 
     @classmethod
     def _sync_split_size_with_premium(cls):
@@ -683,7 +683,7 @@ class TgClient:
         await sleep(delay)
         try:
             cls.user = cls.cbtgClient(
-                "LMB-User",
+                "LAMBU-User",
                 session_string=Config.USER_SESSION_STRING.strip(),
                 sleep_threshold=60,
                 no_updates=True,
@@ -704,7 +704,7 @@ class TgClient:
             cls._sync_split_size_with_premium()
             uname = me.username or me.first_name
             LOGGER.info(
-                "LMB User : [%s] Started! Premium=%s upload_limit=%s bytes",
+                "LAMBU User : [%s] Started! Premium=%s upload_limit=%s bytes",
                 uname, cls.IS_PREMIUM_USER, cls.MAX_SPLIT_SIZE,
             )
             bot_loop.create_task(cls.warm_peer_cache(cls.user))
@@ -724,7 +724,7 @@ class TgClient:
         session_str = str(getattr(Config, "USER_SESSION_STRING", "") or "").strip()
         if session_str:
             LOGGER.info("Generating client from USER_SESSION_STRING")
-            for _sf in SESSION_STORAGE_DIR.glob("LMB-User.session*"):
+            for _sf in SESSION_STORAGE_DIR.glob("LAMBU-User.session*"):
                 with suppress(OSError):
                     _sf.unlink()
             try:
@@ -734,7 +734,7 @@ class TgClient:
                             await cls.user._close_fast_upload_sessions()
                         await cls.user.stop()
                 cls.user = cls.cbtgClient(
-                    "LMB-User",
+                    "LAMBU-User",
                     session_string=session_str,
                     sleep_threshold=60,
                     no_updates=True,
@@ -760,7 +760,7 @@ class TgClient:
                 cls._sync_split_size_with_premium()
                 uname = me.username or me.first_name
                 LOGGER.info(
-                    "LMB User : [%s] Started! Premium=%s upload_limit=%s bytes",
+                    "LAMBU User : [%s] Started! Premium=%s upload_limit=%s bytes",
                     uname, cls.IS_PREMIUM_USER, cls.MAX_SPLIT_SIZE,
                 )
                 bot_loop.create_task(cls.warm_peer_cache(cls.user))
@@ -835,7 +835,7 @@ class TgClient:
                         await existing._close_fast_upload_sessions()
                     await existing.stop()
                 cls.personal_users.pop(user_id, None)
-            name = f"LMB-PUser-{user_id}"
+            name = f"LAMBU-PUser-{user_id}"
             client = cls.cbtgClient(
                 name,
                 session_string=session_clean,
@@ -919,7 +919,7 @@ class TgClient:
                         await cli.stop()
                 try:
                     cli = cls.cbtgClient(
-                        f"LMB-UserBot-{user_id}-{fingerprint[:12]}",
+                        f"LAMBU-UserBot-{user_id}-{fingerprint[:12]}",
                         bot_token=token,
                         no_updates=True,
                     )

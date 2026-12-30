@@ -75,18 +75,35 @@ async def update_aria2_options():
         LOGGER.warning("Aria2 is not initialized. Skipping aria2 options update.")
         return
     speed_opts = {
-        "split": "32",
-        "min-split-size": "1M",
+        "split": "16",
+        "min-split-size": "4M",
         "piece-length": "1M",
-        "max-file-not-found": "0",
-        "stream-piece-selector": "geom",
         "file-allocation": "none",
         "continue": "true",
+        "disk-cache": "64M",
     }
     if not aria2_options:
         op = await TorrentManager.aria2.getGlobalOption()
         aria2_options.update(op)
-    aria2_options.pop("max-connection-per-server", None)
+    # Strip legacy BitTorrent / C++ aria2-only keys unsupported by Varno Rust RPC
+    for _drop in list(aria2_options.keys()):
+        if _drop.startswith(("bt-", "seed-", "peer-", "dht-")) or _drop in (
+            "max-connection-per-server",
+            "follow-torrent",
+            "max-file-not-found",
+            "stream-piece-selector",
+            "optimize-concurrent-downloads",
+            "rpc-max-request-size",
+            "rpc-listen-all",
+            "force-save",
+            "content-disposition-default-utf8",
+            "reuse-uri",
+            "socket-recv-buffer-size",
+            "max-upload-limit",
+            "save-session-interval",
+            "check-certificate",
+        ):
+            aria2_options.pop(_drop, None)
     if str(aria2_options.get("min-split-size", "")).upper().endswith("K"):
         aria2_options["min-split-size"] = "1M"
     aria2_options.update(speed_opts)
@@ -543,7 +560,7 @@ async def load_configurations():
     from .cpu import service_cores
 
     import shutil
-    aria2_bin = shutil.which(BinConfig.ARIA2_NAME) or ("/usr/bin/aria2c" if await aiopath.exists("/usr/bin/aria2c") else BinConfig.ARIA2_NAME)
+    aria2_bin = shutil.which("varno") or shutil.which(BinConfig.ARIA2_NAME) or ("/usr/local/bin/varno" if await aiopath.exists("/usr/local/bin/varno") else "varno")
     sab_bin = shutil.which(BinConfig.SABNZBD_NAME) or ("/usr/bin/sabnzbdplus" if await aiopath.exists("/usr/bin/sabnzbdplus") else BinConfig.SABNZBD_NAME)
     cmd = f'chmod 600 .netrc && cp .netrc /root/.netrc && chmod +x setpkgs.sh && ./setpkgs.sh {aria2_bin} "{service_cores()}" {Config.CPU_LIMIT}'
     if not Config.DISABLE_NZB:

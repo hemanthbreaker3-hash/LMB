@@ -57,7 +57,7 @@ async def _build_start_buttons():
     updates_url = getenv("START_UPDATE_URL", "").strip()
     updates_label = getenv("START_UPDATE_BUTTON", lang.START_BUTTON2).strip() or lang.START_BUTTON2
     dev_url = getenv("START_DEV_URL", "").strip()
-    dev_label = getenv("START_DEV_BUTTON", "LMB").strip() or "LMB"
+    dev_label = getenv("START_DEV_BUTTON", "LAMBU").strip() or "LAMBU"
 
     if repo_url:
         buttons.url_button(repo_label, repo_url, "header")
@@ -249,7 +249,7 @@ async def start(_, message):
             f"<b>🚀 𝐐𝐔𝐈𝐂𝐊 𝐒𝐓𝐀𝐑𝐓</b>\n"
             f"• Commands & guide: /{help_cmd}\n"
             f"• Select an authorized chat below to begin.\n\n"
-            f"<i>Powered by LMB &amp; cbgram MTProto (cbcrypto Rust Engine).</i>"
+            f"<i>Powered by LAMBU &amp; cbgram MTProto (cbcrypto Rust Engine).</i>"
         )
         await send_message(message, start_string, reply_markup, photo="IMAGES")
     elif Config.BOT_PM:
@@ -271,13 +271,13 @@ async def start(_, message):
         )
     else:
         start_string = (
-            f"<b>✨ Welcome to LMB, {escape(user_name)}!</b>\n"
+            f"<b>✨ Welcome to LAMBU, {escape(user_name)}!</b>\n"
             f"<blockquote>⚡ Mirror and leech files, torrents, and links to Telegram or cloud storage.\n"
             f"🔒 <b>Private chat access is currently restricted</b> on this instance.</blockquote>\n"
             f"<b>🌐 How to Continue</b>\n"
             f"• Join an authorized chat below and start your task there.\n"
             f"• Send /{help_cmd} for command details.\n\n"
-            f"<i>Powered by LMB.</i>"
+            f"<i>Powered by LAMBU.</i>"
         )
         await send_message(
             message,

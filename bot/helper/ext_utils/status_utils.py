@@ -52,7 +52,7 @@ class EngineStatus:
     def __init__(self):
         ver = bot_cache.get("eng_versions", {})
         get_v = lambda k, d: ver.get(k) if ver.get(k) and ver.get(k) != "N/A" else d
-        self.STATUS_ARIA2 = f"Aria2 v{get_v('aria2', '1.37.0')}"
+        self.STATUS_ARIA2 = f"LAMBU v{get_v('aria2', '3.2.0')}"
         self.STATUS_AIOHTTP = f"AioHttp v{get_v('aiohttp', '3.14.5')}"
         self.STATUS_GDAPI = f"Google-API v{get_v('gapi', '2.202.0')}"
         self.STATUS_QBIT = f"qBit v{get_v('qBittorrent', '5.3.1')}"
@@ -440,7 +440,7 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
         else:
             msg = f"<b>💤 No Active <i>{escape(str(status))}</i> Tasks!</b>\n"
 
-    msg += f"\n<b>━━━━━━━━━━━━━━━━━━</b>\n<b>📊 LMB Status · 📦 Active: {tasks_no}</b>"
+    msg += f"\n<b>━━━━━━━━━━━━━━━━━━</b>\n<b>📊 LAMBU Status · 📦 Active: {tasks_no}</b>"
     buttons = ButtonMaker()
     page_tasks = tasks[start_position : STATUS_LIMIT + start_position]
     for idx, tk in enumerate(page_tasks, start=1):

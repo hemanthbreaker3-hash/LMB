@@ -2073,7 +2073,7 @@ async def send_user_settings(_, message):
                 "<b>Examples:</b>\n"
                 "• <code>/us -s AS_DOC=true</code>\n"
                 "• <code>/us -s DEFAULT_UPLOAD=gd</code>\n"
-                "• <code>/us -s LEECH_PREFIX=[LMB] EQUAL_SPLITS=false</code>\n"
+                "• <code>/us -s LEECH_PREFIX=[LAMBU] EQUAL_SPLITS=false</code>\n"
                 "• <code>/us -s THUMBNAIL_MODE=auto</code>",
             )
             return

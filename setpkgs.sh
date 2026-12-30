@@ -1,22 +1,34 @@
 #!/bin/bash
 export PATH="/usr/bin:/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/sbin:${PATH:-}"
 
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:${PATH:-}"
+export VARNO_RPC_SECRET="${VARNO_RPC_SECRET:-${ARIA2_RPC_SECRET:-lambu_rpc}}"
+
 ARIA2C=""
-for _cand in /usr/bin/aria2c /usr/local/bin/aria2c "$(command -v "$1" 2>/dev/null || true)"; do
+for _cand in /usr/local/bin/varno "$HOME/.local/bin/varno" /usr/bin/varno "$(command -v "$1" 2>/dev/null || true)" "$(command -v varno 2>/dev/null || true)"; do
     if [ -n "$_cand" ] && [ -x "$_cand" ] && "$_cand" --version >/dev/null 2>&1; then
         ARIA2C="$_cand"
         break
     fi
 done
-if [ -z "$ARIA2C" ] && [ "$(id -u)" -eq 0 ] && command -v apt-get >/dev/null 2>&1; then
-    echo "setpkgs: aria2c missing or not executable; installing aria2..." >&2
-    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall --no-install-recommends aria2 >&2 || true
-    [ -x /usr/bin/aria2c ] && ARIA2C=/usr/bin/aria2c
+if [ -z "$ARIA2C" ] && command -v curl >/dev/null 2>&1; then
+    echo "setpkgs: installing latest LAMBU download engine from GitHub Releases..." >&2
+    _varch="$(uname -m)"
+    case "$_varch" in x86_64|amd64) _varch="amd64" ;; aarch64|arm64) _varch="arm64" ;; *) _varch="" ;; esac
+    if [ -n "$_varch" ]; then
+        _vdir="/usr/local/bin"
+        [ -w "$_vdir" ] || _vdir="$HOME/.local/bin"
+        mkdir -p "$_vdir" /tmp/varno_dl
+        if curl -fsSL "https://github.com/DownloaderZone/Varno/releases/latest/download/varno-linux-${_varch}.tar.gz" -o /tmp/varno_dl/varno.tar.gz &&            tar -xzf /tmp/varno_dl/varno.tar.gz -C /tmp/varno_dl && [ -f /tmp/varno_dl/varno ]; then
+            install -m 0755 /tmp/varno_dl/varno "$_vdir/varno"
+            ln -sf "$_vdir/varno" "$_vdir/aria2c" 2>/dev/null || true
+            ARIA2C="$_vdir/varno"
+        fi
+        rm -rf /tmp/varno_dl
+    fi
 fi
 if [ -z "$ARIA2C" ]; then
-    echo "setpkgs: ERROR: no working aria2c found (PATH=$PATH)" >&2
-    ls -la /usr/bin/aria2* /usr/local/bin/aria2* >&2 2>/dev/null || true
-    find / -maxdepth 4 -name 'aria2c' 2>/dev/null >&2 || true
+    echo "setpkgs: ERROR: no working LAMBU download binary found (PATH=$PATH)" >&2
     exit 1
 fi
 SERVICE_CORES=${2:-}
@@ -44,54 +56,32 @@ else
     SAB_CMD="cpulimit -l $CPU_LIMIT -- $SABNZBDPLUS"
 fi
 
-tracker_list=$(curl -fsSL --max-time 10 https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_all.txt 2>/dev/null | awk '$0' | tr '\n\n' ',' || true)
+# Launch Varno (DownloaderZone Rust segmented downloader) with verified RPC & high-speed flags
 $ARIA2_CMD \
+    --no-conf \
     --daemon=true \
-    --rpc-listen-all=true \
     --enable-rpc=true \
-    --rpc-max-request-size=1024M \
+    --rpc-listen-port=6800 \
     --max-concurrent-downloads=16 \
     --max-connection-per-server=16 \
     --split=16 \
-    --min-split-size=8M \
-    --optimize-concurrent-downloads=true \
+    --min-split-size=4M \
+    --piece-length=1M \
     --max-overall-download-limit=0 \
     --max-download-limit=0 \
     --continue=true \
     --auto-file-renaming=true \
     --allow-overwrite=true \
-    --force-save=false \
-    --content-disposition-default-utf8=true \
-    --user-agent="Wget/1.12" \
     --http-accept-gzip=true \
     --max-tries=30 \
-    --max-file-not-found=0 \
-    --check-certificate=false \
-    --bt-enable-lpd=true \
-    --bt-detach-seed-only=true \
-    --bt-remove-unselected-file=true \
-    --bt-max-peers=0 \
-    --bt-max-open-files=1000 \
-    --bt-request-peer-speed-limit=1M \
-    --seed-ratio=0 \
-    --peer-id-prefix="-qB5220-" \
-    --peer-agent="qBittorrent/5.2.2" \
-    --follow-torrent=mem \
-    --reuse-uri=true \
-    --socket-recv-buffer-size=16M \
-    --disable-ipv6=false \
+    --retry-wait=3 \
     --connect-timeout=30 \
     --timeout=60 \
-    --retry-wait=5 \
-    --file-allocation=falloc \
-    --disk-cache=256M \
-    --check-integrity=true \
-    --max-upload-limit=1K \
+    --disable-ipv6=false \
+    --file-allocation=none \
+    --disk-cache=64M \
     --quiet=true \
-    --summary-interval=0 \
-    --save-session= \
-    --save-session-interval=0 \
-    --bt-tracker="[$tracker_list]"
+    --summary-interval=0
 
 # aria2 1.37.0 does not support --retry-on-http-error. Do not let an
 # unsupported option silently leave the bot without its RPC daemon.
@@ -110,14 +100,14 @@ for _ in $(seq 1 30); do
 done
 
 if [ "$ARIA2_READY" -ne 1 ]; then
-    echo "setpkgs: ERROR: aria2 RPC did not start on 127.0.0.1:6800" >&2
-    pgrep -a -f '[a]ria2c' >&2 || true
+    echo "setpkgs: ERROR: LAMBU RPC did not start on 127.0.0.1:6800" >&2
+    pgrep -a -f '[v]arno' >&2 || true
     if command -v ss >/dev/null 2>&1; then
         ss -ltnp 2>/dev/null | grep ':6800' >&2 || true
     fi
     exit 1
 fi
-echo "setpkgs: aria2 RPC is listening on 127.0.0.1:6800" >&2
+echo "setpkgs: LAMBU RPC is listening on 127.0.0.1:6800" >&2
 
 if command -v "$ARIA2C" >/dev/null 2>&1; then
     echo "setpkgs: $("$ARIA2C" --version 2>/dev/null | head -n 1) (latest upstream stable: 1.37.0)" >&2

@@ -824,8 +824,8 @@ async def api_hls_probe_vps(request: Request):
         if rp.scheme and rp.netloc:
             hdrs["Origin"] = f"{rp.scheme}://{rp.netloc}"
     try:
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=False)) as sess:
-            async with sess.get(url, headers=hdrs, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+        async with ClientSession(connector=TCPConnector(ssl=False)) as sess:
+            async with sess.get(url, headers=hdrs, allow_redirects=True, timeout=ClientTimeout(total=5)) as resp:
                 if resp.status != 200:
                     return JSONResponse({"ok": False, "reason": f"http_{resp.status}"})
                 head = await resp.content.read(16384)

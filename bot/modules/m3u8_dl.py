@@ -427,7 +427,7 @@ def _format_m3u8_card(session_obj: dict) -> str:
         sub_names = "None selected"
 
     lines = [
-        "<b>🎬 M3U8 Player &amp; Fast Downloader</b>",
+        "<b>🎬 LAMBU M3U8 Player &amp; Fast Downloader</b>",
         f"<b>📄 Title:</b> <code>{_hesc(st.get('title') or 'M3U8 Stream')}</code>",
     ]
     if len(streams) > 1:
@@ -886,7 +886,7 @@ async def m3u8_leech(client, message):
             buttons.url_button("▶️ Open M3U8 Player & Downloader", web_url)
         buttons.data_button("✖ Cancel", f"m3u8cb cancel {mid}")
         text = (
-            "<b>🎬 M3U8 Online Player &amp; Fast Downloader</b>\n\n"
+            "<b>🎬 LAMBU M3U8 Online Player &amp; Fast Downloader</b>\n\n"
             "• <b>Direct:</b> <code>/m3u8 https://example.com/master.m3u8</code>\n"
             "• <b>With Referer:</b> <code>/m3u8 https://.../index.m3u8 -ref https://site.com/</code>\n"
             "• <b>Auto Best MP4:</b> <code>/m3u8 https://.../master.m3u8 -best -mp4 -c 16</code>\n"

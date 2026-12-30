@@ -317,5 +317,5 @@ try:
 except Exception:
     pass
 
-LOGGER.info("LMB Client(s) & Services Started !")
+LOGGER.info("LAMBU Client(s) & Services Started !")
 bot_loop.run_forever()
