@@ -602,3 +602,229 @@ async def remove_non_included_files(fpath, ie):
             if f.strip().lower().endswith(exts):
                 continue
             await remove(ospath.join(root, f))
+
+
+async def sweep_orphan_storage(min_age_seconds=120, thumb_max_age=1800, tmp_max_age=1800):
+    """Safely erase orphaned download folders, stale auto thumbnails, and temp dirs.
+
+    Never touches any directory belonging to an active task in task_dict,
+    and never touches permanent user thumbnails (thumbnails/<uid>.jpg).
+    """
+    import time as _time
+    from ... import task_dict, task_dict_lock
+
+    now = _time.time()
+    removed_dl = 0
+    removed_thumbs = 0
+    removed_tmp = 0
+
+    # Snapshot active task IDs and directories safely under lock
+    active_ids = set()
+    active_paths = set()
+    try:
+        async with task_dict_lock:
+            for mid, task in task_dict.items():
+                active_ids.add(str(mid))
+                listener = getattr(task, "listener", None) or getattr(task, "_listener", None)
+                if listener is not None:
+                    for attr in ("dir", "up_dir"):
+                        p = getattr(listener, attr, None)
+                        if p:
+                            active_paths.add(ospath.abspath(str(p)))
+    except Exception:
+        return
+
+    # 1. Sweep orphaned entries inside DOWNLOAD_DIR
+    try:
+        if await aiopath.isdir(DOWNLOAD_DIR):
+            dl_root_abs = ospath.abspath(DOWNLOAD_DIR)
+            for entry in await listdir(DOWNLOAD_DIR):
+                if entry in active_ids:
+                    continue
+                full_p = ospath.abspath(ospath.join(dl_root_abs, entry))
+                # Never touch any path that is or contains an active task dir
+                if any(
+                    ap == full_p or ap.startswith(full_p + ospath.sep) or full_p.startswith(ap + ospath.sep)
+                    for ap in active_paths
+                ):
+                    continue
+                try:
+                    mtime = ospath.getmtime(full_p)
+                except OSError:
+                    continue
+                if (now - mtime) < min_age_seconds:
+                    continue
+                try:
+                    if await aiopath.isdir(full_p):
+                        await aiormtree(full_p, ignore_errors=True)
+                    else:
+                        await remove(full_p)
+                    removed_dl += 1
+                except Exception:
+                    pass
+    except Exception as e:
+        LOGGER.debug(f"VPS janitor DOWNLOAD_DIR sweep error: {e}")
+
+    # 2. Sweep stale auto-generated thumbnail folders (thumbnails/auto_*) only
+    try:
+        if await aiopath.isdir("thumbnails"):
+            for entry in await listdir("thumbnails"):
+                if not entry.startswith("auto_"):
+                    continue
+                full_p = ospath.join("thumbnails", entry)
+                try:
+                    mtime = ospath.getmtime(full_p)
+                except OSError:
+                    continue
+                if (now - mtime) < thumb_max_age:
+                    continue
+                try:
+                    if await aiopath.isdir(full_p):
+                        await aiormtree(full_p, ignore_errors=True)
+                    else:
+                        await remove(full_p)
+                    removed_thumbs += 1
+                except Exception:
+                    pass
+            if removed_thumbs:
+                try:
+                    from . import tmdb_utils
+                    stale_keys = [
+                        k for k, v in list(tmdb_utils._thumb_file_cache.items())
+                        if not ospath.isfile(v)
+                    ]
+                    for k in stale_keys:
+                        tmdb_utils._thumb_file_cache.pop(k, None)
+                except Exception:
+                    pass
+    except Exception as e:
+        LOGGER.debug(f"VPS janitor thumbnails sweep error: {e}")
+
+    # 3. Sweep stale bot temp dirs in /tmp
+    try:
+        if await aiopath.isdir("/tmp"):
+            tmp_prefixes = ("lmb_mi_", "lmb_hash_", "tmv_torrents_", ".mega_account_")
+            for entry in await listdir("/tmp"):
+                if not entry.startswith(tmp_prefixes):
+                    continue
+                full_p = ospath.join("/tmp", entry)
+                try:
+                    mtime = ospath.getmtime(full_p)
+                except OSError:
+                    continue
+                if (now - mtime) < tmp_max_age:
+                    continue
+                try:
+                    if await aiopath.isdir(full_p):
+                        await aiormtree(full_p, ignore_errors=True)
+                    else:
+                        await remove(full_p)
+                    removed_tmp += 1
+                except Exception:
+                    pass
+    except Exception as e:
+        LOGGER.debug(f"VPS janitor /tmp sweep error: {e}")
+
+    if removed_dl or removed_thumbs or removed_tmp:
+        LOGGER.info(
+            "VPS Janitor cleaned %d orphan download(s), %d auto-thumb folder(s), %d temp dir(s).",
+            removed_dl, removed_thumbs, removed_tmp,
+        )
+
+    # 4. When idle, release freed Python/glibc heap pages back to the OS
+    if not active_ids:
+        try:
+            from .mem_guard import release_os_memory
+            release_os_memory()
+        except Exception:
+            pass
+
+
+
+
+def _is_safe_cleanup_path(target_path):
+    """Ensure automated MongoDB cleanup only ever deletes inside DOWNLOAD_DIR, auto thumbs, or bot /tmp dirs."""
+    if not target_path:
+        return False
+    abs_p = ospath.abspath(str(target_path))
+    if abs_p in ("/", ospath.abspath(".")):
+        return False
+    dl_root = ospath.abspath(DOWNLOAD_DIR)
+    if abs_p.startswith(dl_root + ospath.sep):
+        return True
+    thumb_root = ospath.abspath("thumbnails")
+    if abs_p.startswith(thumb_root + ospath.sep) and ospath.basename(abs_p).startswith("auto_"):
+        return True
+    if abs_p.startswith("/tmp/"):
+        base = ospath.basename(abs_p)
+        if base.startswith(("lmb_mi_", "lmb_hash_", "tmv_torrents_", ".mega_account_")):
+            return True
+    return False
+
+
+async def reconcile_mongodb_cleanup(startup=False):
+    """Check MongoDB cleanup journal and erase any forgotten, pending, or post-restart paths."""
+    from ...core.config_manager import Config
+    if not getattr(Config, "DATABASE_URL", ""):
+        return 0
+    from .db_handler import database
+    from ... import task_dict, task_dict_lock
+
+    rows = await database.get_cleanup_paths()
+    if not rows:
+        return 0
+
+    active_mids = set()
+    if not startup:
+        try:
+            async with task_dict_lock:
+                active_mids = {str(mid) for mid in task_dict.keys()}
+        except Exception:
+            return 0
+
+    cleaned = 0
+    for row in rows:
+        raw_path = row.get("path") or row.get("_id")
+        if not raw_path:
+            continue
+        mid = str(row.get("mid") or "")
+        status = str(row.get("status") or "active")
+
+        # On live periodic run, skip active tasks that are still running in task_dict
+        if not startup and status != "pending" and mid and mid in active_mids:
+            continue
+
+        if not _is_safe_cleanup_path(raw_path):
+            await database.unregister_cleanup_path(raw_path)
+            continue
+
+        try:
+            if await aiopath.exists(raw_path):
+                if await aiopath.isdir(raw_path):
+                    await aiormtree(raw_path, ignore_errors=True)
+                else:
+                    await remove(raw_path)
+                cleaned += 1
+            if not await aiopath.exists(raw_path):
+                await database.unregister_cleanup_path(raw_path)
+        except Exception as e:
+            LOGGER.debug(f"MongoDB cleanup retry deferred for {raw_path}: {e}")
+
+    if cleaned:
+        LOGGER.info(
+            "MongoDB Cleanup Reconciler (%s) erased %d persisted leftover path(s).",
+            "startup" if startup else "janitor",
+            cleaned,
+        )
+    return cleaned
+
+
+async def vps_janitor_loop(interval_seconds=600):
+    """Lightweight periodic janitor to keep VPS disk and RAM clean without overhead."""
+    while True:
+        try:
+            await sleep(interval_seconds)
+            await reconcile_mongodb_cleanup(startup=False)
+            await sweep_orphan_storage()
+        except Exception as e:
+            LOGGER.debug(f"VPS janitor loop error: {e}")

@@ -866,9 +866,12 @@ class TelegramUploader:
             self._corrupted += 1
             return None
         finally:
-            path_to_clean = up_path or f_path
-            if not self._listener.is_cancelled and await aiopath.exists(path_to_clean):
-                await remove(path_to_clean)
+            for _p in {up_path, f_path}:
+                if _p and await aiopath.isfile(_p):
+                    try:
+                        await remove(_p)
+                    except Exception:
+                        pass
 
     async def upload(self):
         await self._user_settings()

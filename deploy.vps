@@ -30,6 +30,7 @@ Usage:
   ./deploy.vps --restart               Restart bot instance (lmb + tunnel + nzbhydra2)
   ./deploy.vps --stop                  Stop bot instance cleanly
   ./deploy.vps --remove [--purge]      Remove containers/network/tunnel volume (--purge deletes instance files)
+  ./deploy.vps --clean                 Prune dangling Docker images, build cache (>2GB), and stale temp files
   ./deploy.vps --help                  Show this help
 
 Examples (Same Folder):
@@ -87,6 +88,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --remove|--rm|--delete)
       ACTION="remove"
+      shift
+      ;;
+    --clean)
+      ACTION="clean"
       shift
       ;;
     --purge)
@@ -343,6 +348,14 @@ if [[ "$ACTION" == "list" ]]; then
 fi
 
 build_compose_cmd
+
+if [[ "$ACTION" == "clean" ]]; then
+  info "Pruning dangling Docker images and stale build cache (keeping up to 2GB cache for fast rebuilds)..."
+  "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
+  "${DOCKER[@]}" builder prune --keep-storage=2GB -f >/dev/null 2>&1 || true
+  info "VPS Docker cleanup complete."
+  exit 0
+fi
 
 if [[ "$ACTION" == "logs" ]]; then
   info "Streaming logs for instance '${DISPLAY_INSTANCE}' (project=${COMPOSE_PROJECT_NAME})..."
@@ -801,6 +814,9 @@ from bot.core.config_manager import Config
 print("[VERIFY] BotCommands.all_names:", hasattr(BotCommands, "all_names"), "| CMD_SUFFIX:", repr(Config.CMD_SUFFIX))
 PYEOF
     "${COMPOSE[@]}" ps
+    # Keep VPS disk lean automatically after successful deploy (remove untagged old images & trim >2GB build cache)
+    "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
+    "${DOCKER[@]}" builder prune --keep-storage=2GB -f >/dev/null 2>&1 || true
     info "Recent bot logs:"
     "${COMPOSE[@]}" logs --tail=20 lmb || true
     info "Manage this bot: ${MANAGE_HINT} --logs | --restart | --stop | --remove  (or ./deploy.vps --list)"

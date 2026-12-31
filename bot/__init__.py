@@ -74,7 +74,12 @@ bot_start_time = time()
 basicConfig(
     format="[%(asctime)s] [%(levelname)s] - %(message)s",  #  [%(filename)s:%(lineno)d]
     datefmt="%d-%b-%y %I:%M:%S %p",
-    handlers=[FileHandler("log.txt"), StreamHandler()],
+    handlers=[
+        __import__("logging.handlers", fromlist=["RotatingFileHandler"]).RotatingFileHandler(
+            "log.txt", maxBytes=10 * 1024 * 1024, backupCount=2, encoding="utf-8"
+        ),
+        StreamHandler(),
+    ],
     level=INFO,
 )
 

@@ -641,6 +641,61 @@ class DbManager:
         await self.db.tasks[_part()].drop()
 
     @_safe_db()
+    async def register_cleanup_path(self, path, task_mid=None, kind="task"):
+        """Persist a task/temp path in MongoDB so it is never forgotten across crashes or restarts."""
+        if not path:
+            return
+        from os import path as ospath
+        norm = ospath.abspath(str(path))
+        doc = {
+            "_id": norm,
+            "path": norm,
+            "mid": str(task_mid or ""),
+            "kind": str(kind or "task"),
+            "status": "active",
+            "updated_at": time(),
+        }
+        await self.db.cleanup[_part()].replace_one({"_id": norm}, doc, upsert=True)
+
+    @_safe_db()
+    async def mark_cleanup_pending(self, path, reason="done"):
+        """Mark a tracked path as pending erasure before deletion so mid-delete crashes still finish cleaning."""
+        if not path:
+            return
+        from os import path as ospath
+        norm = ospath.abspath(str(path))
+        await self.db.cleanup[_part()].update_one(
+            {"_id": norm},
+            {
+                "$set": {
+                    "path": norm,
+                    "status": "pending",
+                    "reason": str(reason or "done"),
+                    "updated_at": time(),
+                }
+            },
+            upsert=True,
+        )
+
+    @_safe_db()
+    async def unregister_cleanup_path(self, path):
+        """Remove a tracked path from MongoDB only after it is confirmed erased from disk."""
+        if not path:
+            return
+        from os import path as ospath
+        norm = ospath.abspath(str(path))
+        await self.db.cleanup[_part()].delete_one({"_id": norm})
+
+    @_safe_db(default_return=list)
+    async def get_cleanup_paths(self):
+        """Return all persisted cleanup records for this bot instance."""
+        rows = []
+        cursor = self.db.cleanup[_part()].find({})
+        async for row in cursor:
+            rows.append(row)
+        return rows
+
+    @_safe_db()
     async def trunc_table(self, name):
         await self.db[name][_part()].drop()
 

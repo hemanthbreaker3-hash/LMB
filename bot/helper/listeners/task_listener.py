@@ -36,6 +36,7 @@ from ..ext_utils.db_handler import database
 from ..ext_utils.files_utils import (
     clean_download,
     clean_target,
+    sweep_orphan_storage,
     create_recursive_symlink,
     get_path_size,
     join_files,
@@ -138,6 +139,11 @@ class TaskListener(TaskConfig):
 
     async def on_download_start(self):
         mode_name = "Leech" if self.is_leech else "Mirror"
+        if Config.DATABASE_URL and getattr(self, "dir", None):
+            try:
+                await database.register_cleanup_path(self.dir, task_mid=self.mid, kind="download")
+            except Exception:
+                pass
         if (self.bot_pm or self.is_leech) and (self.is_super_chat or (getattr(self, '_assigned_by_id', False) and self.message.chat.id != self.user_id)):
             self.pm_msg = await send_message(
                 self.user_id,
@@ -940,6 +946,53 @@ class TaskListener(TaskConfig):
             del RCTransfer
         return
 
+    async def _cleanup_task_storage(self, keep_seed_dir=False, is_idle=False):
+        """Guaranteed cleanup of task download/upload dirs, temp thumbs, MongoDB journal, and RAM."""
+        paths_to_erase = []
+        if not keep_seed_dir and getattr(self, "dir", None):
+            paths_to_erase.append(self.dir)
+        if getattr(self, "up_dir", None) and self.up_dir not in paths_to_erase:
+            paths_to_erase.append(self.up_dir)
+
+        for target_p in paths_to_erase:
+            try:
+                if Config.DATABASE_URL:
+                    await database.mark_cleanup_pending(target_p, reason="task_end")
+            except Exception:
+                pass
+            try:
+                await clean_download(target_p)
+            except Exception as e:
+                LOGGER.debug(f"Cleanup {target_p} error: {e}")
+            try:
+                if Config.DATABASE_URL and not await aiopath.exists(target_p):
+                    await database.unregister_cleanup_path(target_p)
+            except Exception:
+                pass
+        try:
+            thumb = getattr(self, "thumb", None)
+            if thumb and thumb != "none" and await aiopath.exists(thumb):
+                user_perm_thumb = (self.user_dict or {}).get("THUMBNAIL") or f"thumbnails/{self.user_id}.jpg"
+                if thumb != user_perm_thumb and thumb != f"thumbnails/{self.user_id}.jpg":
+                    if "thumbnails/auto_" in str(thumb):
+                        pass  # Pruned safely by janitor once cache TTL expires
+                    else:
+                        await remove(thumb)
+        except Exception as e:
+            LOGGER.debug(f"Cleanup temp thumb error: {e}")
+        try:
+            if hasattr(self, "merged_video_map") and isinstance(self.merged_video_map, dict):
+                self.merged_video_map.clear()
+            if hasattr(self, "selected_order_files") and isinstance(self.selected_order_files, list):
+                self.selected_order_files.clear()
+        except Exception:
+            pass
+        if is_idle:
+            try:
+                await sweep_orphan_storage(min_age_seconds=30)
+            except Exception:
+                pass
+
     async def on_upload_complete(
         self, link, files, folders, mime_type, rclone_path="", dir_id=""
     ):
@@ -1130,20 +1183,20 @@ class TaskListener(TaskConfig):
             await start_from_queued()
             return
 
-        if self.pm_msg and not Config.DELETE_LINKS:
-            await delete_message(self.pm_msg)
+        try:
+            if self.pm_msg and not Config.DELETE_LINKS:
+                await delete_message(self.pm_msg)
+            await delete_links(self.message)
+        except Exception as e:
+            LOGGER.debug(f"Post-upload message cleanup skipped: {e}")
 
-        await delete_links(self.message)
-
-        await clean_download(self.dir)
-        if getattr(self, "up_dir", None) and self.up_dir != self.dir:
-            await clean_download(self.up_dir)
         if hasattr(self, "task_key") and self.task_key:
             await clear_task_state(self.task_key)
         async with task_dict_lock:
             if self.mid in task_dict:
                 del task_dict[self.mid]
             count = len(task_dict)
+        await self._cleanup_task_storage(keep_seed_dir=False, is_idle=(count == 0))
         if count == 0:
             await self.clean()
         else:
@@ -1306,15 +1359,11 @@ class TaskListener(TaskConfig):
         if hasattr(self, "done_event") and self.done_event and not self.done_event.done():
             self.done_event.set_result(False)
 
-        await start_from_queued()
-        await sleep(3)
-        await clean_download(self.dir)
-        if self.up_dir:
-            await clean_download(self.up_dir)
-        if self.thumb and await aiopath.exists(self.thumb):
-            user_perm_thumb = self.user_dict.get("THUMBNAIL") or f"thumbnails/{self.user_id}.jpg"
-            if self.thumb != user_perm_thumb and self.thumb != f"thumbnails/{self.user_id}.jpg":
-                await remove(self.thumb)
+        try:
+            await start_from_queued()
+        finally:
+            await sleep(2)
+            await self._cleanup_task_storage(keep_seed_dir=False, is_idle=(count == 0))
 
     async def on_upload_error(self, error):
         if hasattr(self, "task_key") and self.task_key:
@@ -1352,12 +1401,8 @@ class TaskListener(TaskConfig):
         if hasattr(self, "done_event") and self.done_event and not self.done_event.done():
             self.done_event.set_result(False)
 
-        await start_from_queued()
-        await sleep(3)
-        await clean_download(self.dir)
-        if self.up_dir:
-            await clean_download(self.up_dir)
-        if self.thumb and await aiopath.exists(self.thumb):
-            user_perm_thumb = self.user_dict.get("THUMBNAIL") or f"thumbnails/{self.user_id}.jpg"
-            if self.thumb != user_perm_thumb and self.thumb != f"thumbnails/{self.user_id}.jpg":
-                await remove(self.thumb)
+        try:
+            await start_from_queued()
+        finally:
+            await sleep(2)
+            await self._cleanup_task_storage(keep_seed_dir=False, is_idle=(count == 0))

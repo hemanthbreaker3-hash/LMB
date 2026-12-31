@@ -15,6 +15,18 @@ _SAMPLE_SECONDS = 20
 _HISTORY = 90
 
 
+def release_os_memory():
+    """Run Python GC and return freed heap arenas to Linux via glibc malloc_trim(0)."""
+    collected = gc.collect()
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+        libc.malloc_trim(0)
+    except Exception:
+        pass
+    return collected
+
+
 def rss_bytes():
     try:
         from psutil import Process
@@ -229,9 +241,9 @@ class Monitor:
                 await sleep(_SAMPLE_SECONDS)
                 used = self.sample()
                 ratio = self.pressure()
-                if ratio >= 0.85:
+                if ratio >= 0.78:
                     freed = trim_caches(aggressive=True)
-                    collected = gc.collect()
+                    collected = release_os_memory()
                     self.trims += 1
                     after = self.sample()
                     LOGGER.warning(
@@ -246,8 +258,9 @@ class Monitor:
                                 f"  {row['where']} {readable(row['size'])} "
                                 f"in {row['count']} blocks"
                             )
-                elif ratio >= 0.7:
+                elif ratio >= 0.65:
                     trim_caches(aggressive=False)
+                    release_os_memory()
             except Exception as err:
                 LOGGER.error(f"memory monitor: {err}")
 

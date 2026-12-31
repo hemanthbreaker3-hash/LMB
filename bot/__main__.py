@@ -160,6 +160,11 @@ if _clean_task is not None:
     except Exception as e:
         LOGGER.error(f"clean_all error: {e}")
 try:
+    from .helper.ext_utils.files_utils import reconcile_mongodb_cleanup
+    bot_loop.run_until_complete(reconcile_mongodb_cleanup(startup=True))
+except Exception as e:
+    LOGGER.error(f"reconcile_mongodb_cleanup error: {e}")
+try:
     bot_loop.run_until_complete(restart_notification())
 except Exception as e:
     LOGGER.error(f"restart_notification error: {e}")
@@ -188,6 +193,8 @@ bot_loop.run_until_complete(register_bot_commands())
 from .helper.ext_utils.mem_guard import monitor as memory_monitor
 
 memory_monitor.start()
+from .helper.ext_utils.files_utils import vps_janitor_loop
+bot_loop.create_task(vps_janitor_loop())
 
 from pyrogram.filters import regex
 from pyrogram.handlers import CallbackQueryHandler
