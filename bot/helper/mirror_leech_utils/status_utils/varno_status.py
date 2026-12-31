@@ -1,7 +1,7 @@
 from time import time
 
 from .... import LOGGER
-from ....core.torrent_manager import TorrentManager, aria2_name
+from ....core.torrent_manager import TorrentManager, varno_name
 from ...ext_utils.status_utils import (
     EngineStatus,
     MirrorStatus,
@@ -12,14 +12,14 @@ from ...ext_utils.status_utils import (
 
 async def get_download(gid, old_info=None):
     try:
-        res = await TorrentManager.aria2.tellStatus(gid)
+        res = await TorrentManager.varno.tellStatus(gid)
         return res or old_info
     except Exception as e:
-        LOGGER.error(f"{e}: Aria2c, Error while getting torrent info")
+        LOGGER.error(f"{e}: LAMBU, Error while getting download info")
         return old_info
 
 
-class Aria2Status:
+class VarnoStatus:
     def __init__(self, listener, gid, seeding=False, queued=False):
         self._gid = gid
         self._download = {}
@@ -27,7 +27,7 @@ class Aria2Status:
         self.queued = queued
         self.start_time = 0
         self.seeding = seeding
-        self.engine = EngineStatus().STATUS_ARIA2
+        self.engine = EngineStatus().STATUS_VARNO
 
     async def update(self):
         self._download = await get_download(self._gid, self._download)
@@ -50,7 +50,7 @@ class Aria2Status:
         )
 
     def name(self):
-        return aria2_name(self._download)
+        return varno_name(self._download)
 
     def size(self):
         return get_readable_file_size(int(self._download.get("totalLength", "0")))
@@ -117,7 +117,7 @@ class Aria2Status:
     async def cancel_task(self):
         self.listener.is_cancelled = True
         await self.update()
-        await TorrentManager.aria2_remove(self._download)
+        await TorrentManager.varno_remove(self._download)
         if self._download.get("seeder", "") == "true" and self.seeding:
             LOGGER.info(f"Cancelling Seed: {self.name()}")
             await self.listener.on_upload_error(

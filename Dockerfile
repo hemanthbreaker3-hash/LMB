@@ -16,13 +16,12 @@ RUN apt-get update -qq && apt-get install -y --reinstall \
     cpulimit mediainfo curl procps lsof iproute2 git wget && \
     (apt-cache show p7zip-rar >/dev/null 2>&1 && apt-get install -y p7zip-rar || true) && \
     rm -rf /var/lib/apt/lists/* && \
-    rm -f /usr/local/bin/aria2c /usr/local/bin/varno /usr/bin/aria2c && \
+    rm -f /usr/local/bin/varno && \
     VARNO_ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)" && \
     case "$VARNO_ARCH" in x86_64|amd64) VARNO_ARCH="amd64" ;; aarch64|arm64) VARNO_ARCH="arm64" ;; esac && \
     curl -fsSL "https://github.com/DownloaderZone/Varno/releases/latest/download/varno-linux-${VARNO_ARCH}.tar.gz" -o /tmp/varno.tar.gz && \
     mkdir -p /tmp/varno_extract && tar -xzf /tmp/varno.tar.gz -C /tmp/varno_extract && \
     install -m 0755 /tmp/varno_extract/varno /usr/local/bin/varno && \
-    ln -sf /usr/local/bin/varno /usr/local/bin/aria2c && \
     rm -rf /tmp/varno.tar.gz /tmp/varno_extract && \
     for bin in ffmpeg 7z rclone qbittorrent-nox; do \
       if [ -e "/usr/local/bin/$bin" ] && ! "/usr/local/bin/$bin" --version >/dev/null 2>&1 && [ -x "/usr/bin/$bin" ]; then \

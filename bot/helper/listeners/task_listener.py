@@ -80,7 +80,7 @@ class TaskListener(TaskConfig):
                 for intvl in list(st.values()):
                     intvl.cancel()
             intervals["status"].clear()
-            await gather(TorrentManager.aria2.purgeDownloadResult(), delete_status())
+            await gather(TorrentManager.varno.purgeDownloadResult(), delete_status())
 
     def clear(self):
         self.subname = ""
@@ -177,7 +177,7 @@ class TaskListener(TaskConfig):
             LOGGER.warning(f'Ignoring duplicate on_download_complete for task {self.mid}: {self.name}')
             return
         self._post_dl_started = True
-        # Every supported downloader backend (Aria2, qBittorrent, NZB,
+        # Every supported downloader backend (Varno, qBittorrent, NZB,
         # JDownloader, Mega, Google Drive, Rclone, yt-dlp, Telegram and
         # direct HTTP) converges here. Keep opt-in post-download media tools
         # in this shared path so their behavior does not depend on the source.

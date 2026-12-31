@@ -44,7 +44,7 @@ async def main():
         load_configurations,
         load_settings,
         save_settings,
-        update_aria2_options,
+        update_varno_options,
         update_nzb_options,
         update_qb_options,
         update_variables,
@@ -97,7 +97,7 @@ async def main():
 
     await gather(
         update_qb_options(),
-        update_aria2_options(),
+        update_varno_options(),
         update_nzb_options(),
     )
     from .core.jdownloader_booter import jdownloader
@@ -146,9 +146,9 @@ bot_loop.set_exception_handler(_handle_asyncio_exception)
 
 from .core.handlers import add_handlers
 from .helper.ext_utils.bot_utils import create_help_buttons
-from .helper.listeners.aria2_listener import add_aria2_callbacks
+from .helper.listeners.varno_listener import add_varno_callbacks
 
-add_aria2_callbacks()
+add_varno_callbacks()
 create_help_buttons()
 bot_loop.run_until_complete(add_handlers())
 

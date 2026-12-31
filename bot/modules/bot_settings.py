@@ -20,7 +20,7 @@ from pyrogram.handlers import MessageHandler
 
 from .. import (
     LOGGER,
-    aria2_options,
+    varno_options,
     bot_loop,
     categories_dict,
     drives_ids,
@@ -399,7 +399,7 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
         buttons.data_button("Module Settings", "botset setonoff")
         buttons.data_button("Private Files", "botset private open")
         buttons.data_button("Qbit Settings", "botset qbit")
-        buttons.data_button("Aria2c Settings", "botset aria")
+        buttons.data_button("LAMBU Engine Settings", "botset varno")
         buttons.data_button("Sabnzbd Settings", "botset nzb")
         buttons.data_button("JDownloader Sync", "botset syncjd")
         buttons.data_button("FFmpeg CMDs", "botset ffmpegcmds")
@@ -460,15 +460,15 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
         if edit_mode:
             msg += "\n\n<blockquote>Send format: <code>KEY: DUMP_CHANNEL/GROUP_ID</code> (e.g. <code>TEL: -100123456789</code>) or dict: <code>{'TEL': '-100123456789'}</code>\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>"
     elif edit_type is not None:
-        if edit_type == "ariavar":
-            buttons.data_button("Back", "botset aria", style=ButtonStyle.PRIMARY)
+        if edit_type == "varnovar":
+            buttons.data_button("Back", "botset varno", style=ButtonStyle.PRIMARY)
             if key != "newkey":
-                buttons.data_button("Empty String", f"botset emptyaria {key}")
+                buttons.data_button("Empty String", f"botset emptyvarno {key}")
             buttons.data_button("Close", "botset close", style=ButtonStyle.DANGER)
             msg = (
                 "<blockquote>Send key and value formatted as <code>key:value</code>.\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>"
                 if key == "newkey"
-                else f"<blockquote>Send new value for <code>{key}</code>. Current: <code>{aria2_options[key]}</code>\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>"
+                else f"<blockquote>Send new value for <code>{key}</code>. Current: <code>{varno_options[key]}</code>\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>"
             )
         elif edit_type == "qbitvar":
             buttons.data_button("Back", "botset qbit", style=ButtonStyle.PRIMARY)
@@ -681,22 +681,22 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
 <b>Note:</b> Send file name to delete. Send file document to save. Changes to .netrc take effect after restart.</blockquote>"""
         if edit_mode:
             msg += "\n\n<blockquote>Send file name to delete or send file contents to create new file.\n⏱️ <b>Time Left:</b> <code>60 sec</code></blockquote>"
-    elif key == "aria":
-        for k in list(aria2_options.keys())[start : 10 + start]:
+    elif key == "varno":
+        for k in list(varno_options.keys())[start : 10 + start]:
             if k not in ["checksum", "index-out", "out", "pause", "select-file"]:
-                buttons.data_button(k, f"botset ariavar {k}")
+                buttons.data_button(k, f"botset varnovar {k}")
         if state == "view":
-            buttons.data_button("Edit", "botset edit aria")
+            buttons.data_button("Edit", "botset edit varno")
         else:
-            buttons.data_button("View", "botset view aria")
-        buttons.data_button("Add new key", "botset ariavar newkey")
+            buttons.data_button("View", "botset view varno")
+        buttons.data_button("Add new key", "botset varnovar newkey")
         buttons.data_button("Back", "botset back")
         buttons.data_button("Close", "botset close", style=ButtonStyle.DANGER)
-        for x in range(0, len(aria2_options), 10):
+        for x in range(0, len(varno_options), 10):
             buttons.data_button(
-                f"{int(x / 10)}", f"botset start aria {x}", position="footer"
+                f"{int(x / 10)}", f"botset start varno {x}", position="footer"
             )
-        msg = f"<b>⚙️ Aria2c Options</b> (Page {int(start / 10)} | Mode: {state})"
+        msg = f"<b>⚙️ LAMBU Engine Options</b> (Page {int(start / 10)} | Mode: {state})"
     elif key == "qbit":
         for k in list(qbit_options.keys())[start : 10 + start]:
             buttons.data_button(k, f"botset qbitvar {k}")
@@ -796,7 +796,7 @@ async def edit_variable(_, message, pre_message, key):
                     value, update_status_message, cid
                 )
     elif key == "TORRENT_TIMEOUT":
-        await TorrentManager.change_aria2_option("bt-stop-timeout", value)
+        await TorrentManager.change_varno_option("bt-stop-timeout", value)
         value = int(value)
     elif key == "LEECH_SPLIT_SIZE":
         if not str(value).isdigit():
@@ -811,7 +811,7 @@ async def edit_variable(_, message, pre_message, key):
     elif key == "EXCLUDED_EXTENSIONS":
         fx = value.split()
         excluded_extensions.clear()
-        excluded_extensions.extend(["aria2", "!qB"])
+        excluded_extensions.extend(["varno", "!qB"])
         for x in fx:
             x = x.lstrip(".")
             excluded_extensions.append(x.strip().lower())
@@ -1193,7 +1193,7 @@ async def show_var_value(_, query, key):
 
 
 @new_task
-async def edit_aria(_, message, pre_message, key):
+async def edit_varno(_, message, pre_message, key):
     handler_dict[message.chat.id] = False
     value = message.text
     if key == "newkey":
@@ -1202,10 +1202,10 @@ async def edit_aria(_, message, pre_message, key):
         value = "true"
     elif value.lower() == "false":
         value = "false"
-    await TorrentManager.change_aria2_option(key, value)
-    await update_buttons(pre_message, "aria")
+    await TorrentManager.change_varno_option(key, value)
+    await update_buttons(pre_message, "varno")
     await delete_message(message)
-    await database.update_aria2(key, value)
+    await database.update_varno(key, value)
 
 
 @new_task
@@ -1574,7 +1574,7 @@ async def edit_bot_settings(client, query):
         await sync_jdownloader()
     elif data[1] in [
         "var",
-        "aria",
+        "varno",
         "qbit",
         "nzb",
         "nzbserver",
@@ -1617,10 +1617,10 @@ async def edit_bot_settings(client, query):
             value = 0
         elif data[2] == "EXCLUDED_EXTENSIONS":
             excluded_extensions.clear()
-            excluded_extensions.extend(["aria2", "!qB"])
+            excluded_extensions.extend(["varno", "!qB"])
         elif data[2] == "TORRENT_TIMEOUT":
-            await TorrentManager.change_aria2_option("bt-stop-timeout", "0")
-            await database.update_aria2("bt-stop-timeout", "0")
+            await TorrentManager.change_varno_option("bt-stop-timeout", "0")
+            await database.update_varno("bt-stop-timeout", "0")
         elif data[2] in ("BASE_URL", "WEB_ACCESS_PASSWORD"):
             await cmd_exec(["pkill", "-9", "-f", "gunicorn"])
         elif data[2] == "GDRIVE_ID":
@@ -1692,12 +1692,12 @@ async def edit_bot_settings(client, query):
         qbit_options.clear()
         await update_qb_options()
         await database.save_qbit_settings()
-    elif data[1] == "emptyaria":
+    elif data[1] == "emptyvarno":
         await query.answer()
-        aria2_options[data[2]] = ""
-        await update_buttons(message, "aria")
-        await TorrentManager.change_aria2_option(data[2], "")
-        await database.update_aria2(data[2], "")
+        varno_options[data[2]] = ""
+        await update_buttons(message, "varno")
+        await TorrentManager.change_varno_option(data[2], "")
+        await database.update_varno(data[2], "")
     elif data[1] == "emptyqbit":
         await query.answer()
         await TorrentManager.qbittorrent.app.set_preferences({data[2]: ""})
@@ -1760,14 +1760,14 @@ async def edit_bot_settings(client, query):
     elif data[1] == "showvar":
         key = data[2]
         await show_var_value(client, query, key)
-    elif data[1] == "ariavar" and (state == "edit" or data[2] == "newkey"):
+    elif data[1] == "varnovar" and (state == "edit" or data[2] == "newkey"):
         await query.answer()
         await update_buttons(message, data[2], data[1])
-        pfunc = partial(edit_aria, pre_message=message, key=data[2])
-        rfunc = partial(update_buttons, message, "aria")
+        pfunc = partial(edit_varno, pre_message=message, key=data[2])
+        rfunc = partial(update_buttons, message, "varno")
         await event_handler(client, query, pfunc, rfunc)
-    elif data[1] == "ariavar" and state == "view":
-        value = f"{aria2_options[data[2]]}"
+    elif data[1] == "varnovar" and state == "view":
+        value = f"{varno_options[data[2]]}"
         if len(value) > 200:
             await query.answer()
             with BytesIO(str.encode(value)) as out_file:
@@ -1960,10 +1960,10 @@ async def load_config():
             )
 
     if Config.TORRENT_TIMEOUT:
-        await TorrentManager.change_aria2_option(
+        await TorrentManager.change_varno_option(
             "bt-stop-timeout", f"{Config.TORRENT_TIMEOUT}"
         )
-        await database.update_aria2("bt-stop-timeout", f"{Config.TORRENT_TIMEOUT}")
+        await database.update_varno("bt-stop-timeout", f"{Config.TORRENT_TIMEOUT}")
 
     if not Config.INC_TASK_NOTIFY and not Config.INC_TASK_RESUME:
         await database.trunc_table("tasks")

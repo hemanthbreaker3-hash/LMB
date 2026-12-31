@@ -52,8 +52,8 @@ from ..helper.mirror_leech_utils.download_utils.alldebrid_resolver import (
     alldebrid_resolve_magnet,
     alldebrid_resolve_torrent,
 )
-from ..helper.mirror_leech_utils.download_utils.aria2_download import (
-    add_aria2_download,
+from ..helper.mirror_leech_utils.download_utils.varno_download import (
+    add_varno_download,
 )
 from ..helper.mirror_leech_utils.download_utils.direct_downloader import (
     add_direct_download,
@@ -1176,7 +1176,7 @@ class Mirror(TaskListener):
                 headers += (
                     f" authorization: Basic {b64encode(auth.encode()).decode('ascii')}"
                 )
-            await add_aria2_download(self, path, headers, ratio, seed_time)
+            await add_varno_download(self, path, headers, ratio, seed_time)
 
     async def resume_range_task(self, range_data):
         range_id = range_data["range_id"]

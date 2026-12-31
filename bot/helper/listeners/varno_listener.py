@@ -6,12 +6,12 @@ from aiohttp.client_exceptions import ClientError
 
 from ... import task_dict_lock, task_dict, LOGGER, intervals
 from ...core.config_manager import Config
-from ...core.torrent_manager import TorrentManager, is_metadata, aria2_name
+from ...core.torrent_manager import TorrentManager, is_metadata, varno_name
 from ..ext_utils.bot_utils import bt_selection_buttons
 from ..ext_utils.files_utils import clean_unwanted
 from ..ext_utils.status_utils import get_task_by_gid
 from ..ext_utils.task_manager import stop_duplicate_check, limit_checker
-from ..mirror_leech_utils.status_utils.aria2_status import Aria2Status
+from ..mirror_leech_utils.status_utils.varno_status import VarnoStatus
 from ..telegram_helper.message_utils import (
     send_message,
     delete_message,
@@ -43,7 +43,7 @@ async def _on_download_started(api, data):
                     download = await api.tellStatus(gid)
         return
     else:
-        LOGGER.info(f"onDownloadStarted: {aria2_name(download)} - Gid: {gid}")
+        LOGGER.info(f"onDownloadStarted: {varno_name(download)} - Gid: {gid}")
         await sleep(1)
 
     await sleep(2)
@@ -52,10 +52,10 @@ async def _on_download_started(api, data):
         if "bittorrent" in download:
             task.listener.is_torrent = True
 
-        task.listener.name = aria2_name(download)
+        task.listener.name = varno_name(download)
         msg, button = await stop_duplicate_check(task.listener)
         if msg:
-            await TorrentManager.aria2_remove(download)
+            await TorrentManager.varno_remove(download)
             await task.listener.on_download_error(msg, button)
             return
 
@@ -65,7 +65,7 @@ async def _on_download_started(api, data):
         task.listener.size = int(download.get("totalLength", "0"))
         mmsg = await limit_checker(task.listener)
         if mmsg:
-            await TorrentManager.aria2_remove(download)
+            await TorrentManager.varno_remove(download)
             await task.listener.on_download_error(mmsg, is_limit=True)
             return
 
@@ -100,26 +100,26 @@ async def _on_download_complete(api, data):
             task.listener.is_torrent = True
             if hasattr(task, "seeding") and task.seeding:
                 LOGGER.info(
-                    f"Cancelling Seed: {aria2_name(download)} onDownloadComplete"
+                    f"Cancelling Seed: {varno_name(download)} onDownloadComplete"
                 )
-                await TorrentManager.aria2_remove(download)
+                await TorrentManager.varno_remove(download)
                 await task.listener.on_upload_error(
                     f"Seeding stopped with Ratio: {task.ratio()} and Time: {task.seeding_time()}"
                 )
     else:
-        LOGGER.info(f"onDownloadComplete: {aria2_name(download)} - Gid: {gid}")
+        LOGGER.info(f"onDownloadComplete: {varno_name(download)} - Gid: {gid}")
         if task := await get_task_by_gid(gid):
             await task.listener.on_download_complete()
             if intervals["stopAll"]:
                 return
-            await TorrentManager.aria2_remove(download)
+            await TorrentManager.varno_remove(download)
 
 
 async def _on_bt_download_complete(api, data):
     gid = data["params"][0]["gid"]
     await sleep(1)
     download = await api.tellStatus(gid)
-    LOGGER.info(f"onBtDownloadComplete: {aria2_name(download)} - Gid: {gid}")
+    LOGGER.info(f"onBtDownloadComplete: {varno_name(download)} - Gid: {gid}")
     if task := await get_task_by_gid(gid):
         task.listener.is_torrent = True
         if task.listener.select:
@@ -153,8 +153,8 @@ async def _on_bt_download_complete(api, data):
             and download.get("status", "") == "complete"
             and await get_task_by_gid(gid)
         ):
-            LOGGER.info(f"Cancelling Seed: {aria2_name(download)}")
-            await TorrentManager.aria2_remove(download)
+            LOGGER.info(f"Cancelling Seed: {varno_name(download)}")
+            await TorrentManager.varno_remove(download)
             await task.listener.on_upload_error(
                 f"Seeding stopped with Ratio: {task.ratio()} and Time: {task.seeding_time()}"
             )
@@ -167,14 +167,14 @@ async def _on_bt_download_complete(api, data):
         elif task.listener.seed and not task.listener.is_cancelled:
             async with task_dict_lock:
                 if task.listener.mid not in task_dict:
-                    await TorrentManager.aria2_remove(download)
+                    await TorrentManager.varno_remove(download)
                     return
-                task_dict[task.listener.mid] = Aria2Status(task.listener, gid, True)
+                task_dict[task.listener.mid] = VarnoStatus(task.listener, gid, True)
                 task_dict[task.listener.mid].start_time = time()
-            LOGGER.info(f"Seeding started: {aria2_name(download)} - Gid: {gid}")
+            LOGGER.info(f"Seeding started: {varno_name(download)} - Gid: {gid}")
             await update_status_message(task.listener.message.chat.id)
         else:
-            await TorrentManager.aria2_remove(download)
+            await TorrentManager.varno_remove(download)
 
 
 async def _on_download_stopped(_, data):
@@ -199,9 +199,9 @@ async def _on_download_error(api, data):
         await task.listener.on_download_error(error)
 
 
-def add_aria2_callbacks():
-    TorrentManager.aria2.onBtDownloadComplete(_on_bt_download_complete)
-    TorrentManager.aria2.onDownloadComplete(_on_download_complete)
-    TorrentManager.aria2.onDownloadError(_on_download_error)
-    TorrentManager.aria2.onDownloadStart(_on_download_started)
-    TorrentManager.aria2.onDownloadStop(_on_download_stopped)
+def add_varno_callbacks():
+    TorrentManager.varno.onBtDownloadComplete(_on_bt_download_complete)
+    TorrentManager.varno.onDownloadComplete(_on_download_complete)
+    TorrentManager.varno.onDownloadError(_on_download_error)
+    TorrentManager.varno.onDownloadStart(_on_download_started)
+    TorrentManager.varno.onDownloadStop(_on_download_stopped)

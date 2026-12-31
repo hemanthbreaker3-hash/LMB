@@ -2,16 +2,16 @@
 export PATH="/usr/bin:/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/sbin:${PATH:-}"
 
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:${PATH:-}"
-export VARNO_RPC_SECRET="${VARNO_RPC_SECRET:-${ARIA2_RPC_SECRET:-lambu_rpc}}"
+export VARNO_RPC_SECRET="${VARNO_RPC_SECRET:-lambu_rpc}"
 
-ARIA2C=""
+VARNO_BIN=""
 for _cand in /usr/local/bin/varno "$HOME/.local/bin/varno" /usr/bin/varno "$(command -v "$1" 2>/dev/null || true)" "$(command -v varno 2>/dev/null || true)"; do
     if [ -n "$_cand" ] && [ -x "$_cand" ] && "$_cand" --version >/dev/null 2>&1; then
-        ARIA2C="$_cand"
+        VARNO_BIN="$_cand"
         break
     fi
 done
-if [ -z "$ARIA2C" ] && command -v curl >/dev/null 2>&1; then
+if [ -z "$VARNO_BIN" ] && command -v curl >/dev/null 2>&1; then
     echo "setpkgs: installing latest LAMBU download engine from GitHub Releases..." >&2
     _varch="$(uname -m)"
     case "$_varch" in x86_64|amd64) _varch="amd64" ;; aarch64|arm64) _varch="arm64" ;; *) _varch="" ;; esac
@@ -21,13 +21,12 @@ if [ -z "$ARIA2C" ] && command -v curl >/dev/null 2>&1; then
         mkdir -p "$_vdir" /tmp/varno_dl
         if curl -fsSL "https://github.com/DownloaderZone/Varno/releases/latest/download/varno-linux-${_varch}.tar.gz" -o /tmp/varno_dl/varno.tar.gz &&            tar -xzf /tmp/varno_dl/varno.tar.gz -C /tmp/varno_dl && [ -f /tmp/varno_dl/varno ]; then
             install -m 0755 /tmp/varno_dl/varno "$_vdir/varno"
-            ln -sf "$_vdir/varno" "$_vdir/aria2c" 2>/dev/null || true
-            ARIA2C="$_vdir/varno"
+            VARNO_BIN="$_vdir/varno"
         fi
         rm -rf /tmp/varno_dl
     fi
 fi
-if [ -z "$ARIA2C" ]; then
+if [ -z "$VARNO_BIN" ]; then
     echo "setpkgs: ERROR: no working LAMBU download binary found (PATH=$PATH)" >&2
     exit 1
 fi
@@ -49,15 +48,15 @@ if [ -n "$SERVICE_CORES" ] && ! taskset -c "$SERVICE_CORES" true 2>/dev/null; th
 fi
 
 if [ -n "$SERVICE_CORES" ]; then
-    ARIA2_CMD="taskset -c $SERVICE_CORES $ARIA2C"
+    VARNO_CMD="taskset -c $SERVICE_CORES $VARNO_BIN"
     SAB_CMD="taskset -c $SERVICE_CORES cpulimit -l $CPU_LIMIT -- $SABNZBDPLUS"
 else
-    ARIA2_CMD="$ARIA2C"
+    VARNO_CMD="$VARNO_BIN"
     SAB_CMD="cpulimit -l $CPU_LIMIT -- $SABNZBDPLUS"
 fi
 
 # Launch Varno (DownloaderZone Rust segmented downloader) with verified RPC & high-speed flags
-$ARIA2_CMD \
+$VARNO_CMD \
     --no-conf \
     --daemon=true \
     --enable-rpc=true \
@@ -83,23 +82,23 @@ $ARIA2_CMD \
     --quiet=true \
     --summary-interval=0
 
-# aria2 1.37.0 does not support --retry-on-http-error. Do not let an
+# Do not let a non-fatal flag warning break startup.
 # unsupported option silently leave the bot without its RPC daemon.
-ARIA2_READY=0
+VARNO_READY=0
 for _ in $(seq 1 30); do
     if command -v ss >/dev/null 2>&1; then
         if ss -ltnH 'sport = :6800' 2>/dev/null | grep -q .; then
-            ARIA2_READY=1
+            VARNO_READY=1
             break
         fi
     elif command -v curl >/dev/null 2>&1 && curl -fsS --max-time 1 http://127.0.0.1:6800/jsonrpc >/dev/null 2>&1; then
-        ARIA2_READY=1
+        VARNO_READY=1
         break
     fi
     sleep 1
 done
 
-if [ "$ARIA2_READY" -ne 1 ]; then
+if [ "$VARNO_READY" -ne 1 ]; then
     echo "setpkgs: ERROR: LAMBU RPC did not start on 127.0.0.1:6800" >&2
     pgrep -a -f '[v]arno' >&2 || true
     if command -v ss >/dev/null 2>&1; then
@@ -109,8 +108,8 @@ if [ "$ARIA2_READY" -ne 1 ]; then
 fi
 echo "setpkgs: LAMBU RPC is listening on 127.0.0.1:6800" >&2
 
-if command -v "$ARIA2C" >/dev/null 2>&1; then
-    echo "setpkgs: $("$ARIA2C" --version 2>/dev/null | head -n 1) (latest upstream stable: 1.37.0)" >&2
+if command -v "$VARNO_BIN" >/dev/null 2>&1; then
+    echo "setpkgs: $("$VARNO_BIN" --version 2>/dev/null | head -n 1)" >&2
 fi
 
 if [ -n "$SABNZBDPLUS" ]; then

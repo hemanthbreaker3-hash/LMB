@@ -2414,7 +2414,7 @@ async def set_option(_, message, option, rfunc, target_user_id=None):
             return
     elif option == "EXCLUDED_EXTENSIONS":
         fx = value.split()
-        value = ["aria2", "!qB"]
+        value = ["varno", "!qB"]
         for x in fx:
             x = x.lstrip(".")
             value.append(x.strip().lower())
