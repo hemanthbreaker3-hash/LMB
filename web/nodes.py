@@ -81,8 +81,8 @@ def make_tree(res, tool, root_path=""):
                     file_id=i.index,
                     progress=round(i.progress * 100, 5),
                 )
-    elif tool == "varno":
-        parent = TorNode("LAMBU")
+    elif tool == "aria2":
+        parent = TorNode("ARIA2")
         folder_id = 0
         for i in res:
             folders = get_folders(i["path"], root_path)

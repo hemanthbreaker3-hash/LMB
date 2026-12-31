@@ -52,8 +52,8 @@ from ..helper.mirror_leech_utils.download_utils.alldebrid_resolver import (
     alldebrid_resolve_magnet,
     alldebrid_resolve_torrent,
 )
-from ..helper.mirror_leech_utils.download_utils.varno_download import (
-    add_varno_download,
+from ..helper.mirror_leech_utils.download_utils.aria2_download import (
+    add_aria2_download,
 )
 from ..helper.mirror_leech_utils.download_utils.direct_downloader import (
     add_direct_download,
@@ -666,7 +666,7 @@ class Mirror(TaskListener):
                 cli_extract = "✅ ON (-e)" if self.extract else "OFF"
                 prompt_msg = await send_message(
                     self.message,
-                    f"<b>💎 LAMBU · Pre-Upload Options (-ht)</b>\n\n"
+                    f"<b>💎 LMB · Pre-Upload Options (-ht)</b>\n\n"
                     f"Configure merge, trim and extract before upload.\n"
                     f"Settings apply to all links sharing the same <code>-m</code> folder.\n\n"
                     f"• <b>Merge:</b> {initial_merge}\n"
@@ -1176,7 +1176,7 @@ class Mirror(TaskListener):
                 headers += (
                     f" authorization: Basic {b64encode(auth.encode()).decode('ascii')}"
                 )
-            await add_varno_download(self, path, headers, ratio, seed_time)
+            await add_aria2_download(self, path, headers, ratio, seed_time)
 
     async def resume_range_task(self, range_data):
         range_id = range_data["range_id"]
@@ -1449,7 +1449,7 @@ async def ht_merge_callback(client, query):
             types = ", ".join(t_info.get("extract_types", [])) or "Not set"
             ex_disp = f"✅ ON · {types}"
         return (
-            f"<b>💎 LAMBU · Pre-Upload Options (-ht)</b>\n\n"
+            f"<b>💎 LMB · Pre-Upload Options (-ht)</b>\n\n"
             f"Settings apply to every link that shares the same <code>-m</code> folder.\n\n"
             f"• <b>Merge:</b> {m_disp}\n"
             f"• <b>Trim:</b> {trim_disp}\n"

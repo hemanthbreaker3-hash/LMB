@@ -11,6 +11,7 @@ cloudscraper
 tenacity>=8.2.0
 
 # Downloaders & Cloud Storage
+aioaria2
 aioqbt
 yt-dlp[default,curl-cffi]
 yt-dlp-ejs

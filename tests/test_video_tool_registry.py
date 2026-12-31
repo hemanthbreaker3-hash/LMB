@@ -320,16 +320,10 @@ def test_nodump_excludes_only_user_dumps_keeps_auth_dumps():
 
 
 def test_cbcrypto_and_cbgram_git_pins():
-    for rel in ("requirements.txt", "Dockerfile", "deploy-user.vps"):
+    for rel in ("requirements.txt", "Dockerfile", "deploy-user.vps", "update.py"):
         txt = (ROOT / rel).read_text(encoding="utf-8")
-        assert "cbcrypto>=0.8.4" in txt, f"Missing cbcrypto>=0.8.4 in {rel}"
-        assert "cbgram>=3.1.11" in txt, f"Missing cbgram>=3.1.11 in {rel}"
-        assert "cbcrypto==" not in txt and "cbgram==" not in txt, f"Unexpected version lock in {rel}"
-    upd = (ROOT / "update.py").read_text(encoding="utf-8")
-    assert 'MIN_CBGRAM_VERSION = "3.1.11"' in upd
-    assert 'MIN_CBCRYPTO_VERSION = "0.8.4"' in upd
-    assert 'cbcrypto>={MIN_CBCRYPTO_VERSION}' in upd
-    assert 'cbgram>={MIN_CBGRAM_VERSION}' in upd
+        assert "cbcrypto>=0.8.4" in txt, f"Missing cbcrypto git pin in {rel}"
+        assert "cbgram>=3.1.11" in txt, f"Missing cbgram git pin in {rel}"
 
 
 def test_mtproto_cbgram_rust_speed_tuning():
@@ -337,19 +331,17 @@ def test_mtproto_cbgram_rust_speed_tuning():
     init_src = Path("bot/__init__.py").read_text(encoding="utf-8")
     assert '"CBGRAM_RUST_CORE", "1"' in init_src
     assert '"CBGRAM_UVLOOP", "1"' in init_src
-    assert '"CBGRAM_PIPELINE", "1"' in init_src
-    assert '"CBGRAM_MAX_CONCURRENT", "64"' in init_src
-    assert '"CBGRAM_UPLOAD_WORKERS_BOT", "16"' in init_src
-    assert '"CBGRAM_UPLOAD_WORKERS_USER", "24"' in init_src
-    assert '"CBGRAM_DL_WORKERS_BOT", "16"' in init_src
+    assert '"CBGRAM_MAX_CONCURRENT", "32"' in init_src
+    assert '"CBGRAM_UPLOAD_WORKERS", "16"' in init_src
+    assert '"CBGRAM_DOWNLOAD_WORKERS", "16"' in init_src
 
     cfg_src = Path("bot/core/config_manager.py").read_text(encoding="utf-8")
     assert "HYPER_PIPELINE = 8" in cfg_src
 
     tg_src = Path("bot/core/tg_client.py").read_text(encoding="utf-8")
     assert "media_sessions[dc_id] = sess" in tg_src
-    assert 'os.environ.get("CBGRAM_MAX_CONCURRENT", "64")' in tg_src
     assert 'os.environ.get("CBGRAM_UPLOAD_WORKERS", "16")' in tg_src
+    assert 'os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "16")' in tg_src
 
     fg_src = Path("bot/helper/ext_utils/flood_guard.py").read_text(encoding="utf-8")
     assert "lock-free fast path" in fg_src
@@ -470,9 +462,9 @@ video_720.m3u8
 def test_docker_deps_and_1dm_browser_proxy():
     dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
     assert "set -e" in dockerfile
-    assert "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK'" in dockerfile
+    assert "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK')" in dockerfile
     assert "playwright install --with-deps chromium" in dockerfile
-    assert "DownloaderZone/Varno/releases/latest/download/varno-linux-" in dockerfile
+    assert "--override /tmp/uv-overrides.txt" in dockerfile
     assert "/tmp/req-base.txt" in dockerfile
     assert "/wzvenv/bin/pip" not in dockerfile
 
@@ -482,16 +474,14 @@ def test_docker_deps_and_1dm_browser_proxy():
     assert "cbgram>=3.1.11" in reqs
 
     start_sh = Path("start.sh").read_text(encoding="utf-8")
-    assert 'CBGRAM_MAX_CONCURRENT="${CBGRAM_MAX_CONCURRENT:-64}"' in start_sh
-    assert 'CBGRAM_UPLOAD_WORKERS_BOT="${CBGRAM_UPLOAD_WORKERS_BOT:-16}"' in start_sh
-    assert 'CBGRAM_DL_WORKERS_BOT="${CBGRAM_DL_WORKERS_BOT:-16}"' in start_sh
-    assert 'VARNO_RPC_SECRET="${VARNO_RPC_SECRET:-' in start_sh
+    assert 'CBGRAM_MAX_CONCURRENT="${CBGRAM_MAX_CONCURRENT:-32}"' in start_sh
+    assert 'CBGRAM_UPLOAD_WORKERS="${CBGRAM_UPLOAD_WORKERS:-16}"' in start_sh
+    assert 'CBGRAM_DOWNLOAD_WORKERS="${CBGRAM_DOWNLOAD_WORKERS:-16}"' in start_sh
 
     compose = Path("docker-compose.yml").read_text(encoding="utf-8")
-    assert "CBGRAM_MAX_CONCURRENT: ${CBGRAM_MAX_CONCURRENT:-64}" in compose
-    assert "CBGRAM_UPLOAD_WORKERS_BOT: ${CBGRAM_UPLOAD_WORKERS_BOT:-16}" in compose
-    assert "CBGRAM_DL_WORKERS_BOT: ${CBGRAM_DL_WORKERS_BOT:-16}" in compose
-    assert "VARNO_RPC_SECRET:" in compose
+    assert "CBGRAM_MAX_CONCURRENT: ${CBGRAM_MAX_CONCURRENT:-32}" in compose
+    assert "CBGRAM_UPLOAD_WORKERS: ${CBGRAM_UPLOAD_WORKERS:-16}" in compose
+    assert "CBGRAM_DOWNLOAD_WORKERS: ${CBGRAM_DOWNLOAD_WORKERS:-16}" in compose
 
     wserver = Path("web/wserver.py").read_text(encoding="utf-8")
     assert '@app.get("/api/hls/proxy")' in wserver

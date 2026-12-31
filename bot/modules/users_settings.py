@@ -2073,7 +2073,7 @@ async def send_user_settings(_, message):
                 "<b>Examples:</b>\n"
                 "• <code>/us -s AS_DOC=true</code>\n"
                 "• <code>/us -s DEFAULT_UPLOAD=gd</code>\n"
-                "• <code>/us -s LEECH_PREFIX=[LAMBU] EQUAL_SPLITS=false</code>\n"
+                "• <code>/us -s LEECH_PREFIX=[LMB] EQUAL_SPLITS=false</code>\n"
                 "• <code>/us -s THUMBNAIL_MODE=auto</code>",
             )
             return
@@ -2414,7 +2414,7 @@ async def set_option(_, message, option, rfunc, target_user_id=None):
             return
     elif option == "EXCLUDED_EXTENSIONS":
         fx = value.split()
-        value = ["varno", "!qB"]
+        value = ["aria2", "!qB"]
         for x in fx:
             x = x.lstrip(".")
             value.append(x.strip().lower())

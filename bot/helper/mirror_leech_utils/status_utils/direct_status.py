@@ -11,7 +11,7 @@ class DirectStatus:
         self._gid = gid
         self._obj = obj
         self.listener = listener
-        self.engine = EngineStatus().STATUS_VARNO
+        self.engine = EngineStatus().STATUS_ARIA2
 
     def gid(self):
         return self._gid

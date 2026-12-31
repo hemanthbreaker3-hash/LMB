@@ -216,7 +216,7 @@ class TelegramUploader:
                         TgClient.bot.send_message,
                         chat_id=self._listener.user_id,
                         text=(
-                            f"<b>💎 LAMBU · Task Started</b>\n"
+                            f"<b>💎 LMB · Task Started</b>\n"
                             f"<a href='{self._listener.source_url}'>Source</a>"
                         ),
                         link_preview_options=LinkPreviewOptions(is_disabled=True),

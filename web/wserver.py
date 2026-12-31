@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 from contextlib import asynccontextmanager
 from logging import INFO, WARNING, FileHandler, StreamHandler, basicConfig, getLogger
 
-from bot.core.varno_client import VarnoHttpClient
+from aioaria2 import Aria2HttpClient
 from aiohttp import ClientTimeout, TCPConnector
 from aiohttp.client_exceptions import ClientError
 from aioqbt.client import create_client
@@ -175,7 +175,7 @@ def _verify_pin(gid, pin):
     )
 
 
-varno = None
+aria2 = None
 qbittorrent = None
 sabnzbd_client = SabnzbdClient(
     host="http://localhost",
@@ -197,20 +197,20 @@ http_session = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global varno, qbittorrent, http_session
+    global aria2, qbittorrent, http_session
     try:
-        varno = VarnoHttpClient("http://127.0.0.1:6800/jsonrpc")
+        aria2 = Aria2HttpClient("http://localhost:6800/jsonrpc")
     except Exception as e:
-        LOGGER.warning(f"LAMBU Engine connection failed in lifespan: {e}")
+        LOGGER.warning(f"Aria2 connection failed in lifespan: {e}")
     try:
         qbittorrent = await create_client("http://localhost:8090/api/v2/")
     except Exception as e:
         LOGGER.warning(f"Qbittorrent connection failed in lifespan: {e}")
     http_session = ClientSession(connector=TCPConnector(limit=0), auto_decompress=True, timeout=ClientTimeout(total=None, sock_connect=15, sock_read=120))
     yield
-    if varno:
+    if aria2:
         try:
-            await varno.close()
+            await aria2.close()
         except Exception:
             pass
     if qbittorrent:
@@ -824,8 +824,8 @@ async def api_hls_probe_vps(request: Request):
         if rp.scheme and rp.netloc:
             hdrs["Origin"] = f"{rp.scheme}://{rp.netloc}"
     try:
-        async with ClientSession(connector=TCPConnector(ssl=False)) as sess:
-            async with sess.get(url, headers=hdrs, allow_redirects=True, timeout=ClientTimeout(total=5)) as resp:
+        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=False)) as sess:
+            async with sess.get(url, headers=hdrs, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                 if resp.status != 200:
                     return JSONResponse({"ok": False, "reason": f"http_{resp.status}"})
                 head = await resp.content.read(16384)
@@ -1062,7 +1062,7 @@ async def handle_torrent(request: Request):
                     "files": [],
                     "engine": "",
                     "error": "Rename failed.",
-                    "message": "Cannot rename LAMBU file",
+                    "message": "Cannot rename aria2c torrent file",
                 }
         else:
             selected_files, unselected_files = extract_file_ids(data)
@@ -1072,7 +1072,7 @@ async def handle_torrent(request: Request):
                 await set_qbittorrent(gid, selected_files, unselected_files)
             else:
                 selected_files = ",".join(selected_files)
-                await set_varno(gid, selected_files)
+                await set_aria2(gid, selected_files)
             content = {
                 "files": [],
                 "engine": "",
@@ -1088,10 +1088,10 @@ async def handle_torrent(request: Request):
                 res = await qbittorrent.torrents.files(gid)
                 content = make_tree(res, "qbittorrent")
             else:
-                res = await varno.getFiles(gid)
-                op = await varno.getOption(gid)
+                res = await aria2.getFiles(gid)
+                op = await aria2.getOption(gid)
                 fpath = f"{op['dir']}/"
-                content = make_tree(res, "varno", fpath)
+                content = make_tree(res, "aria2", fpath)
         except (ClientError, TimeoutError, Exception, AQError) as e:
             LOGGER.error(str(e))
             content = {
@@ -1140,8 +1140,8 @@ async def set_qbittorrent(gid, selected_files, unselected_files):
         LOGGER.error(f"Verification Failed! Hash: {gid}")
 
 
-async def set_varno(gid, selected_files):
-    res = await varno.changeOption(gid, {"select-file": selected_files})
+async def set_aria2(gid, selected_files):
+    res = await aria2.changeOption(gid, {"select-file": selected_files})
     if res == "OK":
         LOGGER.info(f"Verified! Gid: {gid}")
     else:

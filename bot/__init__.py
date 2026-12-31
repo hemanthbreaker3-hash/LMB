@@ -120,7 +120,7 @@ qb_torrents = {}
 jd_downloads = {}
 nzb_jobs = {}
 user_data = {}
-varno_options = {}
+aria2_options = {}
 qbit_options = {}
 nzb_options = {}
 queued_dl = {}
@@ -144,7 +144,7 @@ var_list = [
     "UPSTREAM_BRANCH",
 ]
 auth_chats = {}
-excluded_extensions = ["varno", "!qB"]
+excluded_extensions = ["aria2", "!qB"]
 included_extensions = []
 drives_names = []
 drives_ids = []

@@ -528,10 +528,10 @@ class TelegramDownloadHelper:
                     LOGGER.warning(f"Error downloading Mega link {url}: {e}")
             elif is_magnet(url) or (is_url(url) and (url.endswith(".torrent") or "magnet:" in url)):
                 try:
-                    from ..download_utils.varno_download import add_varno_download
+                    from ..download_utils.aria2_download import add_aria2_download
                     orig_link = self._listener.link
                     self._listener.link = url
-                    await add_varno_download(self._listener, path, "", None, None)
+                    await add_aria2_download(self._listener, path, "", None, None)
                     self._listener.link = orig_link
                     found_any = True
                 except Exception as e:
