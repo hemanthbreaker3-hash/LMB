@@ -61,13 +61,15 @@ rclone --version >/dev/null
 qbittorrent-nox --version >/dev/null
 APT_EOF
 
+# 1b. Install minimal Rust toolchain once (cached independently of requirements.txt)
+RUN command -v cargo >/dev/null 2>&1 || (curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal)
+
 # 2. Install ONLY missing or out-of-spec Python packages (never reinstall already-installed ones)
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=cache,target=/root/.cache/pip \
     <<'PIP_EOF'
 set -e
-command -v cargo >/dev/null 2>&1 || (curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal)
 PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip uninstall --python /wzvenv/bin/python pyrogram kurigram pyrofork wzgram wzxpyro >/dev/null 2>&1 || true
 
 /wzvenv/bin/python -c "import packaging" 2>/dev/null || uv pip install --python /wzvenv/bin/python packaging >/dev/null 2>&1 || true
@@ -123,13 +125,13 @@ PYCHECK
 
 if [ -s /tmp/req-missing.txt ]; then
   echo "Installing ONLY missing/outdated Python packages ($(wc -l < /tmp/req-missing.txt) pkg(s))..."
-  PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --upgrade-strategy only-if-needed -r /tmp/req-missing.txt
+  PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python -r /tmp/req-missing.txt
 else
   echo "All requirements.txt packages are already installed — skipping pip install."
 fi
 rm -f /tmp/req-missing.txt
 
-/wzvenv/bin/python -c "import yt_dlp" 2>/dev/null || uv pip install --python /wzvenv/bin/python --pre "yt-dlp[default,curl-cffi]" yt-dlp-ejs || true
+/wzvenv/bin/python -c "import yt_dlp" 2>/dev/null || uv pip install --python /wzvenv/bin/python --prerelease=allow "yt-dlp[default,curl-cffi]" yt-dlp-ejs || true
 /wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python mega mega.py >/dev/null 2>&1 || true
 ls /root/.cache/ms-playwright/chromium-* >/dev/null 2>&1 || /wzvenv/bin/playwright install --with-deps chromium || true
 /wzvenv/bin/python -c "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK', 'cbgram=' + cbgram.__version__, 'cbcrypto=' + cbcrypto.__version__, cbcrypto.backend())"
