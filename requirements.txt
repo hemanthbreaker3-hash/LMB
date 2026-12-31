@@ -1,6 +1,6 @@
 # Core Async & Telegram
-cbcrypto>=0.8.4
-cbgram>=3.1.11
+cbcrypto>=0.8.3
+cbgram>=3.1.10
 uvloop
 aiofiles
 aiohttp
@@ -11,6 +11,7 @@ cloudscraper
 tenacity>=8.2.0
 
 # Downloaders & Cloud Storage
+aioaria2
 aioqbt
 yt-dlp[default,curl-cffi]
 yt-dlp-ejs

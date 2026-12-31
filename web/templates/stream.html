@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="referrer" content="no-referrer">
     <meta name="theme-color" content="#06080f">
-    <title>Watch · LAMBU</title>
+    <title>Watch · LMB</title>
     <link rel="icon"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230c1428'/%3E%3Cpath d='M34 28v44l38-22z' fill='%233D87FF'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -400,7 +400,7 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
                 <span class="brand-mark">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
                 </span>
-                <span>LAMBU</span>
+                <span>LMB</span>
             </a>
             <div class="now-title" id="nowTitle">Loading media…</div>
             <div class="top-actions">
@@ -421,7 +421,7 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
                 <movi-player id="player" controls playsinline preload="auto" sw="auto" resume fastseek stablevolume subtitlepicker spinnerdelay="0 0" crossorigin="anonymous"></movi-player>
                 <div class="overlay" id="overlay">
                     <div class="spinner" id="spinner"></div>
-                    <b id="overlayTitle">Preparing LAMBU Stream</b>
+                    <b id="overlayTitle">Preparing LMB Stream</b>
                     <span id="overlayDesc">Connecting to Telegram media servers…</span>
                 </div>
             </div>
@@ -512,7 +512,7 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
 
             function showError(title, desc) {
                 el("root").innerHTML =
-                    '<div class="err-box"><h2></h2><p></p><a class="btn primary" href="/">Back to LAMBU</a></div>';
+                    '<div class="err-box"><h2></h2><p></p><a class="btn primary" href="/">Back to LMB</a></div>';
                 el("root").querySelector("h2").textContent = title;
                 el("root").querySelector("p").textContent = desc;
             }
@@ -536,14 +536,14 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
                     var n;
                     while ((n = walker.nextNode())) {
                         if (/movi[\s_-]?player/i.test(n.nodeValue)) {
-                            n.nodeValue = n.nodeValue.replace(/movi[\s_-]?player/gi, "LAMBU");
+                            n.nodeValue = n.nodeValue.replace(/movi[\s_-]?player/gi, "LMB");
                         }
                     }
                     p.shadowRoot.querySelectorAll("[title],[aria-label]").forEach(function (node) {
                         ["title", "aria-label"].forEach(function (attr) {
                             var v = node.getAttribute(attr);
                             if (v && /movi[\s_-]?player/i.test(v)) {
-                                node.setAttribute(attr, v.replace(/movi[\s_-]?player/gi, "LAMBU"));
+                                node.setAttribute(attr, v.replace(/movi[\s_-]?player/gi, "LMB"));
                             }
                         });
                     });
@@ -714,7 +714,7 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
             function start(info) {
                 FILE = info.name || "Untitled";
                 MIME = info.mime || "";
-                document.title = FILE + " · LAMBU";
+                document.title = FILE + " · LMB";
                 el("fileTitle").textContent = FILE;
                 el("nowTitle").textContent = FILE;
                 el("dlBtn").href = DIRECT;
@@ -820,7 +820,7 @@ button, .button, .btn, [role="button"], input[type="button"], input[type="submit
                     } else {
                         showError(
                             "Stream Offline",
-                            "Could not connect to the LAMBU stream service. Please try again shortly."
+                            "Could not connect to the LMB stream service. Please try again shortly."
                         );
                     }
                 });

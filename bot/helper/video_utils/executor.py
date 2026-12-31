@@ -183,7 +183,7 @@ class VidEcxecutor(FFProgress):
     @staticmethod
     def _build_status_label(mode, data=None):
         data = data or {}
-        label = VID_MODE.get(mode, str(mode or 'LAMBU').replace('_', ' ').title())
+        label = VID_MODE.get(mode, str(mode or 'LMB').replace('_', ' ').title())
         if mode == 'vid_vid':
             merge_mode = str(data.get('merge_mode', 'normal')).strip().lower()
             return f"Video + Video ({'Advanced' if merge_mode == 'advanced' else 'Normal'})"

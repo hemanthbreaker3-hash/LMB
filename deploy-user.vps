@@ -4,7 +4,7 @@ set -Eeuo pipefail
 APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$APP_DIR"
 fail(){ echo "ERROR: $*" >&2; exit 1; }
-info(){ echo "[LAMBU-nonroot] $*"; }
+info(){ echo "[LMB-nonroot] $*"; }
 warn(){ echo "[WARN] $*" >&2; }
 
 sed -i 's/\r$//' start.sh deploy.vps deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
@@ -328,14 +328,10 @@ PYENV
 
 # Check core external programs; warn only for tools that cannot be auto-fetched user-locally.
 missing=()
-if ! command -v varno >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
-  _varch="$(uname -m)"; case "$_varch" in x86_64|amd64) _varch="amd64" ;; aarch64|arm64) _varch="arm64" ;; *) _varch="" ;; esac
-  if [[ -n "$_varch" ]]; then mkdir -p "$HOME/.local/bin" /tmp/varno_u && curl -fsSL "https://github.com/DownloaderZone/Varno/releases/latest/download/varno-linux-${_varch}.tar.gz" -o /tmp/varno_u/v.tar.gz && tar -xzf /tmp/varno_u/v.tar.gz -C /tmp/varno_u && install -m 0755 /tmp/varno_u/varno "$HOME/.local/bin/varno" || true; rm -rf /tmp/varno_u; fi
-fi
-for cmd in ffmpeg varno 7z rclone mediainfo; do command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd"); done
+for cmd in ffmpeg aria2c 7z rclone mediainfo; do command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd"); done
 if ((${#missing[@]})); then
   warn "Some system tools are not installed: ${missing[*]}"
-  warn "The VPS administrator may need to install these tools (varno/mediainfo); non-root mode cannot use apt/sudo."
+  warn "The VPS administrator may need to install these tools (aria2c/mediainfo); non-root mode cannot use apt/sudo."
 fi
 
 cat > run-user.sh <<'RUN'

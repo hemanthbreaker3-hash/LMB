@@ -89,6 +89,7 @@ class TelegramUploader:
         self._sent_msg = None
         self._user_session = self._listener.transmission_mode in ("user", "both")
         self._hu: HypertgUpload | None = None
+        self._active_hus: set = set()
         self._file_progress_map = {}
         self._speed_map = {}
         self._error = ""
@@ -216,7 +217,7 @@ class TelegramUploader:
                         TgClient.bot.send_message,
                         chat_id=self._listener.user_id,
                         text=(
-                            f"<b>💎 LAMBU · Task Started</b>\n"
+                            f"<b>💎 LMB · Task Started</b>\n"
                             f"<a href='{self._listener.source_url}'>Source</a>"
                         ),
                         link_preview_options=LinkPreviewOptions(is_disabled=True),
@@ -996,8 +997,10 @@ class TelegramUploader:
                     + (1 if TgClient.user else 0)
                     + 1
                 )
-                _cfg_threads = int(getattr(Config, 'HYPER_THREADS', 0) or 0)
-                ul_sem = Semaphore(_cfg_threads if _cfg_threads > 0 else min(8, max(2, pool_sz)))
+                # Keep multi-file upload concurrency DC-safe (each file already uses
+                # cbgram's multi-socket Rust pipeline; flooding >3 files at once triggers
+                # Telegram's [-500 No workers running] on upload.SaveBigFilePart).
+                ul_sem = Semaphore(min(3, max(1, pool_sz)))
 
                 async def _run_parallel_job(pos, dirpath, file_, f_path, part_user_session, s_idx):
                     async with ul_sem:
@@ -1186,9 +1189,11 @@ class TelegramUploader:
         ):
             self._thumb = None
         self._is_corrupted = False
+        hu = None
         try:
             hu = HypertgUpload(self)
             self._hu = hu
+            self._active_hus.add(hu)
             target_msg = reply_anchor or self._sent_msg
 
             sent_msg = await hu.upload(
@@ -1247,6 +1252,9 @@ class TelegramUploader:
             err_type = "RPCError: " if isinstance(err, RPCError) else ""
             LOGGER.error(f"{err_type}{err}. Path: {o_path}", exc_info=True)
             raise err
+        finally:
+            if hu is not None:
+                self._active_hus.discard(hu)
 
     @property
     def speed(self):
@@ -1269,4 +1277,10 @@ class TelegramUploader:
     async def cancel_task(self):
         self._listener.is_cancelled = True
         LOGGER.info(f"Cancelling Upload: {self._listener.name}")
+        for hu in list(self._active_hus):
+            try:
+                await hu.cancel()
+            except Exception:
+                pass
+        self._active_hus.clear()
         await self._listener.on_upload_error("Your upload has been stopped!")

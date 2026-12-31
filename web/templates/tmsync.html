@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Track Manager · Pro Timeline Sync &amp; Cut Editor · LAMBU</title>
+  <title>Track Manager · Pro Timeline Sync &amp; Cut Editor · LMB</title>
   <script type="module" src="https://cdn.jsdelivr.net/npm/movi-player/dist/element.js"></script>
   <style>
     :root {
@@ -322,7 +322,7 @@
 <body>
   <div class="wrap">
     <header>
-      <h1>🎛️ LAMBU Web Sync Editor <span class="badge">Multi-Track Timeline</span> <span class="badge-inf">∞ No Timeout</span></h1>
+      <h1>🎛️ LMB Web Sync Editor <span class="badge">Multi-Track Timeline</span> <span class="badge-inf">∞ No Timeout</span></h1>
       <div class="row">
         <button class="btn-primary" onclick="document.getElementById('localVideoInput').click()">📁 Local Device Video</button>
         <input id="localVideoInput" type="file" accept="video/*,.mkv,.mp4,.webm,.mov" style="display:none;" onchange="handleLocalVideoSelect(this)" />
@@ -1355,7 +1355,7 @@
       if (pendingAutoPlay) { pendingAutoPlay = false; try { videoEl.play(); } catch (_) {} if (isLiveAudioActive()) syncAudioEl.play().catch(() => {}); }
       if ("mediaSession" in navigator) {
         try {
-          navigator.mediaSession.metadata = new MediaMetadata({ title: (curFile() && curFile().name) || "LAMBU Editor", artist: "Track Manager" });
+          navigator.mediaSession.metadata = new MediaMetadata({ title: (curFile() && curFile().name) || "LMB Editor", artist: "Track Manager" });
           navigator.mediaSession.setActionHandler("play", () => { videoEl.play(); if (isLiveAudioActive()) syncAudioEl.play().catch(() => {}); });
           navigator.mediaSession.setActionHandler("pause", () => { videoEl.pause(); syncAudioEl.pause(); });
           navigator.mediaSession.setActionHandler("seekbackward", () => seekBy(-10));

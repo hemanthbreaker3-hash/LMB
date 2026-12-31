@@ -109,7 +109,7 @@ def _cleanup_child_daemons():
     my_pid = os.getpid()
     raw_names = [
         "gunicorn",
-        BinConfig.VARNO_NAME,
+        BinConfig.ARIA2_NAME,
         BinConfig.QBIT_NAME,
         BinConfig.FFMPEG_NAME,
         BinConfig.RCLONE_NAME,
@@ -160,7 +160,7 @@ def _cleanup_child_daemons():
         except OSError:
             pass
 
-    # Brief grace period so gunicorn/varno/qbit release bound ports cleanly
+    # Brief grace period so gunicorn/aria2/qbit release bound ports cleanly
     import time
     deadline = time.monotonic() + 1.5
     alive = set(matched_pids)
