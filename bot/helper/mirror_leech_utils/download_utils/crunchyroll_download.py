@@ -975,7 +975,7 @@ class CrunchyrollHelper:
                 "show": episode["series"],
                 "season_number": str(season_no),
                 "episode_id": str(ep_no),
-                "encoded_by": "LAMBU-Crunchyroll",
+                "encoded_by": "LMB-Crunchyroll",
             },
         )
         self._wipe()

@@ -38,7 +38,7 @@ os.environ.setdefault("CBGRAM_PIPELINE", "1")
 os.environ.setdefault("CBGRAM_PIPELINE_CONNS", "8")
 os.environ.setdefault("CBGRAM_PIPELINE_SOCKETS", "8")
 os.environ.setdefault("CBGRAM_PIPELINE_THREADS", "8")
-os.environ.setdefault("CBGRAM_PIPELINE_PREFETCH", "32")
+os.environ.setdefault("CBGRAM_PIPELINE_PREFETCH", "16")
 os.environ.setdefault("CBGRAM_PIPELINE_BLOCK_MIB", "4")
 os.environ.setdefault("CBGRAM_DL_PARALLEL", "1")
 os.environ.setdefault("CBGRAM_DL_ADAPTIVE", "1")
@@ -46,7 +46,7 @@ os.environ.setdefault("CBGRAM_WARM_DCS", "1")
 os.environ.setdefault("CBGRAM_SLOW_START", "1")
 os.environ.setdefault("CBGRAM_SOCKET_BUFFER", "4194304")
 os.environ.setdefault("CBCRYPTO_MAX_SOCKETS", "16")
-os.environ.setdefault("CBCRYPTO_MIN_CONNS", "8")
+os.environ.setdefault("CBCRYPTO_MIN_CONNS", "4")
 # Max-throughput Telegram MTProto defaults for cbgram>=3.1.11 + cbcrypto>=0.8.4 Rust core:
 os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "32")
 os.environ.setdefault("CBGRAM_WORKERS", "64")
@@ -57,8 +57,8 @@ os.environ.setdefault("CBGRAM_UPLOAD_POOL_BOT", "4")
 os.environ.setdefault("CBGRAM_UPLOAD_POOL_USER", "8")
 os.environ.setdefault("CBGRAM_UPLOAD_POOL_PREMIUM", "12")
 os.environ.setdefault("CBGRAM_DL_WORKERS_BOT", "8")
-os.environ.setdefault("CBGRAM_DL_WORKERS_USER", "12")
-os.environ.setdefault("CBGRAM_DL_WORKERS_PREMIUM", "16")
+os.environ.setdefault("CBGRAM_DL_WORKERS_USER", "16")
+os.environ.setdefault("CBGRAM_DL_WORKERS_PREMIUM", "24")
 os.environ.setdefault("CBGRAM_DL_POOL_BOT", "4")
 os.environ.setdefault("CBGRAM_DL_POOL_USER", "8")
 os.environ.setdefault("CBGRAM_DL_POOL_PREMIUM", "12")
@@ -344,7 +344,7 @@ class TgClient:
         except Exception:
             _cb_ver, _cc_ver, _cb_backend = "unknown", "unknown", "unavailable"
         LOGGER.info(
-            "LAMBU cbgram v%s + cbcrypto v%s ready "
+            "LMB cbgram v%s + cbcrypto v%s ready "
             "(rust_core=%s pipeline=%s backend=%s, uvloop=%s, max_concurrent=%s, workers=%s)",
             _cb_ver,
             _cc_ver,
@@ -382,12 +382,12 @@ class TgClient:
                 1, min(64, int(os.environ.get("CBGRAM_MAX_CONCURRENT", "32")))
             ),
             "workers": eff_workers,
-            "upload_workers": max(4, min(32, int(os.environ.get("CBGRAM_UPLOAD_WORKERS", "12")))),
-            "download_workers": max(4, min(32, int(os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "12")))),
+            "upload_workers": max(4, min(32, int(os.environ.get("CBGRAM_UPLOAD_WORKERS", "16")))),
+            "download_workers": max(4, min(32, int(os.environ.get("CBGRAM_DOWNLOAD_WORKERS", "16")))),
             "sleep_threshold": kwargs.get("sleep_threshold", 30),
             "skip_updates": False,
             "flood_control": True,
-            "auto_no_updates": no_updates,
+            "auto_no_updates": True,
             "fetch_stories": False,
             "fetch_stickers": False,
         }.items():
@@ -419,7 +419,7 @@ class TgClient:
         await sleep(delay)
         try:
             hbot = cls.cbtgClient(
-                f"LAMBU-HBot{no}",
+                f"LMB-HBot{no}",
                 bot_token=b_token,
                 no_updates=True,
                 proxy=proxy,
@@ -443,7 +443,7 @@ class TgClient:
     async def start_hclient(cls, no, b_token, proxy=None):
         try:
             hbot = cls.cbtgClient(
-                f"LAMBU-HBot{no}",
+                f"LMB-HBot{no}",
                 bot_token=b_token,
                 no_updates=True,
                 proxy=proxy,
@@ -494,7 +494,7 @@ class TgClient:
         await sleep(delay)
         try:
             sbot = cls.cbtgClient(
-                f"LAMBU-SBot{no}",
+                f"LMB-SBot{no}",
                 bot_token=b_token,
                 no_updates=True,
                 proxy=proxy,
@@ -512,7 +512,7 @@ class TgClient:
     async def start_sclient(cls, no, b_token, proxy=None):
         try:
             sbot = cls.cbtgClient(
-                f"LAMBU-SBot{no}",
+                f"LMB-SBot{no}",
                 bot_token=b_token,
                 no_updates=True,
                 proxy=proxy,
@@ -550,7 +550,7 @@ class TgClient:
         await sleep(delay)
         try:
             huser = cls.cbtgClient(
-                f"LAMBU-HUser{no}",
+                f"LMB-HUser{no}",
                 session_string=session_string,
                 sleep_threshold=60,
                 no_updates=True,
@@ -578,7 +578,7 @@ class TgClient:
     async def start_huser(cls, no, session_string, proxy=None):
         try:
             huser = cls.cbtgClient(
-                f"LAMBU-HUser{no}",
+                f"LMB-HUser{no}",
                 session_string=session_string,
                 sleep_threshold=60,
                 no_updates=True,
@@ -634,7 +634,7 @@ class TgClient:
         cls.ID = Config.BOT_TOKEN.split(":", 1)[0]
         cls.PARTITION = db_partition_id(cls.ID)
         cls.bot = cls.cbtgClient(
-            f"LAMBU-Bot{cls.ID}",
+            f"LMB-Bot{cls.ID}",
             bot_token=Config.BOT_TOKEN,
             workdir=str(SESSION_STORAGE_DIR),
             no_updates=False,
@@ -658,7 +658,7 @@ class TgClient:
             await sync_bot_premium_emojis(cls.bot)
         except Exception as exc:
             LOGGER.debug("Premium emoji sync skipped: %s", exc)
-        LOGGER.info(f"LAMBU Bot : [@{cls.BNAME}] Started!")
+        LOGGER.info(f"LMB Bot : [@{cls.BNAME}] Started!")
 
     @classmethod
     def _sync_split_size_with_premium(cls):
@@ -683,7 +683,7 @@ class TgClient:
         await sleep(delay)
         try:
             cls.user = cls.cbtgClient(
-                "LAMBU-User",
+                "LMB-User",
                 session_string=Config.USER_SESSION_STRING.strip(),
                 sleep_threshold=60,
                 no_updates=True,
@@ -704,7 +704,7 @@ class TgClient:
             cls._sync_split_size_with_premium()
             uname = me.username or me.first_name
             LOGGER.info(
-                "LAMBU User : [%s] Started! Premium=%s upload_limit=%s bytes",
+                "LMB User : [%s] Started! Premium=%s upload_limit=%s bytes",
                 uname, cls.IS_PREMIUM_USER, cls.MAX_SPLIT_SIZE,
             )
             bot_loop.create_task(cls.warm_peer_cache(cls.user))
@@ -724,7 +724,7 @@ class TgClient:
         session_str = str(getattr(Config, "USER_SESSION_STRING", "") or "").strip()
         if session_str:
             LOGGER.info("Generating client from USER_SESSION_STRING")
-            for _sf in SESSION_STORAGE_DIR.glob("LAMBU-User.session*"):
+            for _sf in SESSION_STORAGE_DIR.glob("LMB-User.session*"):
                 with suppress(OSError):
                     _sf.unlink()
             try:
@@ -734,7 +734,7 @@ class TgClient:
                             await cls.user._close_fast_upload_sessions()
                         await cls.user.stop()
                 cls.user = cls.cbtgClient(
-                    "LAMBU-User",
+                    "LMB-User",
                     session_string=session_str,
                     sleep_threshold=60,
                     no_updates=True,
@@ -760,7 +760,7 @@ class TgClient:
                 cls._sync_split_size_with_premium()
                 uname = me.username or me.first_name
                 LOGGER.info(
-                    "LAMBU User : [%s] Started! Premium=%s upload_limit=%s bytes",
+                    "LMB User : [%s] Started! Premium=%s upload_limit=%s bytes",
                     uname, cls.IS_PREMIUM_USER, cls.MAX_SPLIT_SIZE,
                 )
                 bot_loop.create_task(cls.warm_peer_cache(cls.user))
@@ -835,7 +835,7 @@ class TgClient:
                         await existing._close_fast_upload_sessions()
                     await existing.stop()
                 cls.personal_users.pop(user_id, None)
-            name = f"LAMBU-PUser-{user_id}"
+            name = f"LMB-PUser-{user_id}"
             client = cls.cbtgClient(
                 name,
                 session_string=session_clean,
@@ -919,7 +919,7 @@ class TgClient:
                         await cli.stop()
                 try:
                     cli = cls.cbtgClient(
-                        f"LAMBU-UserBot-{user_id}-{fingerprint[:12]}",
+                        f"LMB-UserBot-{user_id}-{fingerprint[:12]}",
                         bot_token=token,
                         no_updates=True,
                     )

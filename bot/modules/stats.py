@@ -47,7 +47,7 @@ from ..helper.telegram_helper.message_utils import (
 from ..version import get_version
 
 commands = {
-    "varno": ([BinConfig.VARNO_NAME, "--version"], r"varno\s+([\d.]+)"),
+    "aria2": ([BinConfig.ARIA2_NAME, "--version"], r"aria2 version ([\d.]+)"),
     "qBittorrent": ([BinConfig.QBIT_NAME, "--version"], r"qBittorrent v([\d.]+)"),
     "SABnzbd+": (
         [BinConfig.SABNZBD_NAME, "--version"],
@@ -115,7 +115,7 @@ async def get_stats(event, key="home"):
         btns.data_button("⚙️ Pkgs Stats", f"stats {user_id} stpkgs")
         btns.data_button("🛑 Task Limits", f"stats {user_id} tlimits")
         btns.data_button("⚡ Sys Tasks", f"stats {user_id} systasks")
-        msg = f"<b>🚀 LAMBU System Dashboard</b> <code>{get_version()}</code>\n\n<blockquote>Select a category below to inspect live performance, engine versions, and task limits.</blockquote>"
+        msg = "<b>📊 Bot & OS System Dashboard</b>\n\n<blockquote>Select an option below to view details.</blockquote>"
     elif key == "stbot":
         total, used, free, disk = disk_usage("/")
         swap = swap_memory()
@@ -125,13 +125,9 @@ async def get_stats(event, key="home"):
         bot_ram_mb = res["ram_mb"]
         bot_ram_total = bot_ram_mb * 1024 * 1024
         user = Process().username()
-        bot_ram_used = 0
-        for p in process_iter(["username", "memory_info"]):
-            try:
-                if p.info.get("username") == user and p.info.get("memory_info"):
-                    bot_ram_used += p.info["memory_info"].rss
-            except (NoSuchProcess, AccessDenied):
-                continue
+        bot_ram_used = sum(
+            p.memory_info().rss for p in process_iter() if p.username() == user
+        )
         bot_ram_free = max(0, bot_ram_total - bot_ram_used)
         bot_ram_pct = (
             round((bot_ram_used / bot_ram_total * 100), 2) if bot_ram_total > 0 else 0
@@ -159,7 +155,7 @@ async def get_stats(event, key="home"):
 ⚡ <b>CPU Core Allocation:</b>
 • <b>Instance Cores:</b> {instance_cpu}
 • <b>Total Cores:</b> {sys_cpu} | <b>P-Cores:</b> {p_cores} | <b>V-Cores:</b> {v_cores}
-• <b>Usable Cores:</b> {len(Process().cpu_affinity()) if hasattr(Process(), 'cpu_affinity') else (sys_cpu or 1)}
+• <b>Usable Cores:</b> {len(Process().cpu_affinity())}
 
 💾 <b>Disk I/O Statistics:</b>
 {get_progress_bar_string(disk)} {disk}%
@@ -172,8 +168,6 @@ async def get_stats(event, key="home"):
         sys_cpu = cpu_count(logical=True)
         p_cores = cpu_count(logical=False)
         v_cores = (sys_cpu or 0) - (p_cores or 0)
-        _net = net_io_counters()
-        _cfreq = cpu_freq()
         msg = f"""<b>💻 Operating System & Network Statistics</b>
 
 <blockquote>🐧 <b>OS Information:</b>
@@ -182,13 +176,13 @@ async def get_stats(event, key="home"):
 • <b>Arch:</b> {platform()}
 
 🌐 <b>Network Usage:</b>
-• <b>Uploaded:</b> {get_readable_file_size(_net.bytes_sent) if _net else "N/A"}
-• <b>Downloaded:</b> {get_readable_file_size(_net.bytes_recv) if _net else "N/A"}
-• <b>Total I/O:</b> {get_readable_file_size(_net.bytes_recv + _net.bytes_sent) if _net else "N/A"}
+• <b>Uploaded:</b> {get_readable_file_size(net_io_counters().bytes_sent)}
+• <b>Downloaded:</b> {get_readable_file_size(net_io_counters().bytes_recv)}
+• <b>Total I/O:</b> {get_readable_file_size(net_io_counters().bytes_recv + net_io_counters().bytes_sent)}
 
 ⚡ <b>Processor Load:</b>
 {get_progress_bar_string(cpu_usage)} {cpu_usage}%
-• <b>CPU Frequency:</b> {f"{_cfreq.current / 1000:.2f} GHz" if _cfreq else "N/A"}
+• <b>CPU Frequency:</b> {f"{cpu_freq().current / 1000:.2f} GHz" if cpu_freq() else "N/A"}
 • <b>Average Load:</b> {"%, ".join(str(round((x / (cpu_count() or 1) * 100), 2)) for x in getloadavg())}% (1m, 5m, 15m)
 • <b>Total Cores:</b> {sys_cpu} (P: {p_cores} | V: {v_cores})</blockquote>
 """
@@ -197,19 +191,12 @@ async def get_stats(event, key="home"):
         changelog = git_info.commit_msg() or "N/A"
         if git_info.commit_hash() != "unknown":
             changelog += f" (<code>{git_info.commit_hash()}</code>)"
-        official_v = get_version()
-        _up_repo = (Config.UPSTREAM_REPO or "").strip().rstrip("/")
-        if "github.com/" in _up_repo:
-            _slug = _up_repo.split("github.com/", 1)[1].removesuffix(".git")
-            _raw_url = f"https://raw.githubusercontent.com/{_slug}/{Config.UPSTREAM_BRANCH or 'main'}/bot/version.py"
-            _res = (
-                await cmd_exec(
-                    f"curl -fsSL '{_raw_url}' | python3 -",
-                    True,
-                )
-            )[0].strip()
-            if _res:
-                official_v = _res
+        official_v = (
+            await cmd_exec(
+                f"curl -o latestversion.py https://raw.githubusercontent.com/SilentDemonSD/LMB/{Config.UPSTREAM_BRANCH}/bot/version.py -s && python3 latestversion.py && rm latestversion.py",
+                True,
+            )
+        )[0]
         msg = f"""<b>📦 Repository Version Information</b>
 
 <blockquote>• <b>Last Updated:</b> {last_commit}
@@ -225,7 +212,7 @@ async def get_stats(event, key="home"):
         msg = f"""<b>⚙️ Engine & Package Versions</b>
 
 <blockquote>• <b>Python:</b> v{get_v("python", "3.12.3")}
-• <b>LAMBU:</b> v{get_v("varno", "4.0.0")}
+• <b>Aria2:</b> v{get_v("aria2", "1.37.0")}
 • <b>qBittorrent:</b> v{get_v("qBittorrent", "5.3.1")}
 • <b>SABnzbd+:</b> v{get_v("SABnzbd+", "5.2.0 RC2")}
 • <b>Rclone:</b> v{get_v("rclone", "1.60.1")}

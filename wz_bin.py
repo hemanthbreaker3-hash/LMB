@@ -4,7 +4,7 @@ Works across:
 1. Docker images (`mysterysd/wzmlx:wzadv` + `mysterysd/wzmlx:m-tools`) where a
    compiled `wz_bin*.so` extension or custom binary names may exist.
 2. Direct VPS / systemd / virtualenv deployments where standard Debian/Ubuntu
-   binaries (`varno`, `qbittorrent-nox`, `ffmpeg`, `rclone`, `sabnzbdplus`)
+   binaries (`aria2c`, `qbittorrent-nox`, `ffmpeg`, `rclone`, `sabnzbdplus`)
    are installed.
 """
 
@@ -15,7 +15,7 @@ import site
 import sys
 
 _DEFAULT_BINS = (
-    ("varno", "xvarno"),
+    ("aria2c", "xaria2c"),
     ("qbittorrent-nox", "xqbittorrent-nox", "qbit"),
     ("ffmpeg", "xffmpeg"),
     ("rclone", "xrclone"),

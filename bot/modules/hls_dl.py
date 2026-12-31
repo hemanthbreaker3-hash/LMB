@@ -684,7 +684,7 @@ async def hls_leech(client, message):
             buttons.url_button("🌐 Open HLS Browser (Address Bar)", web_url)
         buttons.data_button("✖ Cancel", f"hls cancel {mid}")
         text = (
-            "<b>🌐 LAMBU HLS Browser &amp; 1DM+ Sniffer</b>\n\n"
+            "<b>🌐 LMB HLS Browser &amp; 1DM+ Sniffer</b>\n\n"
             + (
                 "Tap <b>Open HLS Browser</b> below, paste your webpage URL, direct <code>.m3u8</code>, or range link "
                 "(e.g. <code>ep[01-12]</code>) in the address bar, preview <b>Quality, Languages, Subtitles &amp; Size</b>, "

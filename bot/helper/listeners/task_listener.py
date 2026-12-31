@@ -80,7 +80,7 @@ class TaskListener(TaskConfig):
                 for intvl in list(st.values()):
                     intvl.cancel()
             intervals["status"].clear()
-            await gather(TorrentManager.varno.purgeDownloadResult(), delete_status())
+            await gather(TorrentManager.aria2.purgeDownloadResult(), delete_status())
 
     def clear(self):
         self.subname = ""
@@ -177,7 +177,7 @@ class TaskListener(TaskConfig):
             LOGGER.warning(f'Ignoring duplicate on_download_complete for task {self.mid}: {self.name}')
             return
         self._post_dl_started = True
-        # Every supported downloader backend (Varno, qBittorrent, NZB,
+        # Every supported downloader backend (Aria2, qBittorrent, NZB,
         # JDownloader, Mega, Google Drive, Rclone, yt-dlp, Telegram and
         # direct HTTP) converges here. Keep opt-in post-download media tools
         # in this shared path so their behavior does not depend on the source.
@@ -270,10 +270,13 @@ class TaskListener(TaskConfig):
 
         if not await aiopath.exists(f"{self.dir}/{self.name}"):
             try:
-                files = await listdir(self.dir)
+                files = [
+                    f for f in await listdir(self.dir)
+                    if not f.endswith(".temp") and f != "yt-dlp-thumb"
+                ]
+                if not files:
+                    raise FileNotFoundError(f"No completed downloaded file found in {self.dir}")
                 self.name = files[-1]
-                if self.name == "yt-dlp-thumb":
-                    self.name = files[0]
             except Exception as e:
                 await self.on_upload_error(str(e))
                 return
@@ -344,6 +347,19 @@ class TaskListener(TaskConfig):
 
         self.size = await get_path_size(dl_path)
         self.is_file = await aiopath.isfile(dl_path)
+
+        if self.size <= 0:
+            await self.on_upload_error(
+                f"Download produced an empty (0 B) file: {escape(str(self.name))}"
+            )
+            return
+        expected_tg_size = int(getattr(self, "_expected_tg_size", 0) or 0)
+        if expected_tg_size > 0 and self.is_file and self.size != expected_tg_size:
+            await self.on_upload_error(
+                f"Incomplete Telegram download ({get_readable_file_size(self.size)} / "
+                f"{get_readable_file_size(expected_tg_size)}). Aborting before processing/upload."
+            )
+            return
 
         if self.seed:
             up_dir = self.up_dir = f"{self.dir}10000"
@@ -876,7 +892,7 @@ class TaskListener(TaskConfig):
                     tg,
                     gid,
                     "up",
-                    "hul" if Config.USE_HYPER and TgClient.helper_bots else "",
+                    "hul" if Config.USE_HYPER else "cb",
                 )
             await gather(
                 update_status_message(self.message.chat.id),
@@ -1255,7 +1271,7 @@ class TaskListener(TaskConfig):
             else f"<b>🛑 Task Download Stopped</b>\n\n"
             f"<blockquote>• <b>Reason:</b> {escape(str(error))}\n"
             f"• <b>Task Size:</b> {get_readable_file_size(self.size)}\n"
-            f"• <b>Time Elapsed:</b> {get_readable_time(time() - self.message.date.timestamp()) if getattr(self.message, 'date', None) else '0s'}\n"
+            f"• <b>Time Elapsed:</b> {get_readable_time(time() - self.message.date.timestamp())}\n"
             f"• <b>In Mode:</b> {in_mode}\n"
             f"• <b>Out Mode:</b> {out_mode}\n"
             f"• <b>User:</b> {self.tag}</blockquote>"
@@ -1307,20 +1323,7 @@ class TaskListener(TaskConfig):
             if self.mid in task_dict:
                 del task_dict[self.mid]
             count = len(task_dict)
-        self._ensure_mode()
-        in_mode = str(self.mode[0]) if len(self.mode) > 0 else "Unknown"
-        out_mode = str(self.mode[1]) if len(self.mode) > 1 else ("#Leech" if self.is_leech else "#Mirror")
-        msg_date = getattr(self.message, "date", None)
-        elapsed_sec = (time() - msg_date.timestamp()) if msg_date else 0
-        err_card = (
-            f"<b>🛑 Upload Stopped</b>\n\n"
-            f"<blockquote>• <b>Reason:</b> {escape(str(error))}\n"
-            f"• <b>Task Size:</b> {get_readable_file_size(self.size)}\n"
-            f"• <b>Elapsed:</b> {get_readable_time(elapsed_sec)}\n"
-            f"• <b>Mode:</b> {escape(in_mode)} ➜ {escape(out_mode)}\n"
-            f"• <b>User:</b> {self.tag}</blockquote>"
-        )
-        await send_message(self.message, err_card)
+        await send_message(self.message, f"{self.tag} {escape(str(error))}")
         await delete_links(self.message)
         if count == 0:
             await self.clean()

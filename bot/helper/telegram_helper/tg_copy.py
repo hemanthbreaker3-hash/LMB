@@ -24,6 +24,7 @@ class CopyAborted(Exception):
 async def call_with_flood_retry(
     method, *args, _cancel=None, _max_wait=0, _on_flood=None, **kwargs
 ):
+    transient_attempts = 0
     while True:
         try:
             return await method(*args, **kwargs)
@@ -37,6 +38,37 @@ async def call_with_flood_retry(
             while left > 0:
                 if _cancel is not None and _cancel():
                     raise CopyAborted("cancelled while waiting out a flood limit")
+                await sleep(min(WAIT_SLICE, left))
+                left -= WAIT_SLICE
+        except Exception as err:
+            err_up = str(err).upper()
+            is_5xx = (
+                abs(int(getattr(err, "CODE", 0) or 0)) in (500, 503)
+                or any(
+                    tok in err_up
+                    for tok in (
+                        "NO WORKERS RUNNING",
+                        "RESTARTING ITS WORKERS",
+                        "-500",
+                        "-503",
+                        "SERVICE_UNAVAILABLE",
+                        "TIMEOUT",
+                        "TIMED OUT",
+                        "INTERDC_CALL_ERROR",
+                    )
+                )
+            )
+            if not is_5xx or transient_attempts >= 5:
+                raise
+            transient_attempts += 1
+            left = min(25, 5 * transient_attempts)
+            LOGGER.warning(
+                f"Telegram transient error on {method.__name__} "
+                f"(attempt {transient_attempts}/5, retry in {left}s): {err}"
+            )
+            while left > 0:
+                if _cancel is not None and _cancel():
+                    raise CopyAborted("cancelled while waiting for Telegram server recovery")
                 await sleep(min(WAIT_SLICE, left))
                 left -= WAIT_SLICE
 

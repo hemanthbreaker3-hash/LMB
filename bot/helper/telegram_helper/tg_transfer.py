@@ -165,10 +165,10 @@ async def close_shared_pools():
 
 
 class HypertgTransfer:
-    def __init__(self, obj):
+    def __init__(self, obj, force_clients: bool = False):
         self._obj = obj
         self._listener = obj._listener
-        if not Config.USE_HYPER:
+        if not Config.USE_HYPER and not force_clients:
             self.clients = {}
             self.client_ids = []
             self.num_clients = 0

@@ -89,6 +89,7 @@ class TelegramUploader:
         self._sent_msg = None
         self._user_session = self._listener.transmission_mode in ("user", "both")
         self._hu: HypertgUpload | None = None
+        self._active_hus: set = set()
         self._file_progress_map = {}
         self._speed_map = {}
         self._error = ""
@@ -180,34 +181,46 @@ class TelegramUploader:
         if self._user_session and TgClient.user is None:
             self._user_session = False
 
-        # Prefer sudo-configured leech chat as the PRIMARY upload target.
-        # User session (if present) uploads there first at full MTProto speed;
-        # the bot then copies to user DM + dumps (no user session on those hops).
-        leech_dests = getattr(self._listener, "leech_dests", None) or []
-        first_dump = None
-        if leech_dests:
-            fd = leech_dests[0]
-            first_dump = fd[0] if isinstance(fd, (tuple, list)) else fd
-
-        merge_exclusive = bool(getattr(self._listener, "merge_dump_exclusive", False))
-        parsed_bot_dump, parsed_bot_dump_thread = (
-            (None, None)
-            if merge_exclusive
-            else (parse_dest(Config.LEECH_LOG_CHAT) if Config.LEECH_LOG_CHAT else (None, None))
-        )
-        if parsed_bot_dump and parsed_bot_dump != self._listener.user_id:
-            self._listener.up_dest = parsed_bot_dump
-            self._listener.chat_thread_id = parsed_bot_dump_thread
-        elif not getattr(self._listener, "up_dest", None) and first_dump:
+        # Exclusive merged-dump routing: when AUTO_MERGE_DUMP is configured for
+        # a merge task, upload ONLY to merged dump(s) — never to normal dumps.
+        merged_only = bool(getattr(self._listener, "merged_dump_only", False))
+        merged_dests = getattr(self._listener, "merged_dump_dests", None) or []
+        if merged_only and merged_dests:
+            md0 = merged_dests[0]
+            first_dump = md0[0] if isinstance(md0, (tuple, list)) else md0
+            first_thread = md0[1] if isinstance(md0, (tuple, list)) and len(md0) > 1 else None
             self._listener.up_dest = first_dump
-            if leech_dests and isinstance(leech_dests[0], (tuple, list)) and len(leech_dests[0]) > 1:
-                self._listener.chat_thread_id = leech_dests[0][1]
+            self._listener.chat_thread_id = first_thread
+            if TgClient.user is not None and self._listener.up_dest:
+                self._user_session = True
+            has_primary_dump = bool(self._listener.up_dest)
+        else:
+            # Prefer sudo-configured leech chat as the PRIMARY upload target.
+            # User session (if present) uploads there first at full MTProto speed;
+            # the bot then copies to user DM + dumps (no user session on those hops).
+            leech_dests = getattr(self._listener, "leech_dests", None) or []
+            first_dump = None
+            if leech_dests:
+                fd = leech_dests[0]
+                first_dump = fd[0] if isinstance(fd, (tuple, list)) else fd
 
-        if TgClient.user is not None and (Config.LEECH_LOG_CHAT or self._listener.up_dest or first_dump):
-            # Always prefer user session for the primary high-speed upload hop to leech/dump chat.
-            self._user_session = True
+            parsed_bot_dump, parsed_bot_dump_thread = (
+                parse_dest(Config.LEECH_LOG_CHAT) if Config.LEECH_LOG_CHAT else (None, None)
+            )
+            if parsed_bot_dump and parsed_bot_dump != self._listener.user_id:
+                self._listener.up_dest = parsed_bot_dump
+                self._listener.chat_thread_id = parsed_bot_dump_thread
+            elif not getattr(self._listener, "up_dest", None) and first_dump:
+                self._listener.up_dest = first_dump
+                if leech_dests and isinstance(leech_dests[0], (tuple, list)) and len(leech_dests[0]) > 1:
+                    self._listener.chat_thread_id = leech_dests[0][1]
 
-        if not self._listener.up_dest and not Config.LEECH_LOG_CHAT and not first_dump:
+            if TgClient.user is not None and (Config.LEECH_LOG_CHAT or self._listener.up_dest or first_dump):
+                # Always prefer user session for the primary high-speed upload hop to leech/dump chat.
+                self._user_session = True
+            has_primary_dump = bool(self._listener.up_dest or Config.LEECH_LOG_CHAT or first_dump)
+
+        if not has_primary_dump:
             # No leech chat configured — upload directly to User PM via bot only.
             if self._listener.pm_msg is not None:
                 self._sent_msg = self._listener.pm_msg
@@ -219,7 +232,7 @@ class TelegramUploader:
                         TgClient.bot.send_message,
                         chat_id=self._listener.user_id,
                         text=(
-                            f"<b>💎 LAMBU · Task Started</b>\n"
+                            f"<b>💎 LMB · Task Started</b>\n"
                             f"<a href='{self._listener.source_url}'>Source</a>"
                         ),
                         link_preview_options=LinkPreviewOptions(is_disabled=True),
@@ -722,13 +735,11 @@ class TelegramUploader:
                         else:
                             LOGGER.error(f"Failed to deliver upload to Bot PM: {err_text}")
 
-            # 2) Copy to primary, command-specific, and per-user extra dumps.
-            if getattr(self._listener, "merge_dump_exclusive", False):
-                # Merge dump(s) configured: copy ONLY to merged dump(s), never normal dumps.
-                extras = [
-                    (self._listener.up_dest, self._listener.chat_thread_id),
-                    *getattr(self._listener, "leech_dests", ()),
-                ]
+            # 2) Copy to configured dumps.
+            # When merged_dump_only is active for a merge task, fan out ONLY to
+            # merged_dump_dests and skip all normal dumps / key dumps / tmv rules.
+            if getattr(self._listener, "merged_dump_only", False) and getattr(self._listener, "merged_dump_dests", None):
+                extras = list(self._listener.merged_dump_dests)
             else:
                 extras = [
                     (self._listener.up_dest, self._listener.chat_thread_id),
@@ -743,21 +754,21 @@ class TelegramUploader:
                         kd_cid, kd_tid = parse_dest(kd)
                         if kd_cid:
                             extras.append((kd_cid, kd_tid))
-            # Match /tmv custom dump rules: "." = all files; keyword = match in filename or caption
-            if not getattr(self._listener, "merge_dump_exclusive", False) and (tmv_rules := getattr(self._listener, "tmv_dump_rules", None)):
-                fname_low = str(entry.get("file_", "") or "").lower()
-                cap_low = str(entry.get("caption", "") or "").lower()
-                for rule in tmv_rules:
-                    if not isinstance(rule, dict):
-                        continue
-                    r_name = str(rule.get("name", ".") or ".").strip().lower()
-                    r_chat = rule.get("chat_id", "")
-                    if not r_chat:
-                        continue
-                    if r_name == "." or r_name in fname_low or r_name in cap_low:
-                        d_cid, d_tid = parse_dest(r_chat)
-                        if d_cid:
-                            extras.append((d_cid, d_tid))
+                # Match /tmv custom dump rules: "." = all files; keyword = match in filename or caption
+                if tmv_rules := getattr(self._listener, "tmv_dump_rules", None):
+                    fname_low = str(entry.get("file_", "") or "").lower()
+                    cap_low = str(entry.get("caption", "") or "").lower()
+                    for rule in tmv_rules:
+                        if not isinstance(rule, dict):
+                            continue
+                        r_name = str(rule.get("name", ".") or ".").strip().lower()
+                        r_chat = rule.get("chat_id", "")
+                        if not r_chat:
+                            continue
+                        if r_name == "." or r_name in fname_low or r_name in cap_low:
+                            d_cid, d_tid = parse_dest(r_chat)
+                            if d_cid:
+                                extras.append((d_cid, d_tid))
             primary_thread = (
                 self._listener.chat_thread_id
                 if copy_from_chat == self._listener.up_dest
@@ -1006,8 +1017,10 @@ class TelegramUploader:
                     + (1 if TgClient.user else 0)
                     + 1
                 )
-                _cfg_threads = int(getattr(Config, 'HYPER_THREADS', 0) or 0)
-                ul_sem = Semaphore(min(_cfg_threads, 4) if _cfg_threads > 0 else min(3, max(1, pool_sz)))
+                # Keep multi-file upload concurrency DC-safe (each file already uses
+                # cbgram's multi-socket Rust pipeline; flooding >3 files at once triggers
+                # Telegram's [-500 No workers running] on upload.SaveBigFilePart).
+                ul_sem = Semaphore(min(3, max(1, pool_sz)))
 
                 async def _run_parallel_job(pos, dirpath, file_, f_path, part_user_session, s_idx):
                     async with ul_sem:
@@ -1196,9 +1209,11 @@ class TelegramUploader:
         ):
             self._thumb = None
         self._is_corrupted = False
+        hu = None
         try:
             hu = HypertgUpload(self)
             self._hu = hu
+            self._active_hus.add(hu)
             target_msg = reply_anchor or self._sent_msg
 
             sent_msg = await hu.upload(
@@ -1257,6 +1272,9 @@ class TelegramUploader:
             err_type = "RPCError: " if isinstance(err, RPCError) else ""
             LOGGER.error(f"{err_type}{err}. Path: {o_path}", exc_info=True)
             raise err
+        finally:
+            if hu is not None:
+                self._active_hus.discard(hu)
 
     @property
     def speed(self):
@@ -1279,4 +1297,10 @@ class TelegramUploader:
     async def cancel_task(self):
         self._listener.is_cancelled = True
         LOGGER.info(f"Cancelling Upload: {self._listener.name}")
+        for hu in list(self._active_hus):
+            try:
+                await hu.cancel()
+            except Exception:
+                pass
+        self._active_hus.clear()
         await self._listener.on_upload_error("Your upload has been stopped!")

@@ -21,8 +21,8 @@ services:
     ports:
       - "${HYDRA_PORT:-5076}:5076"
     volumes:
-      - ./configs/nzbhydra2:/config
-      - ./downloads:/downloads
+      - ${LMB_DATA_DIR:-.}/configs/nzbhydra2:/config
+      - ${LMB_DATA_DIR:-.}/downloads:/downloads
 
   lmb:
     build:
@@ -34,7 +34,7 @@ services:
     ports:
       - "${BASE_URL_PORT:-8080}:${BASE_URL_PORT:-8080}"
     env_file:
-      - .env
+      - ${LMB_ENV_FILE:-.env}
     environment:
       BASE_URL_PORT: ${BASE_URL_PORT:-8080}
       TUNNEL_URL_FILE: /data/tunnel_url.txt
@@ -42,34 +42,32 @@ services:
       HYDRA_IP: ${HYDRA_IP:-http://nzbhydra2:5076}
       HYDRA_API_KEY: ${HYDRA_API_KEY:-}
       CBGRAM_RUST_CORE: ${CBGRAM_RUST_CORE:-1}
-      CBGRAM_RUST_AUTH: ${CBGRAM_RUST_AUTH:-1}
       CBGRAM_UVLOOP: ${CBGRAM_UVLOOP:-1}
-      CBGRAM_NATIVE_TL: ${CBGRAM_NATIVE_TL:-1}
-      CBGRAM_PIPELINE: ${CBGRAM_PIPELINE:-1}
-      CBGRAM_SLOW_START: ${CBGRAM_SLOW_START:-1}
-      CBGRAM_SOCKET_BUFFER: ${CBGRAM_SOCKET_BUFFER:-4194304}
       CBGRAM_MAX_CONCURRENT: ${CBGRAM_MAX_CONCURRENT:-32}
       CBGRAM_WORKERS: ${CBGRAM_WORKERS:-64}
-      CBGRAM_UPLOAD_WORKERS_BOT: ${CBGRAM_UPLOAD_WORKERS_BOT:-8}
-      CBGRAM_UPLOAD_WORKERS_USER: ${CBGRAM_UPLOAD_WORKERS_USER:-12}
-      CBGRAM_UPLOAD_WORKERS_PREMIUM: ${CBGRAM_UPLOAD_WORKERS_PREMIUM:-16}
-      CBGRAM_DL_WORKERS_BOT: ${CBGRAM_DL_WORKERS_BOT:-8}
-      CBGRAM_DL_WORKERS_USER: ${CBGRAM_DL_WORKERS_USER:-12}
-      CBGRAM_DL_WORKERS_PREMIUM: ${CBGRAM_DL_WORKERS_PREMIUM:-16}
+      CBGRAM_UPLOAD_WORKERS: ${CBGRAM_UPLOAD_WORKERS:-8}
+      CBGRAM_DOWNLOAD_WORKERS: ${CBGRAM_DOWNLOAD_WORKERS:-16}
       CBGRAM_SESSION_DIR: ${CBGRAM_SESSION_DIR:-/usr/src/app/.sessions}
-      VARNO_RPC_SECRET: ${VARNO_RPC_SECRET:-lambu_rpc}
+    labels:
+      com.lmb.managed: "true"
+      com.lmb.instance: "${LMB_INSTANCE_NAME:-default}"
+      com.lmb.dir: "${LMB_SCRIPT_DIR:-.}"
+      com.lmb.data_dir: "${LMB_DATA_DIR:-.}"
+      com.lmb.env_file: "${LMB_ENV_FILE:-.env}"
+      com.lmb.port: "${BASE_URL_PORT:-8080}"
+      com.lmb.hydra_port: "${HYDRA_PORT:-5076}"
     volumes:
       - tunnel_data:/data
-      - ./.sessions:/usr/src/app/.sessions
-      - ./downloads:/usr/src/app/downloads
-      - ./thumbnails:/usr/src/app/thumbnails
-      - ./tokens:/usr/src/app/tokens
-      - ./rclone:/usr/src/app/rclone
-      - ./cookies:/usr/src/app/cookies
-      - ./Images:/usr/src/app/Images
-      - ./configs:/usr/src/app/configs
-      - ./logs:/usr/src/app/logs
-      - ./config.py:/usr/src/app/config.py:ro
+      - ${LMB_DATA_DIR:-.}/.sessions:/usr/src/app/.sessions
+      - ${LMB_DATA_DIR:-.}/downloads:/usr/src/app/downloads
+      - ${LMB_DATA_DIR:-.}/thumbnails:/usr/src/app/thumbnails
+      - ${LMB_DATA_DIR:-.}/tokens:/usr/src/app/tokens
+      - ${LMB_DATA_DIR:-.}/rclone:/usr/src/app/rclone
+      - ${LMB_DATA_DIR:-.}/cookies:/usr/src/app/cookies
+      - ${LMB_DATA_DIR:-.}/Images:/usr/src/app/Images
+      - ${LMB_DATA_DIR:-.}/configs:/usr/src/app/configs
+      - ${LMB_DATA_DIR:-.}/logs:/usr/src/app/logs
+      - ${LMB_CONFIG_PY:-./config.py}:/usr/src/app/config.py:ro
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f 'python.*-m bot' >/dev/null || exit 1"]
       interval: 20s

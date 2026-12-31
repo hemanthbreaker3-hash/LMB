@@ -1,5 +1,7 @@
 import re
 from asyncio import Lock, sleep
+from difflib import SequenceMatcher
+import unicodedata
 from io import BytesIO
 from os import path as ospath
 from time import time
@@ -141,16 +143,148 @@ def user_lang(user):
     return code.split("-")[0][:2] or "en"
 
 
+def _normalize_title_tokens(text):
+    """Normalize a title for strict almost-exact comparison (NFKD, lowercase, alphanumeric tokens)."""
+    if not text:
+        return "", []
+    text = unicodedata.normalize("NFKD", str(text))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.lower().replace("&", " and ")
+    text = re.sub(r"[\W_]+", " ", text, flags=re.UNICODE)
+    words = [w for w in text.split() if w]
+    return " ".join(words), words
+
+
+def _title_match_score(query, candidate):
+    """Strict almost-exact title matcher with ZERO extra words allowed.
+
+    Examples:
+      - "King" vs "King" -> 1.0 (accepted)
+      - "King" vs "Frisco King" -> 0.0 (rejected: extra word)
+      - "King" vs "The King" -> 0.0 (rejected: extra word on 1-word title)
+      - "King" vs "Lion King" -> 0.0 (rejected: extra word)
+      - "Spider-Man" vs "Spider Man" -> 1.0 (accepted)
+      - "Bahubali" vs "Baahubali" -> >=0.90 (accepted: minor spelling variant, same word count)
+    """
+    q_norm, q_words = _normalize_title_tokens(query)
+    c_norm, c_words = _normalize_title_tokens(candidate)
+    if not q_words or not c_words:
+        return 0.0
+
+    if q_norm == c_norm:
+        return 1.0
+
+    q_compact = "".join(q_words)
+    c_compact = "".join(c_words)
+    if q_compact == c_compact:
+        return 0.99
+
+    # Reject any candidate with extra or missing words.
+    # Only exception: optional leading "the" on multi-word titles (len >= 2) when the rest is identical.
+    if len(q_words) != len(c_words):
+        if len(q_words) >= 2 and len(c_words) == len(q_words) + 1 and c_words[0] == "the" and c_words[1:] == q_words:
+            return 0.95
+        if len(c_words) >= 2 and len(q_words) == len(c_words) + 1 and q_words[0] == "the" and q_words[1:] == c_words:
+            return 0.95
+        return 0.0
+
+    # Same word count: enforce strict almost-exact similarity per word and overall.
+    if len(q_words) == 1:
+        qw, cw = q_words[0], c_words[0]
+        # Short single-word titles (<= 4 chars, e.g. "King") must match exactly so "King" never matches "Ring"/"Kong".
+        if len(qw) <= 4 or len(cw) <= 4:
+            return 0.0
+        if abs(len(qw) - len(cw)) > 1:
+            return 0.0
+        ratio = SequenceMatcher(None, qw, cw).ratio()
+        return ratio if ratio >= 0.90 else 0.0
+
+    # Multi-word titles with identical word count: every word must align closely.
+    for qw, cw in zip(q_words, c_words):
+        if qw == cw:
+            continue
+        if len(qw) <= 3 or len(cw) <= 3:
+            return 0.0
+        if abs(len(qw) - len(cw)) > 2:
+            return 0.0
+        if SequenceMatcher(None, qw, cw).ratio() < 0.80:
+            return 0.0
+
+    overall = SequenceMatcher(None, q_norm, c_norm).ratio()
+    return overall if overall >= 0.90 else 0.0
+
+
+def _best_tmdb_match(results, title, year=None):
+    """Pick the best TMDb result whose title is an exact or almost-exact match (no extra words)."""
+    year_int = None
+    if year:
+        try:
+            year_int = int(str(year).strip()[:4])
+        except ValueError:
+            year_int = None
+
+    candidates = []
+    for result in results:
+        if result.get("media_type") == "person":
+            continue
+        cand_titles = [
+            result.get("title"),
+            result.get("name"),
+            result.get("original_title"),
+            result.get("original_name"),
+        ]
+        best_score = 0.0
+        for ct in cand_titles:
+            if not ct:
+                continue
+            sc = _title_match_score(title, ct)
+            if sc > best_score:
+                best_score = sc
+        if best_score <= 0.0:
+            continue
+
+        date_str = str(result.get("release_date") or result.get("first_air_date") or "")
+        r_year = None
+        if len(date_str) >= 4 and date_str[:4].isdigit():
+            r_year = int(date_str[:4])
+
+        year_rank = 0
+        if year_int is not None and r_year is not None:
+            if r_year == year_int:
+                year_rank = 2
+            elif abs(r_year - year_int) == 1:
+                year_rank = 1
+            else:
+                # If user/filename explicitly gave a year and TMDb year is off by >1 year, deprioritize strongly
+                year_rank = -1
+
+        has_img = 1 if (result.get("backdrop_path") or result.get("poster_path")) else 0
+        popularity = float(result.get("popularity") or 0.0)
+        candidates.append((year_rank, round(best_score, 4), has_img, popularity, result))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+    return candidates[0][4]
+
+
 async def _get_anilist_poster_link(title, year=None, as_doc=False):
     query = """
     query ($search: String) {
-      Media(search: $search, type: ANIME) {
-        bannerImage
-        coverImage {
-          extraLarge
-          large
+      Page(page: 1, perPage: 10) {
+        media(search: $search, type: ANIME) {
+          title {
+            romaji
+            english
+            native
+          }
+          bannerImage
+          coverImage {
+            extraLarge
+            large
+          }
+          seasonYear
         }
-        seasonYear
       }
     }
     """
@@ -164,11 +298,45 @@ async def _get_anilist_poster_link(title, year=None, as_doc=False):
                 if r.status != 200:
                     return None
                 data = await r.json(content_type=None)
-                media = (data.get("data") or {}).get("Media")
-                if not media:
+                media_list = ((data.get("data") or {}).get("Page") or {}).get("media") or []
+                if not media_list:
                     return None
-                cover = media.get("coverImage") or {}
-                banner = media.get("bannerImage")
+
+                year_int = None
+                if year:
+                    try:
+                        year_int = int(str(year).strip()[:4])
+                    except ValueError:
+                        year_int = None
+
+                best_media = None
+                best_key = None
+                for media in media_list:
+                    t_obj = media.get("title") or {}
+                    sc = max(
+                        (
+                            _title_match_score(title, t_obj.get(k))
+                            for k in ("english", "romaji", "native")
+                            if t_obj.get(k)
+                        ),
+                        default=0.0,
+                    )
+                    if sc <= 0.0:
+                        continue
+                    sy = media.get("seasonYear")
+                    yr = 0
+                    if year_int is not None and isinstance(sy, int):
+                        yr = 2 if sy == year_int else (1 if abs(sy - year_int) == 1 else -1)
+                    key = (yr, round(sc, 4))
+                    if best_key is None or key > best_key:
+                        best_key = key
+                        best_media = media
+
+                if not best_media:
+                    LOGGER.info(f"No exact/almost-exact AniList match for '{title}'")
+                    return None
+                cover = best_media.get("coverImage") or {}
+                banner = best_media.get("bannerImage")
                 if as_doc:
                     return cover.get("extraLarge") or cover.get("large") or banner
                 return banner or cover.get("extraLarge") or cover.get("large")
@@ -214,20 +382,17 @@ async def get_tmdb_poster_link(title, year=None, as_doc=False, lang="en"):
                     if r.get("media_type") != "person"
                 ]
                 if not results:
-                    LOGGER.info(f"No TMDb results for '{title}', trying AniList fallback")
+                    LOGGER.info(f"No TMDb results for '{title}', trying strict AniList lookup")
                     break
 
-                first = results[0]
-                if year:
-                    for result in results:
-                        date = (
-                            result.get("release_date")
-                            or result.get("first_air_date")
-                            or ""
-                        )
-                        if date.startswith(year):
-                            first = result
-                            break
+                first = _best_tmdb_match(results, title, year=year)
+                if not first:
+                    LOGGER.info(
+                        f"No exact/almost-exact TMDb match for '{title}' "
+                        f"(rejected {len(results)} non-exact result(s))"
+                    )
+                    break
+
                 media_type = first.get("media_type", "movie")
 
                 img_params = {"include_image_language": f"{lang},en,null"}
