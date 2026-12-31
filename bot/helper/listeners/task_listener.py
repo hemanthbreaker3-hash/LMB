@@ -270,10 +270,13 @@ class TaskListener(TaskConfig):
 
         if not await aiopath.exists(f"{self.dir}/{self.name}"):
             try:
-                files = await listdir(self.dir)
+                files = [
+                    f for f in await listdir(self.dir)
+                    if not f.endswith(".temp") and f != "yt-dlp-thumb"
+                ]
+                if not files:
+                    raise FileNotFoundError(f"No completed downloaded file found in {self.dir}")
                 self.name = files[-1]
-                if self.name == "yt-dlp-thumb":
-                    self.name = files[0]
             except Exception as e:
                 await self.on_upload_error(str(e))
                 return
@@ -344,6 +347,19 @@ class TaskListener(TaskConfig):
 
         self.size = await get_path_size(dl_path)
         self.is_file = await aiopath.isfile(dl_path)
+
+        if self.size <= 0:
+            await self.on_upload_error(
+                f"Download produced an empty (0 B) file: {escape(str(self.name))}"
+            )
+            return
+        expected_tg_size = int(getattr(self, "_expected_tg_size", 0) or 0)
+        if expected_tg_size > 0 and self.is_file and self.size != expected_tg_size:
+            await self.on_upload_error(
+                f"Incomplete Telegram download ({get_readable_file_size(self.size)} / "
+                f"{get_readable_file_size(expected_tg_size)}). Aborting before processing/upload."
+            )
+            return
 
         if self.seed:
             up_dir = self.up_dir = f"{self.dir}10000"
@@ -876,7 +892,7 @@ class TaskListener(TaskConfig):
                     tg,
                     gid,
                     "up",
-                    "hul" if Config.USE_HYPER and TgClient.helper_bots else "",
+                    "hul" if Config.USE_HYPER else "cb",
                 )
             await gather(
                 update_status_message(self.message.chat.id),
