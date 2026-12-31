@@ -307,6 +307,7 @@ export LMB_INSTANCE_NAME="$DISPLAY_INSTANCE"
 export LMB_SCRIPT_DIR="$SCRIPT_DIR"
 export LMB_DATA_DIR="$DATA_DIR"
 export LMB_ENV_FILE="$ENV_FILE"
+[[ -f "${SCRIPT_DIR}/config.py" ]] || printf '# LMB config (environment variables in .env take precedence)\n' > "${SCRIPT_DIR}/config.py"
 if [[ -f "$INSTANCE_CONFIG_PY" ]]; then
   export LMB_CONFIG_PY="$INSTANCE_CONFIG_PY"
 else
@@ -551,9 +552,12 @@ for cfg_path in reversed(cfg_candidates):
         for k, v in ns.items():
             if k.isupper() and not k.startswith('__'):
                 cfg_keys.add(k)
-                # For extra named instances, do NOT inherit root config.py's BOT_TOKEN or BASE_URL
-                if instance_name and cfg_path == script_dir / 'config.py' and k in ('BOT_TOKEN', 'BASE_URL'):
-                    continue
+                # For extra named instances, never inherit BASE_URL, and only inherit BOT_TOKEN if no sibling instance already uses it
+                if instance_name and cfg_path == script_dir / 'config.py':
+                    if k == 'BASE_URL':
+                        continue
+                    if k == 'BOT_TOKEN' and str(v or '').strip() in other_bot_tokens:
+                        continue
                 if isinstance(v, (dict, list, tuple)):
                     values[k] = repr(v)
                 elif isinstance(v, bool):

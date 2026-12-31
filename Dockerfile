@@ -13,43 +13,51 @@ RUN test -x /wzvenv/bin/python || (echo "ERROR: base image does not provide /wzv
 # Placed BEFORE COPY requirements.txt so Python dependency edits never re-run apt!
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    set -e && \
-    NEEDED="build-essential gcc libc6-dev pkg-config libmagic1 libmagic-dev libffi-dev libssl-dev aria2 ffmpeg p7zip-full par2 rclone qbittorrent-nox sabnzbdplus cpulimit mediainfo curl procps lsof iproute2 git wget" && \
-    MISSING="" && \
-    for pkg in $NEEDED; do \
-      if ! dpkg -s "$pkg" >/dev/null 2>&1; then \
-        MISSING="$MISSING $pkg"; \
-      fi; \
-    done && \
-    if [ -n "$MISSING" ]; then \
-      echo "Installing missing apt packages:$MISSING" && \
-      apt-get update -qq && \
-      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $MISSING; \
-    else \
-      echo "All required apt packages are already installed — skipping apt install."; \
-    fi && \
-    if ! dpkg -s p7zip-rar >/dev/null 2>&1; then \
-      (apt-cache show p7zip-rar >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends p7zip-rar || true); \
-    fi && \
-    rm -f /usr/local/bin/aria2c && \
-    for bin in ffmpeg 7z rclone qbittorrent-nox; do \
-      if [ -e "/usr/local/bin/$bin" ] && ! "/usr/local/bin/$bin" --version >/dev/null 2>&1 && [ -x "/usr/bin/$bin" ]; then \
-        rm -f "/usr/local/bin/$bin"; \
-      fi; \
-    done && \
-    test -x /usr/bin/aria2c && /usr/bin/aria2c --version >/dev/null && ffmpeg -version >/dev/null && 7z --help >/dev/null && rclone --version >/dev/null && qbittorrent-nox --version >/dev/null
+    <<'APT_EOF'
+set -e
+NEEDED="build-essential gcc libc6-dev pkg-config libmagic1 libmagic-dev libffi-dev libssl-dev aria2 ffmpeg p7zip-full par2 rclone qbittorrent-nox sabnzbdplus cpulimit mediainfo curl procps lsof iproute2 git wget"
+MISSING=""
+for pkg in $NEEDED; do
+  if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+    MISSING="$MISSING $pkg"
+  fi
+done
+if [ -n "$MISSING" ]; then
+  echo "Installing missing apt packages:$MISSING"
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $MISSING
+else
+  echo "All required apt packages are already installed — skipping apt install."
+fi
+if ! dpkg -s p7zip-rar >/dev/null 2>&1; then
+  (apt-cache show p7zip-rar >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends p7zip-rar || true)
+fi
+rm -f /usr/local/bin/aria2c
+for bin in ffmpeg 7z rclone qbittorrent-nox; do
+  if [ -e "/usr/local/bin/$bin" ] && ! "/usr/local/bin/$bin" --version >/dev/null 2>&1 && [ -x "/usr/bin/$bin" ]; then
+    rm -f "/usr/local/bin/$bin"
+  fi
+done
+test -x /usr/bin/aria2c && /usr/bin/aria2c --version >/dev/null && ffmpeg -version >/dev/null && 7z --help >/dev/null && rclone --version >/dev/null && qbittorrent-nox --version >/dev/null
+APT_EOF
 
 # 2. Install ONLY missing or out-of-spec Python packages (never reinstall already-installed ones)
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=cache,target=/root/.cache/pip \
-    set -e && \
-    (command -v cargo >/dev/null 2>&1 || (curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal)) && \
-    (PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip uninstall --python /wzvenv/bin/python pyrogram kurigram pyrofork wzgram wzxpyro >/dev/null 2>&1 || true) && \
-    /wzvenv/bin/python - <<'PYCHECK' > /tmp/req-missing.txt
+    <<'PIP_EOF'
+set -e
+command -v cargo >/dev/null 2>&1 || (curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal)
+PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip uninstall --python /wzvenv/bin/python pyrogram kurigram pyrofork wzgram wzxpyro >/dev/null 2>&1 || true
+
+/wzvenv/bin/python -c "import packaging" 2>/dev/null || uv pip install --python /wzvenv/bin/python packaging >/dev/null 2>&1 || true
+/wzvenv/bin/python - <<'PYCHECK' > /tmp/req-missing.txt
 import importlib.metadata as im, re, pathlib
-from packaging.requirements import Requirement
-from packaging.version import Version
+try:
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+except Exception:
+    Requirement = Version = None
 
 installed = {}
 for dist in im.distributions():
@@ -64,6 +72,12 @@ for raw in pathlib.Path("requirements.txt").read_text(encoding="utf-8", errors="
         continue
     if line.startswith(("git+", "http://", "https://", "-e ", "--")):
         missing.append(line)
+        continue
+    if Requirement is None:
+        pkg_name = re.split(r"[<>=!~;\[@\s]", line, maxsplit=1)[0].strip()
+        norm = re.sub(r"[-_.]+", "-", pkg_name).lower()
+        if norm and norm not in installed:
+            missing.append(line)
         continue
     try:
         req = Requirement(line)
@@ -86,26 +100,35 @@ for raw in pathlib.Path("requirements.txt").read_text(encoding="utf-8", errors="
 for m in missing:
     print(m)
 PYCHECK
-    if [ -s /tmp/req-missing.txt ]; then \
-      echo "Installing ONLY missing/outdated Python packages ($(wc -l < /tmp/req-missing.txt) pkg(s))..." && \
-      PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --upgrade-strategy only-if-needed -r /tmp/req-missing.txt; \
-    else \
-      echo "All requirements.txt packages are already installed — skipping pip install."; \
-    fi && \
-    rm -f /tmp/req-missing.txt && \
-    (/wzvenv/bin/python -c "import yt_dlp" 2>/dev/null || uv pip install --python /wzvenv/bin/python --pre "yt-dlp[default,curl-cffi]" yt-dlp-ejs || true) && \
-    (/wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python mega mega.py >/dev/null 2>&1 || true) && \
-    (ls /root/.cache/ms-playwright/chromium-* >/dev/null 2>&1 || /wzvenv/bin/playwright install --with-deps chromium || true) && \
-    /wzvenv/bin/python -c "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK', 'cbgram=' + cbgram.__version__, 'cbcrypto=' + cbcrypto.__version__, cbcrypto.backend())" && \
-    (command -v mp4decrypt >/dev/null 2>&1 || ( \
-      ARCH="$(uname -m)" && \
-      if [ "$ARCH" = "x86_64" ]; then BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip"; \
-      elif [ "$ARCH" = "aarch64" ]; then BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.arm64-unknown-linux.zip"; fi && \
-      if [ -n "${BENTO_URL:-}" ]; then \
-        curl -fsSL "$BENTO_URL" -o /tmp/bento4.zip && \
-        /wzvenv/bin/python -c "import zipfile; z=zipfile.ZipFile('/tmp/bento4.zip'); m=[n for n in z.namelist() if n.endswith('/bin/mp4decrypt')][0]; open('/usr/local/bin/mp4decrypt','wb').write(z.read(m))" && \
-        chmod +x /usr/local/bin/mp4decrypt && rm -f /tmp/bento4.zip || true; \
-      fi))
+
+if [ -s /tmp/req-missing.txt ]; then
+  echo "Installing ONLY missing/outdated Python packages ($(wc -l < /tmp/req-missing.txt) pkg(s))..."
+  PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 uv pip install --python /wzvenv/bin/python --upgrade-strategy only-if-needed -r /tmp/req-missing.txt
+else
+  echo "All requirements.txt packages are already installed — skipping pip install."
+fi
+rm -f /tmp/req-missing.txt
+
+/wzvenv/bin/python -c "import yt_dlp" 2>/dev/null || uv pip install --python /wzvenv/bin/python --pre "yt-dlp[default,curl-cffi]" yt-dlp-ejs || true
+/wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python mega mega.py >/dev/null 2>&1 || true
+ls /root/.cache/ms-playwright/chromium-* >/dev/null 2>&1 || /wzvenv/bin/playwright install --with-deps chromium || true
+/wzvenv/bin/python -c "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK', 'cbgram=' + cbgram.__version__, 'cbcrypto=' + cbcrypto.__version__, cbcrypto.backend())"
+
+if ! command -v mp4decrypt >/dev/null 2>&1; then
+  ARCH="$(uname -m)"
+  BENTO_URL=""
+  if [ "$ARCH" = "x86_64" ]; then
+    BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip"
+  elif [ "$ARCH" = "aarch64" ]; then
+    BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.arm64-unknown-linux.zip"
+  fi
+  if [ -n "$BENTO_URL" ]; then
+    curl -fsSL "$BENTO_URL" -o /tmp/bento4.zip && \
+    /wzvenv/bin/python -c "import zipfile; z=zipfile.ZipFile('/tmp/bento4.zip'); m=[n for n in z.namelist() if n.endswith('/bin/mp4decrypt')][0]; open('/usr/local/bin/mp4decrypt','wb').write(z.read(m))" && \
+    chmod +x /usr/local/bin/mp4decrypt && rm -f /tmp/bento4.zip || true
+  fi
+fi
+PIP_EOF
 
 ARG LMB_BUILD_HASH=dev
 LABEL com.lmb.build_hash="${LMB_BUILD_HASH}"
