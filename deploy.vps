@@ -313,9 +313,24 @@ else
   export LMB_CONFIG_PY="${SCRIPT_DIR}/config.py"
 fi
 
-# Build Compose invocation with --env-file when available so ${BASE_URL_PORT}/${HYDRA_PORT} interpolate per instance
+# Build Compose invocation preserving all LMB_* / BuildKit vars even across sudo (env_reset)
 build_compose_cmd() {
-  COMPOSE=("${COMPOSE_BASE[@]}" -p "${COMPOSE_PROJECT_NAME}")
+  local env_args=(
+    "DOCKER_BUILDKIT=1"
+    "COMPOSE_DOCKER_CLI_BUILD=1"
+    "COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}"
+    "LMB_INSTANCE_NAME=${LMB_INSTANCE_NAME}"
+    "LMB_SCRIPT_DIR=${LMB_SCRIPT_DIR}"
+    "LMB_DATA_DIR=${LMB_DATA_DIR}"
+    "LMB_ENV_FILE=${LMB_ENV_FILE}"
+    "LMB_CONFIG_PY=${LMB_CONFIG_PY}"
+    "LMB_BUILD_HASH=${LMB_BUILD_HASH:-dev}"
+  )
+  if [[ "${COMPOSE_BASE[0]}" == "sudo" ]]; then
+    COMPOSE=(sudo env "${env_args[@]}" "${COMPOSE_BASE[@]:1}" -p "${COMPOSE_PROJECT_NAME}")
+  else
+    COMPOSE=(env "${env_args[@]}" "${COMPOSE_BASE[@]}" -p "${COMPOSE_PROJECT_NAME}")
+  fi
   if [[ -f "$ENV_FILE" ]]; then
     COMPOSE+=(--env-file "$ENV_FILE")
   fi
@@ -595,6 +610,11 @@ values.setdefault('CBGRAM_WORKERS', '64')
 values.setdefault('CBGRAM_UPLOAD_WORKERS', '8')
 values.setdefault('CBGRAM_DOWNLOAD_WORKERS', '16')
 values['CBGRAM_SESSION_DIR'] = '/usr/src/app/.sessions'
+values['LMB_ENV_FILE'] = os.environ['ENV_FILE']
+values['LMB_DATA_DIR'] = os.environ['DATA_DIR']
+values['LMB_SCRIPT_DIR'] = os.environ['SCRIPT_DIR']
+values['LMB_INSTANCE_NAME'] = instance_name or 'default'
+values['LMB_CONFIG_PY'] = os.environ.get('LMB_CONFIG_PY', str(script_dir / 'config.py'))
 
 own_port = os.environ.get('OWN_WEB_PORT', '').strip()
 explicit_port = os.environ.get('EXPLICIT_PORT_SET', '0') == '1'
@@ -701,6 +721,7 @@ print(h.hexdigest()[:16])
 PYHASH
 )"
 export LMB_BUILD_HASH
+build_compose_cmd
 
 LMB_IMG_HASH="$("${DOCKER[@]}" image inspect lmb-bot:latest --format '{{index .Config.Labels "com.lmb.build_hash"}}' 2>/dev/null || true)"
 TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q lmb-tunnel:latest 2>/dev/null | head -n 1 || true)"
