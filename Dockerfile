@@ -22,12 +22,28 @@ for pkg in $NEEDED; do
     MISSING="$MISSING $pkg"
   fi
 done
+APT_UPDATED=0
 if [ -n "$MISSING" ]; then
   echo "Installing missing apt packages:$MISSING"
   apt-get update -qq
+  APT_UPDATED=1
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $MISSING
 else
-  echo "All required apt packages are already installed — skipping apt install."
+  echo "All required apt packages are already installed — skipping bulk apt install."
+fi
+# Base image sometimes has dpkg metadata for aria2/ffmpeg/7z/rclone/qbittorrent-nox without working /usr/bin binaries.
+# Repair ONLY the specific missing/broken binary (never reinstall all packages).
+REPAIR=""
+if [ ! -x /usr/bin/aria2c ] || ! /usr/bin/aria2c --version >/dev/null 2>&1; then REPAIR="$REPAIR aria2"; fi
+if [ ! -x /usr/bin/ffmpeg ] && ! command -v ffmpeg >/dev/null 2>&1; then REPAIR="$REPAIR ffmpeg"; fi
+if [ ! -x /usr/bin/7z ] && ! command -v 7z >/dev/null 2>&1; then REPAIR="$REPAIR p7zip-full"; fi
+if [ ! -x /usr/bin/rclone ] && ! command -v rclone >/dev/null 2>&1; then REPAIR="$REPAIR rclone"; fi
+if [ ! -x /usr/bin/qbittorrent-nox ] && ! command -v qbittorrent-nox >/dev/null 2>&1; then REPAIR="$REPAIR qbittorrent-nox"; fi
+if [ -n "$REPAIR" ]; then
+  echo "Repairing missing binary package(s):$REPAIR"
+  [ "$APT_UPDATED" -eq 1 ] || apt-get update -qq
+  APT_UPDATED=1
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall --no-install-recommends $REPAIR
 fi
 if ! dpkg -s p7zip-rar >/dev/null 2>&1; then
   (apt-cache show p7zip-rar >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends p7zip-rar || true)
@@ -38,7 +54,11 @@ for bin in ffmpeg 7z rclone qbittorrent-nox; do
     rm -f "/usr/local/bin/$bin"
   fi
 done
-test -x /usr/bin/aria2c && /usr/bin/aria2c --version >/dev/null && ffmpeg -version >/dev/null && 7z --help >/dev/null && rclone --version >/dev/null && qbittorrent-nox --version >/dev/null
+/usr/bin/aria2c --version >/dev/null
+ffmpeg -version >/dev/null
+7z --help >/dev/null
+rclone --version >/dev/null
+qbittorrent-nox --version >/dev/null
 APT_EOF
 
 # 2. Install ONLY missing or out-of-spec Python packages (never reinstall already-installed ones)
