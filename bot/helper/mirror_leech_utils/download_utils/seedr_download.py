@@ -207,7 +207,7 @@ async def add_seedr_download(listener, path):
                 return
 
         path = f"{path}/{listener.name}"
-        a2c_opt = {"follow-torrent": "false", "follow-metalink": "false"}
+        a2c_opt = {"enable-metalink": "false"}
         directListener = DirectListener(path, listener, a2c_opt)
 
         async with task_dict_lock:

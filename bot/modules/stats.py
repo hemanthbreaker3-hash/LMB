@@ -47,7 +47,7 @@ from ..helper.telegram_helper.message_utils import (
 from ..version import get_version
 
 commands = {
-    "aria2": ([BinConfig.ARIA2_NAME, "--version"], r"aria2 version ([\d.]+)"),
+    "varno": ([BinConfig.VARNO_NAME, "--version"], r"varno\s+([\d.]+)"),
     "qBittorrent": ([BinConfig.QBIT_NAME, "--version"], r"qBittorrent v([\d.]+)"),
     "SABnzbd+": (
         [BinConfig.SABNZBD_NAME, "--version"],
@@ -212,7 +212,7 @@ async def get_stats(event, key="home"):
         msg = f"""<b>⚙️ Engine & Package Versions</b>
 
 <blockquote>• <b>Python:</b> v{get_v("python", "3.12.3")}
-• <b>Aria2:</b> v{get_v("aria2", "1.37.0")}
+• <b>LAMBU:</b> v{get_v("varno", "3.2.0")}
 • <b>qBittorrent:</b> v{get_v("qBittorrent", "5.3.1")}
 • <b>SABnzbd+:</b> v{get_v("SABnzbd+", "5.2.0 RC2")}
 • <b>Rclone:</b> v{get_v("rclone", "1.60.1")}

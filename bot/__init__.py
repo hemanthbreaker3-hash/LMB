@@ -8,27 +8,27 @@ _os.environ.setdefault("CBGRAM_PIPELINE", "1")
 _os.environ.setdefault("CBGRAM_PIPELINE_CONNS", "8")
 _os.environ.setdefault("CBGRAM_PIPELINE_SOCKETS", "8")
 _os.environ.setdefault("CBGRAM_PIPELINE_THREADS", "8")
-_os.environ.setdefault("CBGRAM_PIPELINE_PREFETCH", "16")
+_os.environ.setdefault("CBGRAM_PIPELINE_PREFETCH", "32")
 _os.environ.setdefault("CBGRAM_PIPELINE_BLOCK_MIB", "4")
 _os.environ.setdefault("CBGRAM_DL_PARALLEL", "1")
 _os.environ.setdefault("CBGRAM_DL_ADAPTIVE", "1")
 _os.environ.setdefault("CBGRAM_WARM_DCS", "1")
 _os.environ.setdefault("CBGRAM_SLOW_START", "1")
 _os.environ.setdefault("CBGRAM_SOCKET_BUFFER", "4194304")
-_os.environ.setdefault("CBCRYPTO_MAX_SOCKETS", "32")
+_os.environ.setdefault("CBCRYPTO_MAX_SOCKETS", "16")
 _os.environ.setdefault("CBCRYPTO_MIN_CONNS", "8")
 # Max-throughput Telegram MTProto tuning for cbgram>=3.1.11 + cbcrypto>=0.8.4 Rust engine:
-_os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "64")
+_os.environ.setdefault("CBGRAM_MAX_CONCURRENT", "32")
 _os.environ.setdefault("CBGRAM_WORKERS", "64")
-_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_BOT", "16")
-_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_USER", "24")
-_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_PREMIUM", "32")
-_os.environ.setdefault("CBGRAM_UPLOAD_POOL_BOT", "8")
-_os.environ.setdefault("CBGRAM_UPLOAD_POOL_USER", "16")
-_os.environ.setdefault("CBGRAM_UPLOAD_POOL_PREMIUM", "24")
+_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_BOT", "8")
+_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_USER", "12")
+_os.environ.setdefault("CBGRAM_UPLOAD_WORKERS_PREMIUM", "16")
+_os.environ.setdefault("CBGRAM_UPLOAD_POOL_BOT", "4")
+_os.environ.setdefault("CBGRAM_UPLOAD_POOL_USER", "8")
+_os.environ.setdefault("CBGRAM_UPLOAD_POOL_PREMIUM", "12")
 _os.environ.setdefault("CBGRAM_DL_WORKERS_BOT", "8")
-_os.environ.setdefault("CBGRAM_DL_WORKERS_USER", "16")
-_os.environ.setdefault("CBGRAM_DL_WORKERS_PREMIUM", "24")
+_os.environ.setdefault("CBGRAM_DL_WORKERS_USER", "12")
+_os.environ.setdefault("CBGRAM_DL_WORKERS_PREMIUM", "16")
 _os.environ.setdefault("CBGRAM_DL_POOL_BOT", "4")
 _os.environ.setdefault("CBGRAM_DL_POOL_USER", "8")
 _os.environ.setdefault("CBGRAM_DL_POOL_PREMIUM", "12")
@@ -120,7 +120,7 @@ qb_torrents = {}
 jd_downloads = {}
 nzb_jobs = {}
 user_data = {}
-aria2_options = {}
+varno_options = {}
 qbit_options = {}
 nzb_options = {}
 queued_dl = {}
@@ -144,7 +144,7 @@ var_list = [
     "UPSTREAM_BRANCH",
 ]
 auth_chats = {}
-excluded_extensions = ["aria2", "!qB"]
+excluded_extensions = ["varno", "!qB"]
 included_extensions = []
 drives_names = []
 drives_ids = []

@@ -1,8 +1,7 @@
 import os
 import re
-import shutil
 from collections import deque
-from asyncio import Lock, sleep, to_thread
+from asyncio import Lock, sleep
 from os import path as ospath
 from time import monotonic, time
 from secrets import token_hex
@@ -10,7 +9,6 @@ from aiofiles.os import makedirs
 from pyrogram.errors import FloodWait, PeerIdInvalid, ChannelInvalid
 
 from bot.helper.ext_utils.hyperdl_utils import HypertgDownload
-
 
 try:
     from pyrogram.errors import FloodPremiumWait
@@ -94,14 +92,21 @@ class TelegramDownloadHelper:
             self._listener.up_dest if self._listener.is_leech else None
         ) or Config.LEECH_LOG_CHAT
         self._access_client = None
-        # Strict engine selection (no fallbacks):
-        # USE_HYPER=True -> HypertgDownload (HyperDL) ONLY
-        # USE_HYPER=False -> cbgram native download_media ONLY
-        self._hyper_dl = bool(Config.USE_HYPER)
-        self._cb_native = not self._hyper_dl
+        # Prefer cbgram>=3.1.11 + cbcrypto>=0.8.4 native Rust pipeline_download engine
+        # (zero-copy disk I/O, multi-socket Rust transport, AES-NI/VAES, zero GIL) as primary,
+        # with HypertgDownload automatic fallback if native fails.
+        self._cb_native = os.environ.get("CBGRAM_RUST_CORE", "1") == "1"
+        self._hyper_dl = (
+            Config.USE_HYPER
+            and (
+                TgClient.user is not None
+                or TgClient.bot is not None
+                or len(TgClient.helper_bots) != 0
+                or len(TgClient.helper_users) != 0
+            )
+        )
         self._hyper_dl_instance = None
-        self._active_client = None
-        self._last_error = ""
+        self._active_helper_client = None
 
     def _record_bytes(self, delta: int):
         now = monotonic()
@@ -142,7 +147,7 @@ class TelegramDownloadHelper:
                 self,
                 gid,
                 "dl",
-                "hdl" if self._hyper_dl else "cb",
+                "cb" if self._cb_native else ("hdl" if self._hyper_dl else ""),
             )
         if not from_queue:
             await self._listener.on_download_start()
@@ -157,10 +162,13 @@ class TelegramDownloadHelper:
             # stop_transmission raises Pyrogram's StopTransmission by design.
             # Let it propagate so the active transfer stops; restart shutdown
             # separately suppresses retries and directory cleanup.
-            if self._active_client is not None:
-                self._active_client.stop_transmission()
+            if self._active_helper_client is not None:
+                self._active_helper_client.stop_transmission()
             elif self.session == "user" and self._user_client is not None:
                 self._user_client.stop_transmission()
+            elif self.session == "hbots":
+                for hbot in TgClient.helper_bots.values():
+                    hbot.stop_transmission()
             elif TgClient.bot is not None:
                 TgClient.bot.stop_transmission()
             return
@@ -185,340 +193,293 @@ class TelegramDownloadHelper:
             GLOBAL_GID.pop(self._id)
         return
 
-    @staticmethod
-    def _get_media_size(message) -> int:
-        if message is None or not getattr(message, "media", None):
-            return 0
-        try:
-            media_obj = getattr(message, message.media.value, None)
-            return int(getattr(media_obj, "file_size", 0) or 0)
-        except Exception:
-            return 0
-
-    def _reset_progress(self):
-        self._processed_bytes = 0
-        self._transfer_start = 0.0
-        self._speed_samples.clear()
-
-    @staticmethod
-    async def _cleanup_partial(target_path: str, actual_path: str | None = None):
-        candidates = set()
-        for p in (target_path, actual_path):
-            if p and isinstance(p, str):
-                candidates.add(p)
-                candidates.add(f"{p}.temp")
-        def _rm():
-            for fp in candidates:
-                try:
-                    if ospath.isfile(fp):
-                        os.remove(fp)
-                except OSError:
-                    pass
-        await to_thread(_rm)
-
-    async def _verify_full_download(self, downloaded_path, target_path: str, expected_size: int):
-        """Verify that the downloaded file exists, is non-empty, and matches expected_size byte-for-byte."""
-        if not downloaded_path:
-            return None
-        actual_path = downloaded_path if isinstance(downloaded_path, str) else str(downloaded_path)
-        if not ospath.isfile(actual_path):
-            if ospath.isfile(target_path):
-                actual_path = target_path
-            else:
-                LOGGER.warning(
-                    f"Telegram download returned path that does not exist on disk: {actual_path}"
-                )
-                return None
-
-        if actual_path.endswith(".temp"):
-            LOGGER.warning(f"Telegram download left temporary partial file: {actual_path}")
-            await self._cleanup_partial(target_path, actual_path)
-            return None
-
-        actual_size = await to_thread(ospath.getsize, actual_path)
-        if actual_size <= 0:
-            LOGGER.warning(
-                f"Telegram download produced 0-byte file for {self._listener.name}; discarding"
-            )
-            await self._cleanup_partial(target_path, actual_path)
-            return None
-
-        if expected_size > 0 and actual_size != expected_size:
-            pct = (actual_size / expected_size) * 100.0
-            LOGGER.warning(
-                f"Incomplete Telegram download for {self._listener.name}: "
-                f"got {actual_size}/{expected_size} bytes ({pct:.1f}%) — discarding partial file"
-            )
-            await self._cleanup_partial(target_path, actual_path)
-            return None
-
-        if ospath.abspath(actual_path) != ospath.abspath(target_path):
-            def _move_to_target():
-                if dir_p := ospath.dirname(target_path):
-                    os.makedirs(dir_p, exist_ok=True)
-                try:
-                    os.replace(actual_path, target_path)
-                except OSError:
-                    shutil.move(actual_path, target_path)
-            await to_thread(_move_to_target)
-            actual_path = target_path
-
-        # Clean up any leftover .temp sidecar
-        temp_sidecar = f"{target_path}.temp"
-        if ospath.isfile(temp_sidecar):
-            try:
-                await to_thread(os.remove, temp_sidecar)
-            except OSError:
-                pass
-
-        self._processed_bytes = actual_size
-        if expected_size <= 0 and self._listener.size <= 0:
-            self._listener.size = actual_size
-        return actual_path
-
-    async def _run_cbgram_download(self, client, msg, path: str, expected_size: int, session_label: str, attempts: int = 3):
-        """Run strict cbgram download_media with message refresh and byte-exact full-file verification."""
-        self.session = session_label
-        self._active_client = client
-        cur_msg = msg
-        exp = expected_size or self._get_media_size(cur_msg)
-        try:
-            for attempt in range(1, attempts + 1):
-                if self._listener.is_cancelled:
-                    return None
-                self._reset_progress()
-                await self._cleanup_partial(path)
-                if attempt > 1:
-                    try:
-                        refreshed = await client.get_messages(
-                            chat_id=cur_msg.chat.id, message_ids=cur_msg.id
-                        )
-                        if refreshed is not None and not getattr(refreshed, "empty", False):
-                            cur_msg = refreshed
-                            exp = exp or self._get_media_size(cur_msg)
-                    except Exception as ref_err:
-                        LOGGER.debug(f"Message refresh before cbgram retry failed ({session_label}): {ref_err}")
-                try:
-                    raw_dl = await client.download_media(
-                        cur_msg,
-                        file_name=path,
-                        progress=self._on_download_progress,
-                    )
-                except (FloodWait, FloodPremiumWait) as fw:
-                    wait_s = getattr(fw, "value", 5)
-                    LOGGER.warning(f"cbgram download FloodWait {wait_s}s ({session_label})")
-                    await sleep(wait_s + 1)
-                    continue
-                except Exception as err:
-                    if self._listener.is_cancelled:
-                        return None
-                    self._last_error = f"cbgram download_media error ({session_label}): {err}"
-                    LOGGER.warning(
-                        f"cbgram download_media failed on {session_label} "
-                        f"(attempt {attempt}/{attempts}): {err}"
-                    )
-                    await self._cleanup_partial(path)
-                    if attempt < attempts:
-                        await sleep(1.5 * attempt)
-                    continue
-
-                if self._listener.is_cancelled:
-                    await self._cleanup_partial(path, raw_dl if isinstance(raw_dl, str) else None)
-                    return None
-
-                exp = exp or self._get_media_size(cur_msg)
-                verified = await self._verify_full_download(raw_dl, path, exp)
-                if verified:
-                    return verified
-
-                self._last_error = (
-                    f"Incomplete cbgram download on {session_label} "
-                    f"(expected {exp} bytes) for {self._listener.name}"
-                )
-                LOGGER.warning(
-                    f"cbgram download_media incomplete on {session_label} "
-                    f"(attempt {attempt}/{attempts}) for {self._listener.name}; retrying"
-                )
-                if attempt < attempts:
-                    await sleep(1.5 * attempt)
-            return None
-        finally:
-            self._active_client = None
-
-    async def _run_hyper_download(self, message, path: str, expected_size: int):
-        """Strict HypertgDownload (HyperDL) with byte-exact full-file verification."""
-        if self._listener.is_cancelled:
-            return None
-        self._reset_progress()
-        await self._cleanup_partial(path)
-        self.session = "hbots"
-        try:
-            self._hyper_dl_instance = HypertgDownload(self)
-            raw_dl = await self._hyper_dl_instance.download_media(
-                message,
-                file_name=path,
-                dump_chat=self._dump_chat,
-            )
-            if (
-                self._hyper_dl_instance is not None
-                and self._hyper_dl_instance.dump_chat
-                and self._hyper_dl_instance.message
-                and hasattr(self._hyper_dl_instance.message, "id")
-            ):
-                self._listener.dump_chat = self._hyper_dl_instance.dump_chat
-                self._listener.dump_msg_id = self._hyper_dl_instance.message.id
-            exp = expected_size or int(getattr(self._hyper_dl_instance, "file_size", 0) or 0)
-            self._hyper_dl_instance = None
-            if self._listener.is_cancelled:
-                await self._cleanup_partial(path, raw_dl if isinstance(raw_dl, str) else None)
-                return None
-            verified = await self._verify_full_download(raw_dl, path, exp)
-            if not verified:
-                self._last_error = (
-                    f"Incomplete HyperDL download (expected {exp} bytes) for {self._listener.name}"
-                )
-            return verified
-        except Exception as e:
-            self._hyper_dl_instance = None
-            if self._listener.is_cancelled:
-                LOGGER.info(f"Telegram download cancelled for {self._listener.name}")
-                return None
-            self._last_error = f"HyperDL download failed: {e}"
-            LOGGER.error(f"HyperDL download failed for {self._listener.name}: {e}")
-            await self._cleanup_partial(path)
-            return None
-
     async def _download_file(self, message, path):
-        """Strict HyperDL or cbgram-only Telegram download with full-file verification and zero fallbacks."""
-        self._last_error = ""
         try:
             if dir_path := ospath.dirname(path):
                 await makedirs(dir_path, exist_ok=True)
-            expected_size = self._get_media_size(message)
-
-            if self._hyper_dl:
-                download = await self._run_hyper_download(message, path, expected_size)
-                if self._listener.is_cancelled:
-                    await self._cleanup_partial(path)
-                    return False
-                if download is None:
-                    await self._cleanup_partial(path)
-                    if not self._last_error:
-                        self._last_error = (
-                            f"Incomplete HyperDL download: failed to fetch full file "
-                            f"({expected_size} bytes) for {self._listener.name}"
-                        )
-                    return False
-                return True
-
-            use_user = (
-                self._user_client is not None
-                and not getattr(self._listener, "bot_trans", False)
-            )
-            if expected_size > TgClient.BOT_MAX_BYTES:
-                if self._user_client is None:
-                    self._last_error = (
-                        "File exceeds 2 GiB (BOT_MAX_BYTES); USER_SESSION_STRING is required for cbgram download."
-                    )
-                    return False
-                use_user = True
-
-            if use_user:
-                client = self._user_client
-                session_label = "user"
-            else:
-                client = TgClient.bot
-                session_label = "bot"
-
-            if client is None:
-                self._last_error = f"cbgram {session_label} client is not initialized."
-                return False
-
-            target_msg = None
-            try:
-                target_msg = await client.get_messages(
-                    chat_id=message.chat.id, message_ids=message.id
-                )
-            except Exception:
-                target_msg = None
-
-            if target_msg is None or getattr(target_msg, "empty", False):
+            download = None
+            if self._hyper_dl and not self._cb_native:
                 try:
-                    await TgClient.ensure_peer(
-                        client, message.chat.id, fallback_client=TgClient.bot
+                    self._hyper_dl_instance = HypertgDownload(self)
+                    download = await self._hyper_dl_instance.download_media(
+                        message,
+                        file_name=path,
+                        dump_chat=self._dump_chat,
                     )
-                    target_msg = await client.get_messages(
-                        chat_id=message.chat.id, message_ids=message.id
-                    )
-                except Exception:
-                    target_msg = None
-
-            if (target_msg is None or getattr(target_msg, "empty", False)) and self._dump_chat:
-                from ...ext_utils.bot_utils import parse_dest
-                dc_id, _ = parse_dest(self._dump_chat)
-                if isinstance(dc_id, int) and dc_id != message.chat.id:
-                    copied = None
-                    for copier in (TgClient.bot, self._user_client, self._access_client):
-                        if copier is None:
-                            continue
-                        try:
-                            await TgClient.ensure_peer(copier, dc_id, fallback_client=TgClient.bot)
-                            await TgClient.ensure_peer(copier, message.chat.id, fallback_client=TgClient.bot)
-                            copied = await copier.copy_message(
-                                chat_id=dc_id,
-                                from_chat_id=message.chat.id,
-                                message_id=message.id,
-                                disable_notification=True,
-                            )
-                            if copied:
-                                break
-                        except Exception:
-                            copied = None
-                    if copied:
-                        self._listener.dump_chat = dc_id
-                        self._listener.dump_msg_id = copied.id
-                        await TgClient.ensure_peer(
-                            client, dc_id, fallback_client=TgClient.bot
+                    if (
+                        self._hyper_dl_instance is not None
+                        and self._hyper_dl_instance.dump_chat
+                        and self._hyper_dl_instance.message
+                        and hasattr(self._hyper_dl_instance.message, "id")
+                    ):
+                        self._listener.dump_chat = self._hyper_dl_instance.dump_chat
+                        self._listener.dump_msg_id = self._hyper_dl_instance.message.id
+                    self._hyper_dl_instance = None
+                except Exception as e:
+                    self._hyper_dl_instance = None
+                    # Cancellation must not fall through into a second download.
+                    # The original transfer may still be unwinding its temp file.
+                    if self._listener.is_cancelled:
+                        LOGGER.info(
+                            f"Telegram download cancelled for {self._listener.name}"
                         )
-                        target_msg = await client.get_messages(
-                            chat_id=dc_id, message_ids=copied.id
-                        )
+                        return False
+                    LOGGER.warning(f"Hyper download failed, using normal: {e}")
+                    download = None
 
-            if target_msg is None or getattr(target_msg, "empty", False):
-                self._last_error = (
-                    f"cbgram {session_label} session cannot access source chat "
-                    f"{getattr(message.chat, 'id', '?')}."
+            if download is None and not self._listener.is_cancelled:
+                # Native cbgram + cbcrypto Rust file-path download (https://cbgram.pages.dev/):
+                # Always pass a real file_name path (never in_memory=True) so cbcrypto
+                # handles MTProto sockets, pacing, AES-CTR decryption, and disk writes in Rust.
+                use_user = (
+                    self._user_client is not None
+                    and not getattr(self._listener, "bot_trans", False)
                 )
-                LOGGER.error(self._last_error)
-                return False
+                download = None
+                if use_user:
+                    self.session = "user"
+                    try:
+                        user_msg = None
+                        try:
+                            user_msg = await self._user_client.get_messages(
+                                chat_id=message.chat.id, message_ids=message.id
+                            )
+                        except Exception:
+                            user_msg = None
 
-            expected_size = expected_size or self._get_media_size(target_msg)
-            download = await self._run_cbgram_download(
-                client, target_msg, path, expected_size, session_label, attempts=3
-            )
+                        if user_msg is None or getattr(user_msg, "empty", False):
+                            try:
+                                await TgClient.ensure_peer(
+                                    self._user_client, message.chat.id, fallback_client=TgClient.bot
+                                )
+                                user_msg = await self._user_client.get_messages(
+                                    chat_id=message.chat.id, message_ids=message.id
+                                )
+                            except Exception:
+                                user_msg = None
 
-            if self._listener.is_cancelled:
-                await self._cleanup_partial(path)
-                return False
+                        if (user_msg is None or getattr(user_msg, "empty", False)) and self._dump_chat:
+                            from ...ext_utils.bot_utils import parse_dest
+                            dc_id, _ = parse_dest(self._dump_chat)
+                            if isinstance(dc_id, int) and dc_id != message.chat.id:
+                                copied = None
+                                for copier in (TgClient.bot, self._user_client, self._access_client):
+                                    if copier is None:
+                                        continue
+                                    try:
+                                        await TgClient.ensure_peer(copier, dc_id, fallback_client=TgClient.bot)
+                                        await TgClient.ensure_peer(copier, message.chat.id, fallback_client=TgClient.bot)
+                                        copied = await copier.copy_message(
+                                            chat_id=dc_id,
+                                            from_chat_id=message.chat.id,
+                                            message_id=message.id,
+                                            disable_notification=True,
+                                        )
+                                        if copied:
+                                            break
+                                    except Exception:
+                                        copied = None
+                                if copied:
+                                    self._listener.dump_chat = dc_id
+                                    self._listener.dump_msg_id = copied.id
+                                    await TgClient.ensure_peer(
+                                        self._user_client, dc_id, fallback_client=TgClient.bot
+                                    )
+                                    user_msg = await self._user_client.get_messages(
+                                        chat_id=dc_id, message_ids=copied.id
+                                    )
 
-            if download is None:
-                await self._cleanup_partial(path)
-                if not self._last_error:
-                    if expected_size > 0:
-                        self._last_error = (
-                            f"Incomplete cbgram download: failed to fetch full file "
-                            f"({expected_size} bytes) for {self._listener.name}"
+                        if user_msg is not None and not getattr(user_msg, "empty", False):
+                            download = await self._user_client.download_media(
+                                user_msg,
+                                file_name=path,
+                                progress=self._on_download_progress,
+                            )
+                    except Exception as u_err:
+                        if self._listener.is_cancelled:
+                            return False
+                        LOGGER.warning(f"User session cbgram download_media failed ({u_err}); falling back to helper/bot")
+                        download = None
+
+                if (
+                    download is None
+                    and not self._listener.is_cancelled
+                    and (TgClient.helper_users or TgClient.helper_bots)
+                ):
+                    media_obj = getattr(message, message.media.value, None) if getattr(message, "media", None) else None
+                    f_size = int(getattr(media_obj, "file_size", 0) or 0)
+                    h_client, h_kind = TgClient.pick_least_loaded(
+                        prefer_premium=f_size > TgClient.BOT_MAX_BYTES
+                    )
+                    if h_client is not None and h_client is not TgClient.bot and h_client is not self._user_client:
+                        self._active_helper_client = h_client
+                        self.session = h_kind
+                        try:
+                            h_msg = None
+                            try:
+                                h_msg = await h_client.get_messages(
+                                    chat_id=message.chat.id, message_ids=message.id
+                                )
+                            except Exception:
+                                h_msg = None
+                            if (h_msg is None or getattr(h_msg, "empty", False)) and self._dump_chat:
+                                from ...ext_utils.bot_utils import parse_dest
+                                dc_id, _ = parse_dest(self._dump_chat)
+                                if isinstance(dc_id, int) and dc_id != message.chat.id:
+                                    copied = await TgClient.bot.copy_message(
+                                        chat_id=dc_id,
+                                        from_chat_id=message.chat.id,
+                                        message_id=message.id,
+                                        disable_notification=True,
+                                    )
+                                    if copied:
+                                        self._listener.dump_chat = dc_id
+                                        self._listener.dump_msg_id = copied.id
+                                        h_msg = await h_client.get_messages(
+                                            chat_id=dc_id, message_ids=copied.id
+                                        )
+                            if h_msg is not None and not getattr(h_msg, "empty", False):
+                                download = await h_client.download_media(
+                                    h_msg,
+                                    file_name=path,
+                                    progress=self._on_download_progress,
+                                )
+                        except Exception as h_err:
+                            if self._listener.is_cancelled:
+                                return False
+                            LOGGER.warning(f"Helper cbgram download_media failed ({h_err}); falling back to bot")
+                            download = None
+                        finally:
+                            self._active_helper_client = None
+                            TgClient.release_load(h_client)
+
+                if download is None and not self._listener.is_cancelled and TgClient.bot is not None:
+                    self.session = "bot"
+                    bot_msg = None
+                    try:
+                        bot_msg = await TgClient.bot.get_messages(
+                            chat_id=message.chat.id, message_ids=message.id
                         )
-                    else:
-                        self._last_error = f"Failed to download Telegram file via cbgram: {self._listener.name}"
-                return False
+                    except Exception:
+                        bot_msg = None
+                    if (bot_msg is None or getattr(bot_msg, "empty", False)) and getattr(self._listener, "dump_chat", None) and getattr(self._listener, "dump_msg_id", None):
+                        try:
+                            bot_msg = await TgClient.bot.get_messages(
+                                chat_id=self._listener.dump_chat, message_ids=self._listener.dump_msg_id
+                            )
+                        except Exception:
+                            bot_msg = None
+                    if (bot_msg is None or getattr(bot_msg, "empty", False)) and getattr(message, "media", None) and getattr(message, "_client", None) is TgClient.bot:
+                        bot_msg = message
+                    if bot_msg is not None and not getattr(bot_msg, "empty", False):
+                        try:
+                            download = await TgClient.bot.download_media(
+                                bot_msg,
+                                file_name=path,
+                                progress=self._on_download_progress,
+                            )
+                        except Exception as b_err:
+                            if self._listener.is_cancelled:
+                                return False
+                            LOGGER.warning(f"Bot cbgram download_media failed ({b_err})")
+                            download = None
 
+                # Direct fallback using the client that originally fetched `message` (e.g. personal/access session)
+                if (
+                    download is None
+                    and not self._listener.is_cancelled
+                    and self._access_client is not None
+                    and self._access_client not in (TgClient.bot, self._user_client)
+                    and getattr(message, "media", None)
+                ):
+                    try:
+                        self._active_helper_client = self._access_client
+                        download = await self._access_client.download_media(
+                            message,
+                            file_name=path,
+                            progress=self._on_download_progress,
+                        )
+                    except Exception as a_err:
+                        if self._listener.is_cancelled:
+                            return False
+                        LOGGER.warning(f"Access client download_media failed ({a_err})")
+                        download = None
+                    finally:
+                        self._active_helper_client = None
+
+                # Automatic fallback to HypertgDownload if native cbgram download_media could not complete
+                if download is None and not self._listener.is_cancelled and self._hyper_dl and self._cb_native:
+                    try:
+                        LOGGER.info(f"Native cbgram download returned None; trying HypertgDownload fallback for {self._listener.name}")
+                        self._hyper_dl_instance = HypertgDownload(self)
+                        download = await self._hyper_dl_instance.download_media(
+                            message,
+                            file_name=path,
+                            dump_chat=self._dump_chat,
+                        )
+                        if (
+                            self._hyper_dl_instance is not None
+                            and self._hyper_dl_instance.dump_chat
+                            and self._hyper_dl_instance.message
+                            and hasattr(self._hyper_dl_instance.message, "id")
+                        ):
+                            self._listener.dump_chat = self._hyper_dl_instance.dump_chat
+                            self._listener.dump_msg_id = self._hyper_dl_instance.message.id
+                        self._hyper_dl_instance = None
+                    except Exception as h_fb_err:
+                        self._hyper_dl_instance = None
+                        if self._listener.is_cancelled:
+                            return False
+                        LOGGER.warning(f"HypertgDownload fallback failed: {h_fb_err}")
+                        download = None
+
+                if download is None and not self._listener.is_cancelled:
+                    LOGGER.error(
+                        "Unable to download Telegram media from chat %s (msg %s) via user, helper, bot, or fallback.",
+                        getattr(message.chat, "id", "?"),
+                        getattr(message, "id", "?"),
+                    )
+            if self._listener.is_cancelled:
+                return False
+            if download is None:
+                return False
+            if isinstance(download, str):
+                if not ospath.exists(download) or ospath.getsize(download) == 0:
+                    LOGGER.error(f"Downloaded file missing or empty: {download}")
+                    return False
+                media_obj = getattr(message, message.media.value, None) if getattr(message, "media", None) else None
+                expected_sz = int(getattr(media_obj, "file_size", 0) or 0)
+                actual_sz = ospath.getsize(download)
+                if expected_sz > 0 and actual_sz < int(expected_sz * 0.99):
+                    LOGGER.warning(
+                        f"Telegram download truncated for {self._listener.name}: got {actual_sz}/{expected_sz} bytes; retrying"
+                    )
+                    try:
+                        os.remove(download)
+                    except OSError:
+                        pass
+                    if self._hyper_dl and not self._listener.is_cancelled:
+                        try:
+                            self._hyper_dl_instance = HypertgDownload(self)
+                            retry_dl = await self._hyper_dl_instance.download_media(
+                                message, file_name=path, dump_chat=self._dump_chat
+                            )
+                            self._hyper_dl_instance = None
+                            if isinstance(retry_dl, str) and ospath.exists(retry_dl) and ospath.getsize(retry_dl) >= int(expected_sz * 0.99):
+                                return True
+                        except Exception as r_err:
+                            self._hyper_dl_instance = None
+                            LOGGER.error(f"Truncated download recovery failed: {r_err}")
+                    return False
             return True
         except (FloodWait, FloodPremiumWait) as f:
             LOGGER.warning(str(f))
             await sleep(f.value)
             return await self._download_file(message, path)
         except (FileNotFoundError, ConnectionError) as e:
+            # Pyrogram may try to remove its .temp file after StopTransmission.
+            # Cancellation/cleanup can remove that file first; this is not a
+            # second failure and must not trigger retries or noisy tracebacks.
             if self._listener.is_cancelled:
                 LOGGER.info(
                     f"Telegram download stopped for {self._listener.name}: {e}"
@@ -528,28 +489,22 @@ class TelegramDownloadHelper:
                     f"Telegram download failed for {self._listener.name}: {e}",
                     exc_info=True,
                 )
-                self._last_error = str(e)
-            await self._cleanup_partial(path)
             return False
         except Exception as e:
             if self._listener.is_cancelled:
                 LOGGER.info(
                     f"Telegram download cancelled for {self._listener.name}"
                 )
-                await self._cleanup_partial(path)
                 return False
             LOGGER.error(str(e), exc_info=True)
-            self._last_error = str(e)
-            await self._cleanup_partial(path)
             return False
 
     async def _download(self, message, path):
-        self._listener._expected_tg_size = self._get_media_size(message)
         success = await self._download_file(message, path)
         if success:
             await self._on_download_complete()
         elif not self._listener.is_cancelled:
-            await self._on_download_error(self._last_error or "Internal error occurred")
+            await self._on_download_error("Internal error occurred")
         return
 
     async def _download_direct_url(self, url, path):
@@ -662,10 +617,10 @@ class TelegramDownloadHelper:
                     LOGGER.warning(f"Error downloading Mega link {url}: {e}")
             elif is_magnet(url) or (is_url(url) and (url.endswith(".torrent") or "magnet:" in url)):
                 try:
-                    from ..download_utils.aria2_download import add_aria2_download
+                    from ..download_utils.varno_download import add_varno_download
                     orig_link = self._listener.link
                     self._listener.link = url
-                    await add_aria2_download(self._listener, path, "", None, None)
+                    await add_varno_download(self._listener, path, "", None, None)
                     self._listener.link = orig_link
                     found_any = True
                 except Exception as e:
@@ -684,7 +639,9 @@ class TelegramDownloadHelper:
         # Misc Settings personal session is strictly for channel access / reference resolution.
         self._user_client = TgClient.user
         if not self.session:
-            if (
+            if self._hyper_dl:
+                self.session = "hbots"
+            elif (
                 self._listener.transmission_mode in ("user", "both")
                 and self._listener.is_super_chat
             ):
@@ -769,6 +726,9 @@ class TelegramDownloadHelper:
                 self._start_time = time()
                 await self._on_download_start(media.file_unique_id, gid, add_to_queue)
                 await self._download(message, path)
+                msg_text = message.text or message.caption or ""
+                if msg_text:
+                    await self._process_text_links(msg_text, ospath.dirname(path) if ospath.isfile(path) else path)
             else:
                 await self._on_download_error("File already being downloaded!")
         else:
@@ -818,12 +778,9 @@ class TelegramDownloadHelper:
                         GLOBAL_GID.pop(self._id)
                 return
 
-        self._listener._expected_tg_size = 0
         self._start_time = time()
         await self._on_download_start(f"range_{self._listener.mid}", gid, add_to_queue)
 
-        ok_files = 0
-        failed_files = 0
         for message in messages:
             if self._listener.is_cancelled:
                 break
@@ -854,42 +811,24 @@ class TelegramDownloadHelper:
                     file_name = fallback_name
 
                 file_path = ospath.join(path, file_name)
-                dl_ok = await self._download_file(message, file_path)
-                if dl_ok:
-                    ok_files += 1
-                else:
-                    failed_files += 1
-                    LOGGER.error(
-                        f"Range download failed for {file_name}: {self._last_error or 'incomplete file'}"
-                    )
-            else:
-                msg_text = (getattr(message, "text", "") or getattr(message, "caption", "")) if hasattr(message, "text") or hasattr(message, "caption") else ""
-                if msg_text:
-                    if await self._process_text_links(msg_text, path):
-                        ok_files += 1
+                await self._download_file(message, file_path)
+
+            msg_text = (getattr(message, "text", "") or getattr(message, "caption", "")) if hasattr(message, "text") or hasattr(message, "caption") else ""
+            if msg_text:
+                await self._process_text_links(msg_text, path)
 
         if not self._listener.is_cancelled:
-            if ok_files == 0 and failed_files > 0:
-                await self._on_download_error(
-                    self._last_error or f"All {failed_files} Telegram range file(s) failed to download completely!"
-                )
-            else:
-                await self._on_download_complete()
+            await self._on_download_complete()
 
     async def cancel_task(self):
         self._listener.is_cancelled = True
         LOGGER.info(
             f"Cancelling download on user request: name: {self._listener.name} id: {self._id}"
         )
-        if self._hyper_dl_instance is not None:
+        if self._hyper_dl_instance:
             try:
                 await self._hyper_dl_instance.cancel()
             except Exception:
                 pass
             self._hyper_dl_instance = None
-        if self._active_client is not None:
-            try:
-                self._active_client.stop_transmission()
-            except Exception:
-                pass
         await self._on_download_error("Stopped by user!")

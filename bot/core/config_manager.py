@@ -6,7 +6,7 @@ try:
     from wz_bin import bin_name
 except ImportError:
     def bin_name(idx):
-        names = ["aria2c", "qbittorrent-nox", "ffmpeg", "rclone", "sabnzbdplus"]
+        names = ["varno", "qbittorrent-nox", "ffmpeg", "rclone", "sabnzbdplus"]
         return names[idx] if 0 <= idx < len(names) else "unknown"
 
 
@@ -118,7 +118,7 @@ class Config:
     TERABOX_API_KEY = ""
     GDRIVE_ID = ""
     GD_DESP = "Uploaded with WZ Bot"
-    AUTHOR_NAME = "HTR-X"
+    AUTHOR_NAME = "LAMBU"
     AUTHOR_URL = "https://t.me/HTR_X"
     INSTADL_API = ""
     IMDB_TEMPLATE = ""
@@ -252,8 +252,8 @@ class Config:
     WEB_ACCESS_PASSWORD = ""
     WEB_PINCODE = True
     YT_DLP_OPTIONS = {}
-    YT_DESP = "Uploaded with LMB"
-    YT_TAGS = ["telegram", "bot", "youtube"]
+    YT_DESP = "Uploaded with LAMBU"
+    YT_TAGS = ["LAMBU", "telegram", "bot", "youtube"]
     YT_CATEGORY_ID = 22
     YT_PRIVACY_STATUS = "unlisted"
 
@@ -482,7 +482,7 @@ DEFAULT_CONFIG = Config.get_all()
 
 
 class BinConfig:
-    ARIA2_NAME = bin_name(0)
+    VARNO_NAME = bin_name(0)
     QBIT_NAME = bin_name(1)
     FFMPEG_NAME = bin_name(2)
     RCLONE_NAME = bin_name(3)

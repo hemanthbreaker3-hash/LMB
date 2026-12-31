@@ -94,10 +94,10 @@ async def select(_, message):
                 await TorrentManager.qbittorrent.torrents.stop([id_])
             else:
                 try:
-                    await TorrentManager.aria2.forcePause(id_)
+                    await TorrentManager.varno.forcePause(id_)
                 except Exception as e:
                     LOGGER.error(
-                        f"{e} Error in pause, this mostly happens after abuse aria2"
+                        f"{e} Error in pause, this mostly happens after abuse LAMBU Engine"
                     )
         task.listener.select = True
     except Exception:
@@ -162,7 +162,7 @@ async def confirm_selection(_, query):
                 if not task.queued:
                     await TorrentManager.qbittorrent.torrents.start([id_])
             else:
-                res = await TorrentManager.aria2.getFiles(id_)
+                res = await TorrentManager.varno.getFiles(id_)
                 for f in res:
                     if f["selected"] == "false" and await aiopath.exists(f["path"]):
                         try:
@@ -176,10 +176,10 @@ async def confirm_selection(_, query):
                     return
                 if not task.queued:
                     try:
-                        await TorrentManager.aria2.unpause(id_)
+                        await TorrentManager.varno.unpause(id_)
                     except Exception as e:
                         LOGGER.error(
-                            f"{e} Error in resume, this mostly happens after abuse aria2."
+                            f"{e} Error in resume, this mostly happens after abuse LAMBU Engine."
                         )
         elif task.listener.is_nzb:
             if not task.queued:

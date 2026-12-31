@@ -1,10 +1,10 @@
-from asyncio import gather, sleep, wait_for
+from asyncio import CancelledError, create_task, gather, sleep, wait_for
 from collections import deque
 
 from PIL import Image
 from pyrogram import StopTransmission
 from pyrogram.enums import ParseMode
-from pyrogram.errors import FloodWait, PhotoInvalidDimensions
+from pyrogram.errors import FloodWait, PhotoInvalidDimensions, RPCError
 from pyrogram.types import ReplyParameters
 
 try:
@@ -285,30 +285,34 @@ class HypertgUpload(HypertgTransfer):
 
         await TgClient.ensure_user_client()
         _, part_needs_user = await self._get_upload_client_for_part(file_path)
-        # Strict engine selection (no fallbacks):
-        # USE_HYPER=True (on dump/group chats with Hyper clients) -> HyperUP (_hyper_send) ONLY
-        # Otherwise -> cbgram direct send (_direct_send) ONLY
+        # Primary upload to leech_chat / leech_dump_chats must use USER_SESSION_STRING
+        # whenever configured; Private PM delivery always uses bot session only.
         if is_private_dm_target:
             user_session = False
             use_hyper = False
             hyper_user_only = False
-        elif part_needs_user:
+        elif part_needs_user or (TgClient.user is not None and self._listener.transmission_mode == "user"):
             user_session = True
-            use_hyper = bool(getattr(Config, "USE_HYPER", True) and any(k < 0 for k in self.clients))
+            has_user_helpers = bool(TgClient.helper_users)
+            use_hyper = bool(getattr(Config, "USE_HYPER", True) and has_user_helpers)
             hyper_user_only = True
         elif TgClient.user is not None and (
-            self._listener.transmission_mode in ("user", "both")
+            self._listener.transmission_mode == "both"
             or bool(Config.LEECH_LOG_CHAT)
-            or bool(self._listener.up_dest)
             or bool(getattr(self._listener, "leech_dests", None))
         ):
+            # <= 2 GiB file: distribute across all configured helper bots/users via USE_HYPER
+            # instead of bottlenecking every file onto a single user session.
             user_session = True
-            use_hyper = bool(getattr(Config, "USE_HYPER", True) and self.num_clients > 0)
-            hyper_user_only = self._listener.transmission_mode == "user"
+            use_hyper = bool(getattr(Config, "USE_HYPER", True) and self.num_clients > 1)
+            hyper_user_only = False
         else:
             user_session = False
-            use_hyper = bool(getattr(Config, "USE_HYPER", True) and self.num_clients > 0)
-            hyper_user_only = False
+            use_hyper = bool(
+                getattr(Config, "USE_HYPER", True)
+                and self.num_clients > 0
+                and not part_needs_user
+            )
 
         now_ts = monotonic()
         self._done_flag = {"ok": False}
@@ -317,34 +321,58 @@ class HypertgUpload(HypertgTransfer):
         self._upload_begin_ts = now_ts
         self._last_edit = 0.0
         try:
-            target_rply = (
-                reply_msg_id if upload_chat_id == reply_target.chat.id else None
-            )
             if use_hyper:
-                sent = await self._hyper_send(
-                    file_path,
-                    key,
-                    thumb,
-                    cap_mono,
-                    upload_chat_id,
-                    target_rply,
-                    thread_id,
-                    duration=duration,
-                    width=width,
-                    height=height,
-                    artist=artist,
-                    title=title,
-                    hd_cover=hd_cover,
-                    user_only=hyper_user_only,
+                hyper_rply = (
+                    reply_msg_id if upload_chat_id == reply_target.chat.id else None
                 )
+                try:
+                    sent = await self._hyper_send(
+                        file_path,
+                        key,
+                        thumb,
+                        cap_mono,
+                        upload_chat_id,
+                        hyper_rply,
+                        thread_id,
+                        duration=duration,
+                        width=width,
+                        height=height,
+                        artist=artist,
+                        title=title,
+                        hd_cover=hd_cover,
+                        user_only=hyper_user_only,
+                    )
+                except Exception as hyper_err:
+                    LOGGER.warning(
+                        f"HypertgUL helper upload to {upload_chat_id} failed ({hyper_err}); falling back to direct send"
+                    )
+                    sent = await self._direct_send(
+                        file_path,
+                        key,
+                        thumb,
+                        cap_mono,
+                        upload_chat_id,
+                        hyper_rply,
+                        thread_id,
+                        duration=duration,
+                        width=width,
+                        height=height,
+                        artist=artist,
+                        title=title,
+                        hd_cover=hd_cover,
+                        user_session=user_session or (up_size > BOT_MAX_BYTES),
+                    )
             else:
+                direct_rply = (
+                    reply_msg_id if upload_chat_id == reply_target.chat.id else None
+                )
                 sent = await self._direct_send(
                     file_path,
                     key,
                     thumb,
                     cap_mono,
                     upload_chat_id,
-                    target_rply,
+                    direct_rply,
                     thread_id,
                     duration=duration,
                     width=width,
@@ -355,6 +383,14 @@ class HypertgUpload(HypertgTransfer):
                     user_session=user_session,
                 )
 
+            # Ensure final progress reflects 100% of file bytes
+            self._file_progress[file_path] = up_size
+            prog_map = getattr(self._obj, "_file_progress_map", None)
+            if isinstance(prog_map, dict):
+                prog_map[file_path] = up_size
+                self._obj._processed_bytes = sum(prog_map.values())
+            else:
+                self._obj._processed_bytes = sum(self._file_progress.values())
             LOGGER.info(f"HypertgUL uploaded {self._up_file}")
             return sent
 
@@ -382,21 +418,45 @@ class HypertgUpload(HypertgTransfer):
             return cap
         return cap[:1020] + "..."
 
-    _TRANSIENT_UPLOAD_TOKENS = (
-        "FILE_PART_MISSING",
-        "FILE_PART_EMPTY",
-        "FILE_PART_INVALID",
-        "FILE_PARTS_INVALID",
-        "FILE_PART_SIZE_INVALID",
-        "TIMEOUT",
-        "TIMED OUT",
-        "INTERNAL",
-        "CONNECTION_NOT_INITED",
-        "NETWORK_MIGRATE",
-        "AUTH_RESTART",
-        "RPC_CALL_FAIL",
-        "BAD_MSG_NOTIFICATION",
-    )
+    @staticmethod
+    async def _reset_media_sessions(client):
+        if client is None:
+            return
+        media_sessions = getattr(client, "media_sessions", None)
+        if isinstance(media_sessions, dict) and media_sessions:
+            for sess in list(media_sessions.values()):
+                try:
+                    await sess.stop()
+                except Exception:
+                    pass
+            media_sessions.clear()
+
+    @staticmethod
+    def _is_transient_rpc_error(err: Exception) -> bool:
+        up = str(err).upper()
+        return any(
+            tok in up
+            for tok in (
+                "TIMEOUT",
+                "TIMED OUT",
+                "INTERNAL",
+                "500",
+                "502",
+                "503",
+                "504",
+                "SERVICE_UNAVAILABLE",
+                "WORKER_BUSY",
+                "RPC_CALL_FAIL",
+                "FILE_PART",
+                "CONNECTION",
+                "RESET",
+                "BROKEN PIPE",
+                "EOF",
+                "SOCKET",
+                "NETWORK",
+                "BAD_MSG",
+            )
+        )
 
     async def _send_with_retry(self, send_func, **kwargs):
         if kwargs.get("caption"):
@@ -404,45 +464,68 @@ class HypertgUpload(HypertgTransfer):
         owner = getattr(send_func, "__self__", None)
         acct_key = f"ul_{id(owner)}" if owner is not None else "ul"
         transient_attempts = 0
+        max_attempts = 5
+        stall_timeout = 90.0
+        has_progress = "progress" in kwargs
+        file_key = (kwargs.get("progress_args") or (None,))[0]
+
         while True:
             if self._listener.is_cancelled:
                 raise StopTransmission()
             await wait_if_needed(acct_key)
+            if transient_attempts > 0 and file_key:
+                self._file_progress[file_key] = 0
+                prog_map = getattr(self._obj, "_file_progress_map", None)
+                if isinstance(prog_map, dict):
+                    prog_map[file_key] = 0
+                self._last_edit = monotonic()
             try:
-                res = await send_func(**kwargs)
-                if res is None or getattr(res, "empty", False):
-                    raise OSError(f"Telegram upload returned empty response for {self._up_file}")
-                return res
+                if not has_progress:
+                    return await send_func(**kwargs)
+                # Run send with a 90s no-progress stall watchdog so halfway-frozen sockets auto-recover
+                self._last_edit = monotonic()
+                send_task = create_task(send_func(**kwargs))
+                try:
+                    while not send_task.done():
+                        await sleep(2.0)
+                        if send_task.done():
+                            break
+                        if self._listener.is_cancelled:
+                            send_task.cancel()
+                            raise StopTransmission()
+                        idle_for = monotonic() - (self._last_edit or monotonic())
+                        if idle_for > stall_timeout:
+                            LOGGER.warning(
+                                f"HypertgUL stalled for {idle_for:.0f}s on {self._up_file}; resetting media session and retrying"
+                            )
+                            send_task.cancel()
+                            try:
+                                await send_task
+                            except (CancelledError, Exception):
+                                pass
+                            raise TimeoutError(f"Upload stalled with no progress for {idle_for:.0f}s")
+                    return await send_task
+                finally:
+                    if not send_task.done():
+                        send_task.cancel()
             except (FloodWait, FloodPremiumWait) as f:
                 val = getattr(f, "value", 5)
                 LOGGER.warning(f"HypertgUL flood {val}s on {self._up_file}")
                 await note_floodwait(val, account=acct_key)
-                await sleep(min(val + 1, 45))
-            except (FileNotFoundError, StopTransmission, PhotoInvalidDimensions):
+                await sleep(min(max(int(val) + 1, 1), 300))
+            except (FileNotFoundError, StopTransmission):
                 raise
-            except (TimeoutError, ConnectionError, OSError) as net_err:
+            except (TimeoutError, ConnectionError, OSError, RPCError) as net_err:
+                if isinstance(net_err, RPCError) and not self._is_transient_rpc_error(net_err):
+                    raise
                 transient_attempts += 1
-                if transient_attempts >= 4 or self._listener.is_cancelled:
+                if transient_attempts >= max_attempts or self._listener.is_cancelled:
                     raise
                 LOGGER.warning(
-                    f"HypertgUL transient error on {self._up_file} (attempt {transient_attempts}/4): {net_err}"
+                    f"HypertgUL transient error on {self._up_file} (attempt {transient_attempts}/{max_attempts}): {net_err}"
                 )
-                self._speed_samples.clear()
-                await sleep(2 * transient_attempts)
-            except Exception as rpc_err:
-                err_up = str(rpc_err).upper()
-                if any(tok in err_up for tok in self._TRANSIENT_UPLOAD_TOKENS):
-                    transient_attempts += 1
-                    if transient_attempts >= 4 or self._listener.is_cancelled:
-                        raise
-                    LOGGER.warning(
-                        f"HypertgUL transient RPC error on {self._up_file} "
-                        f"(attempt {transient_attempts}/4): {rpc_err}"
-                    )
-                    self._speed_samples.clear()
-                    await sleep(2 * transient_attempts)
-                else:
-                    raise
+                await self._reset_media_sessions(owner)
+                await sleep(min(2 * transient_attempts, 10))
 
     async def _try_send(self, key, client, kwargs):
         try:
@@ -487,8 +570,27 @@ class HypertgUpload(HypertgTransfer):
                             doc_kwargs.setdefault("attributes", [DocumentAttributeFilename(file_name=doc_name)])
                         return await self._send_with_retry(client.send_document, **doc_kwargs)
                 raise
+        except TypeError as t_err:
+            # Strip any unsupported optional media kwargs (e.g. video_cover / cover / file_name / attributes) and retry
+            cleaned = False
+            for opt_k in ("video_cover", "cover", "attributes", "file_name"):
+                if opt_k in kwargs and opt_k in str(t_err):
+                    kwargs.pop(opt_k, None)
+                    cleaned = True
+            if cleaned:
+                return await self._try_send(key, client, kwargs)
+            raise
         except Exception as err:
             err_up = str(err).upper()
+            if any(tok in err_up for tok in ("REPLY_MESSAGE_NOT_FOUND", "MESSAGE_ID_INVALID", "TOPIC_CLOSED", "TOPIC_DELETED")) and (
+                "reply_parameters" in kwargs or "message_thread_id" in kwargs
+            ):
+                kwargs.pop("reply_parameters", None)
+                kwargs.pop("message_thread_id", None)
+                return await self._try_send(key, client, kwargs)
+            if any(tok in err_up for tok in ("PARSE", "ENTITY", "CAN'T PARSE")) and "parse_mode" in kwargs:
+                kwargs.pop("parse_mode", None)
+                return await self._try_send(key, client, kwargs)
             if key in ("photos", "videos", "audios") and any(
                 tok in err_up
                 for tok in ("IMAGE_PROCESS_FAILED", "PHOTO_EXT_INVALID", "VIDEO_CONTENT_TYPE_INVALID", "PHOTO_INVALID")
@@ -664,12 +766,13 @@ class HypertgUpload(HypertgTransfer):
                     kwargs["height"] = height
                 if thumb:
                     kwargs["thumb"] = thumb
-                if hd_cover:
-                    # Telegram's custom video cover is separate from the small
-                    # upload thumbnail; keep the higher-resolution saved artwork.
-                    kwargs["video_cover"] = hd_cover
-                elif thumb:
-                    kwargs["video_cover"] = thumb
+                _sv_params = signature(client.send_video).parameters
+                _cover_val = hd_cover or thumb
+                if _cover_val:
+                    if "video_cover" in _sv_params:
+                        kwargs["video_cover"] = _cover_val
+                    elif "cover" in _sv_params:
+                        kwargs["cover"] = _cover_val
             elif key == "audios":
                 if duration:
                     kwargs["duration"] = duration
@@ -686,25 +789,14 @@ class HypertgUpload(HypertgTransfer):
                 if thumb and await aiopath.isfile(thumb):
                     kwargs["thumb"] = thumb
 
-            send_name = self._cap_send_name(ospath.basename(file_path), 240)
             if key == "videos":
                 kwargs["video"] = file_path
-                if "file_name" in signature(client.send_video).parameters:
-                    kwargs["file_name"] = send_name
             elif key == "audios":
                 kwargs["audio"] = file_path
-                if "file_name" in signature(client.send_audio).parameters:
-                    kwargs["file_name"] = send_name
             elif key == "photos":
                 kwargs["photo"] = file_path
             else:
                 kwargs["document"] = file_path
-                kwargs["file_name"] = send_name
-                if (
-                    DocumentAttributeFilename is not None
-                    and "attributes" in signature(client.send_document).parameters
-                ):
-                    kwargs["attributes"] = [DocumentAttributeFilename(file_name=send_name)]
 
             await TgClient.ensure_peer(client, chat_id, fallback_client=TgClient.bot)
             sent = await self._try_send(key, client, kwargs)
@@ -756,10 +848,13 @@ class HypertgUpload(HypertgTransfer):
         if key == "videos":
             if thumb:
                 kwargs["thumb"] = thumb
-            if hd_cover:
-                kwargs["video_cover"] = hd_cover
-            elif thumb:
-                kwargs["video_cover"] = thumb
+            _sv_params = signature(client.send_video).parameters
+            _cover_val = hd_cover or thumb
+            if _cover_val:
+                if "video_cover" in _sv_params:
+                    kwargs["video_cover"] = _cover_val
+                elif "cover" in _sv_params:
+                    kwargs["cover"] = _cover_val
             if duration:
                 kwargs["duration"] = duration
             if width:
@@ -800,13 +895,51 @@ class HypertgUpload(HypertgTransfer):
             ):
                 kwargs["attributes"] = [DocumentAttributeFilename(file_name=send_name)]
 
-        if is_private_dm_target and up_size > BOT_MAX_BYTES:
-            raise RuntimeError(
-                "File exceeds 2 GiB (BOT_MAX_BYTES); configure LEECH_LOG_CHAT or a dump chat for user-session cbgram upload."
+        # If target is User PM and file > 2 GiB, stage via TgClient.user -> TgClient.bot bridge
+        if is_private_dm_target and up_size > BOT_MAX_BYTES and TgClient.user is not None:
+            return await self._upload_via_bot_bridge(
+                key,
+                TgClient.user,
+                kwargs,
+                chat_id,
+                reply_msg_id=reply_msg_id,
+                thread_id=thread_id,
             )
 
-        await TgClient.ensure_peer(client, chat_id, fallback_client=TgClient.bot)
-        return await self._try_send(key, client, kwargs)
+        try:
+            await TgClient.ensure_peer(client, chat_id, fallback_client=TgClient.bot)
+            return await self._try_send(key, client, kwargs)
+        except Exception as err:
+            # If user_session failed on a dump chat, fallback to TgClient.bot (or bot bridge for >2 GiB)
+            if client is TgClient.user:
+                LOGGER.warning(
+                    f"User session direct upload to {chat_id} failed ({err}); falling back to bot delivery"
+                )
+                if up_size <= BOT_MAX_BYTES:
+                    try:
+                        return await self._try_send(key, TgClient.bot, kwargs)
+                    except Exception:
+                        kwargs["chat_id"] = self._listener.user_id
+                        kwargs.pop("reply_parameters", None)
+                        kwargs.pop("message_thread_id", None)
+                        return await self._try_send(key, TgClient.bot, kwargs)
+                return await self._upload_via_bot_bridge(
+                    key,
+                    TgClient.user,
+                    kwargs,
+                    chat_id,
+                    reply_msg_id=reply_msg_id,
+                    thread_id=thread_id,
+                )
+            elif chat_id != self._listener.user_id:
+                LOGGER.warning(
+                    f"Bot upload to dump {chat_id} failed ({err}); delivering directly to User PM {self._listener.user_id}"
+                )
+                kwargs["chat_id"] = self._listener.user_id
+                kwargs.pop("reply_parameters", None)
+                kwargs.pop("message_thread_id", None)
+                return await self._try_send(key, TgClient.bot, kwargs)
+            raise
 
     async def cancel(self):
         await super().cancel()

@@ -253,7 +253,7 @@ async def status_pages(_, query):
 
         eng_status = EngineStatus()
         if any(
-            eng in (eng_status.STATUS_ARIA2, eng_status.STATUS_QBIT)
+            eng in (eng_status.STATUS_VARNO, eng_status.STATUS_QBIT)
             for _, __, eng in status_results
         ):
             dl_speed, seed_speed = await TorrentManager.overall_speed()

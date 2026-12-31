@@ -5,7 +5,7 @@ from pathlib import Path
 from os import getcwd
 from time import time
 
-from aioaria2 import Aria2WebsocketClient
+from .varno_client import VarnoRpcClient, VarnoRpcException
 from aiohttp import ClientError
 from aioqbt.client import create_client
 from tenacity import (
@@ -15,7 +15,7 @@ from tenacity import (
     wait_exponential,
 )
 
-from .. import LOGGER, aria2_options
+from .. import LOGGER, varno_options
 from ..helper.ext_utils.bot_utils import derive_service_password
 from .config_manager import BinConfig, Config
 
@@ -46,30 +46,30 @@ def _qbit_password():
     )
 
 
-async def _connect_aria2(retries=30, delay=1):
-    """Wait for the local aria2 RPC daemon instead of failing on its startup race."""
-    from aioaria2.exceptions import Aria2rpcException
+async def _connect_varno(retries=30, delay=1):
+    """Wait for the local Varno RPC daemon instead of failing on startup race."""
+    from os import environ
 
+    rpc_token = environ.get("VARNO_RPC_SECRET") or "lambu_rpc"
     last_error = None
     for attempt in range(retries):
         try:
-            # Use IPv4 explicitly; localhost may resolve to ::1 while aria2
-            # is bound only to 127.0.0.1 on some VPS configurations.
-            return await Aria2WebsocketClient.new("http://127.0.0.1:6800/jsonrpc")
-        except (Aria2rpcException, ClientError, OSError, TimeoutError) as exc:
+            # Use IPv4 explicitly; Varno binds to 127.0.0.1:6800 and authenticates via token:<secret>.
+            return await VarnoRpcClient.new("http://127.0.0.1:6800/jsonrpc", token=rpc_token)
+        except (VarnoRpcException, ClientError, OSError, TimeoutError) as exc:
             last_error = exc
             if attempt + 1 < retries:
                 await sleep(min(delay * (attempt + 1), 5))
 
     raise RuntimeError(
-        "Unable to connect to aria2 RPC at 127.0.0.1:6800 after "
-        f"{retries} attempts. Check that aria2c is installed and setpkgs.sh "
+        "Unable to connect to Varno RPC at 127.0.0.1:6800 after "
+        f"{retries} attempts. Check that varno is installed and setpkgs.sh "
         f"started it successfully. Last error: {last_error}"
     ) from last_error
 
 
 class TorrentManager:
-    aria2 = None
+    varno = None
     qbittorrent = None
     _qbit_process = None
     _last_qbit_restart = 0
@@ -88,11 +88,11 @@ class TorrentManager:
 
     @classmethod
     async def initiate(cls):
-        if cls.aria2:
+        if cls.varno:
             return
         try:
-            cls.aria2 = await _connect_aria2()
-            LOGGER.info("Aria2 initialized successfully.")
+            cls.varno = await _connect_varno()
+            LOGGER.info("LAMBU RPC initialized successfully.")
 
             if Config.DISABLE_TORRENTS:
                 LOGGER.info("Torrents are disabled.")
@@ -116,9 +116,9 @@ class TorrentManager:
     @classmethod
     async def close_all(cls):
         close_tasks = []
-        if cls.aria2:
-            close_tasks.append(cls.aria2.close())
-            cls.aria2 = None
+        if cls.varno:
+            close_tasks.append(cls.varno.close())
+            cls.varno = None
         if cls.qbittorrent:
             close_tasks.append(cls.qbittorrent.close())
             cls.qbittorrent = None
@@ -163,12 +163,12 @@ class TorrentManager:
             return False
 
     @classmethod
-    async def aria2_remove(cls, download):
+    async def varno_remove(cls, download):
         if download.get("status", "") in ["active", "paused", "waiting"]:
-            await cls.aria2.forceRemove(download.get("gid", ""))
+            await cls.varno.forceRemove(download.get("gid", ""))
         else:
             with suppress(Exception):
-                await cls.aria2.removeDownloadResult(download.get("gid", ""))
+                await cls.varno.removeDownloadResult(download.get("gid", ""))
 
     @classmethod
     async def remove_all(cls):
@@ -176,28 +176,28 @@ class TorrentManager:
         if cls.qbittorrent:
             await gather(
                 cls.qbittorrent.torrents.delete("all", False),
-                cls.aria2.purgeDownloadResult(),
+                cls.varno.purgeDownloadResult(),
             )
         else:
             await gather(
-                cls.aria2.purgeDownloadResult(),
+                cls.varno.purgeDownloadResult(),
             )
         downloads = []
-        results = await gather(cls.aria2.tellActive(), cls.aria2.tellWaiting(0, 1000))
+        results = await gather(cls.varno.tellActive(), cls.varno.tellWaiting(0, 1000))
         for res in results:
             downloads.extend(res)
         tasks = []
         tasks.extend(
-            cls.aria2.forceRemove(download.get("gid")) for download in downloads
+            cls.varno.forceRemove(download.get("gid")) for download in downloads
         )
         with suppress(Exception):
             await gather(*tasks)
 
     @classmethod
     async def overall_speed(cls):
-        aria2_speed = await cls.aria2.getGlobalStat()
-        download_speed = int(aria2_speed.get("downloadSpeed", "0"))
-        upload_speed = int(aria2_speed.get("uploadSpeed", "0"))
+        varno_speed = await cls.varno.getGlobalStat()
+        download_speed = int(varno_speed.get("downloadSpeed", "0"))
+        upload_speed = int(varno_speed.get("uploadSpeed", "0"))
 
         if cls.qbittorrent:
             qb_speed = await cls.qbittorrent.transfer.info()
@@ -208,19 +208,38 @@ class TorrentManager:
 
     @classmethod
     async def pause_all(cls):
-        pause_tasks = [cls.aria2.forcePauseAll()]
+        pause_tasks = [cls.varno.forcePauseAll()]
         if cls.qbittorrent:
             pause_tasks.append(cls.qbittorrent.torrents.stop("all"))
         await gather(*pause_tasks)
 
+    _VARNO_UNSUPPORTED_OPTIONS = frozenset({
+        "bt-detach-seed-only",
+        "bt-load-saved-metadata",
+        "bt-max-peers",
+        "bt-remove-unselected-file",
+        "bt-stop-timeout",
+        "bt-tracker",
+        "enable-dht",
+        "enable-dht6",
+        "follow-metalink",
+        "follow-torrent",
+        "pause-metadata",
+        "seed-ratio",
+        "seed-time",
+    })
+
     @classmethod
-    async def change_aria2_option(cls, key, value):
+    async def change_varno_option(cls, key, value):
+        if key in cls._VARNO_UNSUPPORTED_OPTIONS:
+            LOGGER.debug(f"Skipping legacy BitTorrent option '{key}' (not supported by LAMBU Engine)")
+            return
         downloads = []
-        results = await gather(cls.aria2.tellActive(), cls.aria2.tellWaiting(0, 1000))
+        results = await gather(cls.varno.tellActive(), cls.varno.tellWaiting(0, 1000))
         for res in results:
             downloads.extend(res)
         tasks = [
-            cls.aria2.changeOption(download.get("gid"), {key: value})
+            cls.varno.changeOption(download.get("gid"), {key: value})
             for download in downloads
             if download.get("status", "") != "complete"
         ]
@@ -230,11 +249,14 @@ class TorrentManager:
             except Exception as e:
                 LOGGER.error(e)
         if key not in ["checksum", "index-out", "out", "pause", "select-file"]:
-            await cls.aria2.changeGlobalOption({key: value})
-            aria2_options[key] = value
+            try:
+                await cls.varno.changeGlobalOption({key: value})
+                varno_options[key] = value
+            except Exception as e:
+                LOGGER.warning(f"LAMBU changeGlobalOption({key}) ignored: {e}")
 
 
-def aria2_name(download_info):
+def varno_name(download_info):
     if "bittorrent" in download_info and download_info["bittorrent"].get("info"):
         return download_info["bittorrent"]["info"]["name"]
     elif download_info.get("files"):

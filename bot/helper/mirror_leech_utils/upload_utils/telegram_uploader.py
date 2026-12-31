@@ -89,7 +89,6 @@ class TelegramUploader:
         self._sent_msg = None
         self._user_session = self._listener.transmission_mode in ("user", "both")
         self._hu: HypertgUpload | None = None
-        self._active_hus: set = set()
         self._file_progress_map = {}
         self._speed_map = {}
         self._error = ""
@@ -217,7 +216,7 @@ class TelegramUploader:
                         TgClient.bot.send_message,
                         chat_id=self._listener.user_id,
                         text=(
-                            f"<b>💎 LMB · Task Started</b>\n"
+                            f"<b>💎 LAMBU · Task Started</b>\n"
                             f"<a href='{self._listener.source_url}'>Source</a>"
                         ),
                         link_preview_options=LinkPreviewOptions(is_disabled=True),
@@ -1187,11 +1186,9 @@ class TelegramUploader:
         ):
             self._thumb = None
         self._is_corrupted = False
-        hu = None
         try:
             hu = HypertgUpload(self)
             self._hu = hu
-            self._active_hus.add(hu)
             target_msg = reply_anchor or self._sent_msg
 
             sent_msg = await hu.upload(
@@ -1250,9 +1247,6 @@ class TelegramUploader:
             err_type = "RPCError: " if isinstance(err, RPCError) else ""
             LOGGER.error(f"{err_type}{err}. Path: {o_path}", exc_info=True)
             raise err
-        finally:
-            if hu is not None:
-                self._active_hus.discard(hu)
 
     @property
     def speed(self):
@@ -1275,10 +1269,4 @@ class TelegramUploader:
     async def cancel_task(self):
         self._listener.is_cancelled = True
         LOGGER.info(f"Cancelling Upload: {self._listener.name}")
-        for hu in list(self._active_hus):
-            try:
-                await hu.cancel()
-            except Exception:
-                pass
-        self._active_hus.clear()
         await self._listener.on_upload_error("Your upload has been stopped!")

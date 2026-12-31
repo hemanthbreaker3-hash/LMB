@@ -11,7 +11,7 @@ from aioshutil import rmtree
 from .. import (
     LOGGER,
     bot_loop,
-    aria2_options,
+    varno_options,
     auth_chats,
     categories_dict,
     drives_ids,
@@ -69,34 +69,51 @@ async def update_qb_options():
         await TorrentManager._auth_qbit()
 
 
-async def update_aria2_options():
-    LOGGER.info("Get aria2 options from server")
-    if not TorrentManager.aria2:
-        LOGGER.warning("Aria2 is not initialized. Skipping aria2 options update.")
+async def update_varno_options():
+    LOGGER.info("Get Varno options from server")
+    if not TorrentManager.varno:
+        LOGGER.warning("Varno is not initialized. Skipping Varno options update.")
         return
     speed_opts = {
-        "split": "32",
-        "min-split-size": "1M",
+        "split": "16",
+        "min-split-size": "4M",
         "piece-length": "1M",
-        "max-file-not-found": "0",
-        "stream-piece-selector": "geom",
         "file-allocation": "none",
         "continue": "true",
+        "disk-cache": "64M",
     }
-    if not aria2_options:
-        op = await TorrentManager.aria2.getGlobalOption()
-        aria2_options.update(op)
-    aria2_options.pop("max-connection-per-server", None)
-    if str(aria2_options.get("min-split-size", "")).upper().endswith("K"):
-        aria2_options["min-split-size"] = "1M"
-    aria2_options.update(speed_opts)
+    if not varno_options:
+        op = await TorrentManager.varno.getGlobalOption()
+        varno_options.update(op)
+    # Strip legacy BitTorrent keys unsupported by Varno Rust RPC
+    for _drop in list(varno_options.keys()):
+        if _drop.startswith(("bt-", "seed-", "peer-", "dht-")) or _drop in (
+            "max-connection-per-server",
+            "follow-torrent",
+            "max-file-not-found",
+            "stream-piece-selector",
+            "optimize-concurrent-downloads",
+            "rpc-max-request-size",
+            "rpc-listen-all",
+            "force-save",
+            "content-disposition-default-utf8",
+            "reuse-uri",
+            "socket-recv-buffer-size",
+            "max-upload-limit",
+            "save-session-interval",
+            "check-certificate",
+        ):
+            varno_options.pop(_drop, None)
+    if str(varno_options.get("min-split-size", "")).upper().endswith("K"):
+        varno_options["min-split-size"] = "1M"
+    varno_options.update(speed_opts)
     try:
-        await TorrentManager.aria2.changeGlobalOption(aria2_options)
+        await TorrentManager.varno.changeGlobalOption(varno_options)
     except Exception as e:
-        LOGGER.warning(f"Aria2 bulk changeGlobalOption failed ({e}); applying valid options individually")
-        for k, v in list(aria2_options.items()):
+        LOGGER.warning(f"Varno bulk changeGlobalOption failed ({e}); applying valid options individually")
+        for k, v in list(varno_options.items()):
             try:
-                await TorrentManager.aria2.changeGlobalOption({k: v})
+                await TorrentManager.varno.changeGlobalOption({k: v})
             except Exception:
                 pass
 
@@ -213,7 +230,7 @@ async def load_settings():
             results = await gather(
                 database.db.settings.config.find_one(deploy_filter, {"_id": 0}),
                 database.db.settings.files.find_one(deploy_filter, {"_id": 0}),
-                database.db.settings.aria2c.find_one(deploy_filter, {"_id": 0}),
+                database.db.settings.varno.find_one(deploy_filter, {"_id": 0}),
                 database.db.settings.qbittorrent.find_one(deploy_filter, {"_id": 0})
                 if not Config.DISABLE_TORRENTS
                 else sleep(0),
@@ -276,7 +293,7 @@ async def load_settings():
                             await f.write(value)
 
             if a2c_options:
-                aria2_options.update(a2c_options)
+                varno_options.update(a2c_options)
 
             if qbit_opt:
                 qbit_options.update(qbit_opt)
@@ -421,9 +438,9 @@ async def save_settings():
         await database.db.settings.config.update_one(
             deploy_filter, {"$set": config_file}, upsert=True
         )
-        if await database.db.settings.aria2c.find_one(deploy_filter) is None:
-            await database.db.settings.aria2c.update_one(
-                deploy_filter, {"$set": bson_safe(aria2_options)}, upsert=True
+        if await database.db.settings.varno.find_one(deploy_filter) is None:
+            await database.db.settings.varno.update_one(
+                deploy_filter, {"$set": bson_safe(varno_options)}, upsert=True
             )
         if await database.db.settings.qbittorrent.find_one(deploy_filter) is None:
             await database.save_qbit_settings()
@@ -543,9 +560,9 @@ async def load_configurations():
     from .cpu import service_cores
 
     import shutil
-    aria2_bin = shutil.which(BinConfig.ARIA2_NAME) or ("/usr/bin/aria2c" if await aiopath.exists("/usr/bin/aria2c") else BinConfig.ARIA2_NAME)
+    varno_bin = shutil.which("varno") or shutil.which(BinConfig.VARNO_NAME) or ("/usr/local/bin/varno" if await aiopath.exists("/usr/local/bin/varno") else "varno")
     sab_bin = shutil.which(BinConfig.SABNZBD_NAME) or ("/usr/bin/sabnzbdplus" if await aiopath.exists("/usr/bin/sabnzbdplus") else BinConfig.SABNZBD_NAME)
-    cmd = f'chmod 600 .netrc && cp .netrc /root/.netrc && chmod +x setpkgs.sh && ./setpkgs.sh {aria2_bin} "{service_cores()}" {Config.CPU_LIMIT}'
+    cmd = f'chmod 600 .netrc && cp .netrc /root/.netrc && chmod +x setpkgs.sh && ./setpkgs.sh {varno_bin} "{service_cores()}" {Config.CPU_LIMIT}'
     if not Config.DISABLE_NZB:
         cmd += f" {sab_bin}"
     await (await create_subprocess_shell(cmd)).wait()
