@@ -269,8 +269,8 @@ class DbManager:
         )
 
     @_safe_db()
-    async def update_aria2(self, key, value):
-        await self.db.settings.aria2c.update_one(
+    async def update_varno(self, key, value):
+        await self.db.settings.varno.update_one(
             {"_id": _part()}, {"$set": {str(key): bson_safe(value)}}, upsert=True
         )
 

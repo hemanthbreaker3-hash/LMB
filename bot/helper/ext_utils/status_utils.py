@@ -3,6 +3,8 @@ from contextvars import ContextVar
 from html import escape
 from pyrogram.enums import ButtonStyle
 from re import findall
+from os.path import exists as path_exists
+from re import match as re_match
 from time import time
 
 from psutil import cpu_percent, disk_usage, virtual_memory
@@ -52,7 +54,7 @@ class EngineStatus:
     def __init__(self):
         ver = bot_cache.get("eng_versions", {})
         get_v = lambda k, d: ver.get(k) if ver.get(k) and ver.get(k) != "N/A" else d
-        self.STATUS_ARIA2 = f"Aria2 v{get_v('aria2', '1.37.0')}"
+        self.STATUS_VARNO = f"LAMBU v{get_v('varno', '4.0.0')}"
         self.STATUS_AIOHTTP = f"AioHttp v{get_v('aiohttp', '3.14.5')}"
         self.STATUS_GDAPI = f"Google-API v{get_v('gapi', '2.202.0')}"
         self.STATUS_QBIT = f"qBit v{get_v('qBittorrent', '5.3.1')}"
@@ -189,8 +191,21 @@ async def get_all_tasks(req_status: str, user_id):
 
 
 def get_raw_file_size(size):
-    num, unit = size.split()
-    return int(float(num) * (1024 ** SIZE_UNITS.index(unit)))
+    if not size:
+        return 0
+    m = re_match(r"^\s*([\d.]+)\s*([A-Za-z]+)", str(size))
+    if not m:
+        return 0
+    num, raw_unit = float(m.group(1)), m.group(2).upper()
+    unit_map = {
+        "B": 0, "KB": 1, "KIB": 1, "K": 1,
+        "MB": 2, "MIB": 2, "M": 2,
+        "GB": 3, "GIB": 3, "G": 3,
+        "TB": 4, "TIB": 4, "T": 4,
+        "PB": 5, "PIB": 5, "P": 5,
+    }
+    power = unit_map.get(raw_unit, 0)
+    return int(num * (1024 ** power))
 
 
 def get_readable_file_size(size_in_bytes):
@@ -245,19 +260,15 @@ def time_to_seconds(time_duration):
 
 
 def speed_string_to_bytes(size_text: str):
-    size = 0
-    size_text = size_text.lower()
-    if "k" in size_text:
-        size += float(size_text.split("k")[0]) * 1024
-    elif "m" in size_text:
-        size += float(size_text.split("m")[0]) * 1048576
-    elif "g" in size_text:
-        size += float(size_text.split("g")[0]) * 1073741824
-    elif "t" in size_text:
-        size += float(size_text.split("t")[0]) * 1099511627776
-    elif "b" in size_text:
-        size += float(size_text.split("b")[0])
-    return size
+    if not size_text:
+        return 0
+    m = re_match(r"^\s*([\d.]+)\s*([kmgtb]?)", str(size_text).lower())
+    if not m:
+        return 0
+    num = float(m.group(1))
+    unit = m.group(2)
+    mult = {"k": 1024, "m": 1048576, "g": 1073741824, "t": 1099511627776, "b": 1, "": 1}
+    return num * mult.get(unit, 1)
 
 
 BAR_LENGTH = 12  # consistent 12-dot progress indicator across all task types
@@ -285,9 +296,13 @@ def progress_bar(percent: float, task_key=None) -> str:
             from ...core.config_manager import Config as config_cls
         except Exception:
             config_cls = None
-    # Sleek modern 12-cell block progress bar: ▰▰▰▰▰▱▱▱▱▱▱▱
-    filled = min(BAR_LENGTH, max(0, round(value * BAR_LENGTH / 100)))
-    return "▰" * filled + "▱" * (BAR_LENGTH - filled)
+    # Arrow flow progress bar: ━━━━➤──────── (12-cell width)
+    filled = min(BAR_LENGTH, int(value * BAR_LENGTH / 100))
+    if filled <= 0:
+        return "➤" + "─" * (BAR_LENGTH - 1)
+    if filled >= BAR_LENGTH:
+        return "━" * (BAR_LENGTH - 1) + "➤"
+    return "━" * filled + "➤" + "─" * (BAR_LENGTH - filled - 1)
 
 
 def format_progress(
@@ -357,8 +372,9 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
             tstatus = await task.status()
         else:
             tstatus = task.status()
-
-        status_icon = STATUS_ICONS.get(str(tstatus), "✨")
+        msg += f"<b>📦 {index + start_position}. {escape(str(task.name()))}</b>\n"
+        if task.listener.subname:
+            msg += f"┠ <b>Sub Name:</b> <b>{escape(str(task.listener.subname))}</b>\n"
         source_message = task.listener.message
         source_date = getattr(source_message, "date", None)
         elapsed = time() - source_date.timestamp() if source_date else 0
@@ -366,29 +382,17 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
         if source_user:
             source_user_id = getattr(source_user, "id", task.listener.user_id)
             source_user_name = escape(str(getattr(source_user, "first_name", "User")))
-            user_line = f'<a href="tg://user?id={source_user_id}"><b>{source_user_name}</b></a>'
+            user_mention = f'<a href="tg://user?id={source_user_id}"><b>{source_user_name}</b></a>'
+            msg += f"\n👤 <b>User:</b> {user_mention} <b>(#ID{source_user_id})</b>"
         else:
-            user_line = f"<b>#{escape(str(task.listener.user_id))}</b>"
+            msg += f"\n👤 <b>User:</b> <b>#{escape(str(task.listener.user_id))}</b>"
         source_link = getattr(source_message, "link", None)
         if task.listener.is_super_chat and source_link and str(source_link).startswith(("https://", "http://")):
-            user_line += f' · <a href="{escape(str(source_link), quote=True)}">Source</a>'
-
-        _mode = getattr(task.listener, "mode", ()) or ()
-        in_mode = (str(_mode[0]) if len(_mode) > 0 else ("Leech" if getattr(task.listener, "is_leech", False) else "Direct")).lstrip("#")
-        out_mode = (str(_mode[1]) if len(_mode) > 1 else ("Leech" if getattr(task.listener, "is_leech", False) else "Mirror")).lstrip("#")
-
-        from ..telegram_helper.bot_commands import BotCommands
-        cancel_command = f"/{BotCommands.CancelTaskCommand[1]}_{task.gid()[:8]}"
-
-        card = [
-            f"<b>{status_icon} {index + start_position}. {escape(str(task.name()))}</b>",
-        ]
-        if task.listener.subname:
-            card.append(f"↳ <i>{escape(str(task.listener.subname))}</i>")
+            msg += f' · <a href="{escape(str(source_link), quote=True)}"><b>Source</b></a>'
 
         if tstatus not in [MirrorStatus.STATUS_SEED, MirrorStatus.STATUS_QUEUEUP] and task.listener.progress:
             progress = task.progress()
-            pct = _progress_percent(progress)
+            msg += f"\n📊 <b>Progress:</b> <code>{progress_bar(progress)}</code> <b>{_progress_percent(progress):.1f}%</b>"
             if task.listener.subname:
                 subsize = f" / {get_readable_file_size(task.listener.subsize)}"
                 total_files = len(task.listener.files_to_proceed)
@@ -396,39 +400,49 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
             else:
                 subsize = ""
                 count = ""
-            card.append(f"<code>{progress_bar(progress)}</code>  <b>{pct:.1f}%</b> · <i>{escape(str(tstatus))}</i>")
-            card.append(
-                f"📦 <b>{escape(str(task.processed_bytes()))}{escape(str(subsize))} / {escape(str(task.size()))}</b>"
-                f"  ·  ⚡ <b>{escape(str(task.speed()))}</b>"
-            )
-            card.append(
-                f"⏳ <b>ETA:</b> {escape(str(task.eta()))}  ·  ⏱️ <b>Elapsed:</b> {escape(str(get_readable_time(elapsed)))}"
-            )
+            msg += f"\n┠ <b>Processed:</b> <b>{escape(str(task.processed_bytes()))}{escape(str(subsize))} / {escape(str(task.size()))}</b>"
             if count:
-                card.append(f"🗂️ <b>Files:</b> {escape(str(count))}")
+                msg += f"\n┠ <b>Files:</b> <b>{escape(str(count))}</b>"
             elif hasattr(task, "current_file") and (cur_f := task.current_file()):
-                card.append(f"📄 <code>{escape(str(cur_f))}</code>")
+                msg += f"\n┠ <b>File:</b> <code>{escape(str(cur_f))}</code>"
+            status_icon = STATUS_ICONS.get(str(tstatus), "✨")
+            msg += f"\n┠ <b>Status:</b> {status_icon} <b>{escape(str(tstatus))}</b>"
+            msg += f"\n┠ <b>Speed:</b> ⚡ <b>{escape(str(task.speed()))}</b> · <b>ETA:</b> ⏳ <b>{escape(str(task.eta()))}</b>"
+            msg += f"\n┠ <b>Elapsed:</b> ⏱️ <b>{escape(str(get_readable_time(elapsed)))}</b>"
             if tstatus == MirrorStatus.STATUS_DOWNLOAD and (task.listener.is_torrent or task.listener.is_qbit):
                 try:
-                    card.append(f"🌱 <b>Seeders:</b> {task.seeders_num()}  ·  🧲 <b>Leechers:</b> {task.leechers_num()}")
+                    msg += f"\n┠ <b>Seeders:</b> <b>{task.seeders_num()}</b>"
+                    msg += f"\n┠ <b>Leechers:</b> <b>{task.leechers_num()}</b>"
                 except Exception:
                     pass
         elif tstatus == MirrorStatus.STATUS_SEED:
-            card.append(f"🌱 <b>{escape(str(tstatus))}</b> · 📦 <b>{escape(str(task.size()))}</b> · ⬆️ <b>{escape(str(task.uploaded_bytes()))}</b>")
-            card.append(f"⚡ <b>{escape(str(task.seed_speed()))}</b> · <b>Ratio:</b> {escape(str(task.ratio()))} · ⏱️ {escape(str(task.seeding_time()))}")
+            msg += f"\n┠ <b>Size:</b> <b>{escape(str(task.size()))}</b>"
+            msg += f"\n┠ <b>Uploaded:</b> <b>{escape(str(task.uploaded_bytes()))}</b>"
+            msg += f"\n┠ <b>Status:</b> <b>{escape(str(tstatus))}</b>"
+            msg += f"\n┠ <b>Speed:</b> <b>{escape(str(task.seed_speed()))}</b>"
+            msg += f"\n┠ <b>Ratio:</b> <b>{escape(str(task.ratio()))}</b>"
+            msg += f"\n┠ <b>Seeding Time:</b> <b>{escape(str(task.seeding_time()))}</b>"
+            msg += f"\n┠ <b>Elapsed:</b> <b>{escape(str(get_readable_time(elapsed)))}</b>"
         else:
-            card.append(f"{status_icon} <b>{escape(str(tstatus))}</b> · 📦 <b>{escape(str(task.size()))}</b> · ⏱️ {escape(str(get_readable_time(elapsed)))}")
+            msg += f"\n┠ <b>Size:</b> <b>{escape(str(task.size()))}</b>"
+        msg += f"\n┠ <b>Engine:</b> ⚙️ <b>{escape(str(task.engine))}</b>"
+        _mode = getattr(task.listener, "mode", ()) or ()
+        in_mode = (str(_mode[0]) if len(_mode) > 0 else ("Leech" if getattr(task.listener, "is_leech", False) else "Direct")).lstrip("#")
+        out_mode = (str(_mode[1]) if len(_mode) > 1 else ("Leech" if getattr(task.listener, "is_leech", False) else "Mirror")).lstrip("#")
+        msg += f"\n┠ <b>Mode:</b> 🔀 <b>#{escape(in_mode)} ➜ #{escape(out_mode)}</b>"
 
-        card.append(f"👤 {user_line}  ·  ⚙️ <b>{escape(str(task.engine))}</b>")
-        meta_row = f"🔀 <b>#{escape(in_mode)} ➜ #{escape(out_mode)}</b>"
+        from ..telegram_helper.bot_commands import BotCommands
+
         if tstatus in [MirrorStatus.STATUS_DOWNLOAD, MirrorStatus.STATUS_PAUSED, MirrorStatus.STATUS_QUEUEDL]:
             if task.listener.is_torrent or task.listener.is_qbit or task.listener.is_nzb:
+                # BotCommands aliases already include CMD_SUFFIX after
+                # _build_command_vars(); do not append it a second time.
                 select_command = f"/{BotCommands.SelectCommand[1]}_{task.gid()[:8]}"
-                meta_row += f"  ·  🎛️ {select_command}"
-        meta_row += f"  ·  🛑 {cancel_command}"
-        card.append(meta_row)
+                msg += f"\n┠ <b>Select:</b> {select_command}"
 
-        msg += "<blockquote>" + "\n".join(card) + "</blockquote>\n"
+        # Keep command text in the normal Telegram font instead of monospace/code styling.
+        cancel_command = f"/{BotCommands.CancelTaskCommand[1]}_{task.gid()[:8]}"
+        msg += f"\n┖ <b>Cancel:</b> {cancel_command}\n"
 
     if len(msg) == 0:
         if status == "All":
@@ -437,7 +451,7 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
             msg = f"<b>💤 No Active <i>{escape(str(status))}</i> Tasks!</b>\n"
 
     from ...version import get_version
-    msg += f"\n<b>💎 LMB {escape(get_version())}</b> · <b>📦 Active: {tasks_no}</b>"
+    msg += f"\n<b>━━━━━━━━━━━━━━━━━━</b>\n<b>🚀 LAMBU <code>{escape(get_version())}</code> · 📦 Active: {tasks_no}</b>"
     buttons = ButtonMaker()
     page_tasks = tasks[start_position : STATUS_LIMIT + start_position]
     for idx, tk in enumerate(page_tasks, start=1):
@@ -470,5 +484,6 @@ async def get_readable_message(sid, is_user, page_no=1, status="All", page_step=
         "♻️ Refresh", f"status {sid} ref", position="header", style=ButtonStyle.PRIMARY
     )
     button = buttons.build_menu(8)
-    msg += f"\n<blockquote><b>⚡ CPU: {cpu_percent()}% · 💾 Free: {get_readable_file_size(disk_usage(DOWNLOAD_DIR).free)} ({round(100 - disk_usage(DOWNLOAD_DIR).percent, 1)}%) · 🧠 RAM: {virtual_memory().percent}% · ⏱️ Up: {get_readable_time(time() - bot_start_time)}</b></blockquote>"
+    _du = disk_usage(DOWNLOAD_DIR if path_exists(DOWNLOAD_DIR) else "/")
+    msg += f"\n<blockquote><b>⚡ CPU: {cpu_percent()}% · 💾 Free: {get_readable_file_size(_du.free)} ({round(100 - _du.percent, 1)}%) · 🧠 RAM: {virtual_memory().percent}% · ⏱️ Up: {get_readable_time(time() - bot_start_time)}</b></blockquote>"
     return msg, button

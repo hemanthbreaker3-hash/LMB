@@ -950,7 +950,7 @@ async def get_user_settings(from_user, stype="main"):
         )
         btns = buttons.build_menu(2)
 
-        text = f"""<b>📦 𝐋𝐌𝐁 · 𝐋𝐄𝐄𝐂𝐇 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
+        text = f"""<b>📦 𝐋𝐀𝐌𝐁𝐔 · 𝐋𝐄𝐄𝐂𝐇 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
 
 <blockquote>• <b>User:</b> {user_name}
 • <b>Upload Format:</b> <b>{ltype}</b>
@@ -1200,7 +1200,7 @@ Select thumbnail option for Telegram uploads:"""
         )
         btns = buttons.build_menu(2)
 
-        text = f"""<b>💬 𝐋𝐌𝐁 · 𝐈𝐍𝐓𝐑𝐎 𝐒𝐔𝐁𝐓𝐈𝐓𝐋𝐄 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
+        text = f"""<b>💬 𝐋𝐀𝐌𝐁𝐔 · 𝐈𝐍𝐓𝐑𝐎 𝐒𝐔𝐁𝐓𝐈𝐓𝐋𝐄 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
 
 <blockquote>• <b>User:</b> {user_name}
 • <b>Status:</b> <b>{'Enabled' if intro_enabled else 'Disabled'}</b>
@@ -1496,7 +1496,7 @@ The bot does not guess undocumented endpoints.</blockquote>
         else:
             rcflags = "None"
 
-        text = f"""<b>☁️ 𝐋𝐌𝐁 · 𝐑𝐂𝐋𝐎𝐍𝐄 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
+        text = f"""<b>☁️ 𝐋𝐀𝐌𝐁𝐔 · 𝐑𝐂𝐋𝐎𝐍𝐄 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>
 
 <blockquote>• <b>User:</b> {user_name}
 • <b>Config Status:</b> <b>{rccmsg}</b>
@@ -2073,7 +2073,7 @@ async def send_user_settings(_, message):
                 "<b>Examples:</b>\n"
                 "• <code>/us -s AS_DOC=true</code>\n"
                 "• <code>/us -s DEFAULT_UPLOAD=gd</code>\n"
-                "• <code>/us -s LEECH_PREFIX=[LMB] EQUAL_SPLITS=false</code>\n"
+                "• <code>/us -s LEECH_PREFIX=[LAMBU] EQUAL_SPLITS=false</code>\n"
                 "• <code>/us -s THUMBNAIL_MODE=auto</code>",
             )
             return
@@ -2414,7 +2414,7 @@ async def set_option(_, message, option, rfunc, target_user_id=None):
             return
     elif option == "EXCLUDED_EXTENSIONS":
         fx = value.split()
-        value = ["aria2", "!qB"]
+        value = ["varno", "!qB"]
         for x in fx:
             x = x.lstrip(".")
             value.append(x.strip().lower())

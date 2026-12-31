@@ -462,7 +462,7 @@ class TaskConfig:
         self.is_gdrive = is_gdrive_link(self.source_url) if self.source_url else False
         self.is_mega = is_mega_link(self.link) if self.source_url else False
 
-        in_mode = f"#{'Seedr' if self.is_seedr else 'Mega' if self.is_mega else 'qBit' if self.is_qbit else 'SABnzbd' if self.is_nzb else 'JDown' if self.is_jd else 'RCloneDL' if self.is_rclone else 'ytdlp' if self.is_ytdlp else 'GDrive' if (self.is_clone or self.is_gdrive) else 'Aria2' if (self.source_url and self.source_url != self.message.link) else 'TgMedia'}"
+        in_mode = f"#{'Seedr' if self.is_seedr else 'Mega' if self.is_mega else 'qBit' if self.is_qbit else 'SABnzbd' if self.is_nzb else 'JDown' if self.is_jd else 'RCloneDL' if self.is_rclone else 'ytdlp' if self.is_ytdlp else 'GDrive' if (self.is_clone or self.is_gdrive) else 'LAMBU' if (self.source_url and self.source_url != self.message.link) else 'TgMedia'}"
 
         self.mode = (in_mode, out_mode)
 
@@ -885,7 +885,7 @@ class TaskConfig:
         self.excluded_extensions = self.user_dict.get("EXCLUDED_EXTENSIONS") or (
             excluded_extensions
             if "EXCLUDED_EXTENSIONS" not in self.user_dict
-            else ["aria2", "!qB"]
+            else ["varno", "!qB"]
         )
         if not self.rc_flags:
             if self.user_dict.get("RCLONE_FLAGS"):
@@ -2526,6 +2526,7 @@ class TaskConfig:
                 getattr(Config, "AUTO_MERGE_DUMP", ""),
             )
         )
+        merge_seats = []
         for raw_src in sources:
             if not raw_src:
                 continue
@@ -2540,7 +2541,23 @@ class TaskConfig:
             )
             for tok in tokens:
                 if tok:
-                    self._add_dest_seat(self.leech_dests, tok)
+                    self._add_dest_seat(merge_seats, tok)
+        if merge_seats:
+            # Merged dump(s) configured: route merge output EXCLUSIVELY to merged
+            # dump(s) and do NOT upload/copy to normal dumps (LEECH_LOG_CHAT / LEECH_DUMP_CHATS).
+            self.merge_dump_exclusive = True
+            self.leech_dests = list(merge_seats)
+            self.up_dest, self.chat_thread_id = merge_seats[0]
+            self.cmd_up_dest = ""
+            self.cmd_thread_id = None
+            self.cmd_up_dests = []
+            LOGGER.info(
+                "Merge dump configured: routing exclusively to merged dump(s) %s (skipping normal dumps).",
+                merge_seats,
+            )
+        else:
+            # No merged dump configured: fall back to normal dumps as usual.
+            self.merge_dump_exclusive = False
 
     def _effective_split_size(self):
         return int(
@@ -2896,9 +2913,9 @@ class TaskConfig:
                     await remove(temp_concat)
             if res and await aiopath.exists(output_file) and await get_path_size(output_file) > 0:
                 src_names = [ospath.basename(vf) for vf in v_files]
+                self._add_auto_merge_dumps()
                 if len(v_files) >= 2:
                     self.merged_source_videos = src_names
-                    self._add_auto_merge_dumps()
                     self.merged_video_map[ospath.abspath(output_file)] = src_names
                 if not save_files:
                     for sf in v_files + a_files + s_files:
@@ -3446,10 +3463,10 @@ class TaskConfig:
         res = await ffmpeg.merge_tracks(v_files, a_files, s_files, output_file, gid, a_langs=a_langs, s_langs=s_langs)
 
         if res and await aiopath.exists(output_file):
+            self._add_auto_merge_dumps()
             if len(v_files) >= 2:
                 src_names = [ospath.basename(vf) for vf in v_files]
                 self.merged_source_videos = src_names
-                self._add_auto_merge_dumps()
                 self.merged_video_map[ospath.abspath(output_file)] = src_names
             save_files = self.user_dict.get("SAVE_FILES", False) or getattr(Config, "SAVE_FILES", False)
             if not save_files:

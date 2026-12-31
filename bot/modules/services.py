@@ -57,7 +57,7 @@ async def _build_start_buttons():
     updates_url = getenv("START_UPDATE_URL", "").strip()
     updates_label = getenv("START_UPDATE_BUTTON", lang.START_BUTTON2).strip() or lang.START_BUTTON2
     dev_url = getenv("START_DEV_URL", "").strip()
-    dev_label = getenv("START_DEV_BUTTON", "LMB").strip() or "LMB"
+    dev_label = getenv("START_DEV_BUTTON", "LAMBU").strip() or "LAMBU"
 
     if repo_url:
         buttons.url_button(repo_label, repo_url, "header")
@@ -240,28 +240,30 @@ async def start(_, message):
             )
 
     help_cmd = BotCommands.HelpCommand[0] if isinstance(BotCommands.HelpCommand, list) else BotCommands.HelpCommand
+    from ..version import get_version
+    ver_tag = escape(get_version())
     if await CustomFilters.authorized(_, message):
         start_string = (
             f"<b>✨ Welcome, {escape(user_name)}!</b>\n"
-            f"<blockquote>⚡ <b>𝐋𝐌𝐁 — 𝐇𝐈𝐆𝐇-𝐒𝐏𝐄𝐄𝐃 𝐌𝐈𝐑𝐑𝐎𝐑 &amp; 𝐋𝐄𝐄𝐂𝐇 𝐁𝐎𝐓</b>\n"
-            f"Mirror and leech direct links, torrents, NZB, and cloud files at maximum speed.\n"
-            f"🎬 Media • 📁 Documents • ☁️ Cloud Storage</blockquote>\n"
-            f"<b>🚀 𝐐𝐔𝐈𝐂𝐊 𝐒𝐓𝐀𝐑𝐓</b>\n"
-            f"• Commands & guide: /{help_cmd}\n"
-            f"• Select an authorized chat below to begin.\n\n"
-            f"<i>Powered by LMB &amp; cbgram MTProto (cbcrypto Rust Engine).</i>"
+            f"<blockquote>⚡ <b>𝐋𝐀𝐌𝐁𝐔 — 𝐇𝐈𝐆𝐇-𝐒𝐏𝐄𝐄𝐃 𝐌𝐈𝐑𝐑𝐎𝐑 &amp; 𝐋𝐄𝐄𝐂𝐇 𝐁𝐎𝐓</b> <code>{ver_tag}</code>\n"
+            f"Mirror and leech direct links, HLS streams, torrents, NZB, and cloud files at full speed.\n"
+            f"🎬 Media · 📁 Archives · ☁️ Cloud · 📡 MoviPlayer HLS</blockquote>\n"
+            f"<b>🚀 Quick Start</b>\n"
+            f"• Commands &amp; guides: /{help_cmd}\n"
+            f"• Select an authorized chat below to launch a task.\n\n"
+            f"<i>Powered by LAMBU Engine &amp; cbgram MTProto (cbcrypto Rust).</i>"
         )
         await send_message(message, start_string, reply_markup, photo="IMAGES")
     elif Config.BOT_PM:
         start_string = (
             f"<b>✨ Welcome, {escape(user_name)}!</b>\n"
-            f"<blockquote>⚡ <b>𝐋𝐌𝐁 — 𝐇𝐈𝐆𝐇-𝐒𝐏𝐄𝐄𝐃 𝐌𝐈𝐑𝐑𝐎𝐑 &amp; 𝐋𝐄𝐄𝐂𝐇 𝐁𝐎𝐓</b>\n"
-            f"📥 Completed files and download links will be delivered directly to this chat.\n"
+            f"<blockquote>⚡ <b>𝐋𝐀𝐌𝐁𝐔 — 𝐇𝐈𝐆𝐇-𝐒𝐏𝐄𝐄𝐃 𝐌𝐈𝐑𝐑𝐎𝐑 &amp; 𝐋𝐄𝐄𝐂𝐇 𝐁𝐎𝐓</b> <code>{ver_tag}</code>\n"
+            f"📥 Completed files and cloud links will be delivered straight to this chat.\n"
             f"🚀 Ready for your next transfer?</blockquote>\n"
-            f"<b>🧭 𝐆𝐄𝐓 𝐒𝐓𝐀𝐑𝐓𝐄𝐃</b>\n"
-            f"• Send /{help_cmd} to view available commands.\n"
+            f"<b>🧭 Get Started</b>\n"
+            f"• Send /{help_cmd} to explore all commands and flags.\n"
             f"• Join an authorized chat below to start a task.\n\n"
-            f"<i>Fast, clean, and reliable.</i>"
+            f"<i>Fast, clean, and reliable — LAMBU {ver_tag}.</i>"
         )
         await send_message(
             message,
@@ -271,13 +273,13 @@ async def start(_, message):
         )
     else:
         start_string = (
-            f"<b>✨ Welcome to LMB, {escape(user_name)}!</b>\n"
-            f"<blockquote>⚡ Mirror and leech files, torrents, and links to Telegram or cloud storage.\n"
+            f"<b>✨ Welcome to LAMBU, {escape(user_name)}!</b> <code>{ver_tag}</code>\n"
+            f"<blockquote>⚡ Mirror and leech files, torrents, and streams to Telegram or cloud storage.\n"
             f"🔒 <b>Private chat access is currently restricted</b> on this instance.</blockquote>\n"
             f"<b>🌐 How to Continue</b>\n"
             f"• Join an authorized chat below and start your task there.\n"
             f"• Send /{help_cmd} for command details.\n\n"
-            f"<i>Powered by LMB.</i>"
+            f"<i>Powered by LAMBU {ver_tag}.</i>"
         )
         await send_message(
             message,

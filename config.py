@@ -195,7 +195,7 @@ LEECH_DUMP_CHATS = {}
 LINKS_LOG_ID = ""
 MIRROR_LOG_ID = ""
 
-# qBittorrent/Aria2c
+# qBittorrent / LAMBU Engine
 TORRENT_TIMEOUT = 0
 BASE_URL = ""
 WEB_PINCODE = True

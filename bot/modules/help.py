@@ -30,7 +30,7 @@ def _fmt_cmd(attr_name: str, fallback: str, max_aliases: int = 0) -> str:
 
 def _build_help_home():
     text = (
-        "<b>🚀 LMB Command &amp; Feature Center</b>\n\n"
+        f"<b>🚀 LAMBU Command &amp; Feature Center</b> <code>{__import__('bot.version', fromlist=['get_version']).get_version()}</code>\n\n"
         "<i>Select a category below to explore commands, flags, video tools, and settings.</i>\n\n"
         f"<blockquote>💡 Tip: Run any command (like <code>{_fmt_cmd('MirrorCommand', '/m', 1)}</code>, <code>{_fmt_cmd('LeechCommand', '/l', 1)}</code>, <code>{_fmt_cmd('YtdlCommand', '/y', 1)}</code>, <code>{_fmt_cmd('CrunchyrollCommand', '/cr', 1)}</code>, <code>{_fmt_cmd('OttCommand', '/ott', 1)}</code>, <code>{_fmt_cmd('FetchCommand', '/fetch', 1)}</code>) "
         "without arguments to open its interactive guide.</blockquote>"
@@ -133,7 +133,7 @@ def _build_help_category(cat: str, page: int = 0):
         page = max(0, min(page, total_pages - 1))
         chunk = lines[page * per_page : (page + 1) * per_page]
         text = (
-            f"<b>📋 All LMB Commands ({page + 1}/{total_pages})</b>\n\n"
+            f"<b>📋 All LAMBU Commands ({page + 1}/{total_pages})</b>\n\n"
             + "\n".join(chunk)
         )
         if page > 0:

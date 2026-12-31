@@ -183,7 +183,7 @@ class VidEcxecutor(FFProgress):
     @staticmethod
     def _build_status_label(mode, data=None):
         data = data or {}
-        label = VID_MODE.get(mode, str(mode or 'LMB').replace('_', ' ').title())
+        label = VID_MODE.get(mode, str(mode or 'LAMBU').replace('_', ' ').title())
         if mode == 'vid_vid':
             merge_mode = str(data.get('merge_mode', 'normal')).strip().lower()
             return f"Video + Video ({'Advanced' if merge_mode == 'advanced' else 'Normal'})"
@@ -2584,6 +2584,8 @@ class VidEcxecutor(FFProgress):
         if self.is_cancel:
             return self._up_path
         if ok and await aiopath.isfile(self.outfile):
+            if hasattr(self.listener, '_add_auto_merge_dumps'):
+                self.listener._add_auto_merge_dumps()
             self._up_path = self.outfile
             return self.outfile
         return self._up_path
@@ -2725,6 +2727,8 @@ class VidEcxecutor(FFProgress):
                 for source in sources:
                     if source != self.outfile and await aiopath.exists(source):
                         await clean_target(source)
+            if hasattr(self.listener, '_add_auto_merge_dumps'):
+                self.listener._add_auto_merge_dumps()
             self._up_path = self.outfile
             return self._up_path
 
@@ -2848,6 +2852,8 @@ class VidEcxecutor(FFProgress):
                     for source in sources:
                         if source != self.outfile and await aiopath.exists(source):
                             await clean_target(source)
+                if hasattr(self.listener, '_add_auto_merge_dumps'):
+                    self.listener._add_auto_merge_dumps()
                 self._up_path = self.outfile
                 return self._up_path
 

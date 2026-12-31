@@ -521,7 +521,7 @@ async def _dispatch_release_to_lmb(
     if not target_link:
         return False
     if use_qbit and TorrentManager.qbittorrent is None:
-        LOGGER.warning("TMV: qBittorrent client unavailable; falling back to Aria2 for %s", rel.get("title"))
+        LOGGER.warning("TMV: qBittorrent client unavailable; falling back to LAMBU Engine for %s", rel.get("title"))
         use_qbit = False
 
     target_chat = chat_id or uid
