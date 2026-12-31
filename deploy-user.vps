@@ -118,12 +118,65 @@ if [[ ! -x venv/bin/python ]]; then
   fi
 fi
 
-venv/bin/python -m pip install --upgrade pip setuptools wheel
-venv/bin/python -m pip install -r requirements.txt
+# Install ONLY uninstalled/out-of-spec Python packages (skip already-installed packages)
+venv/bin/python -c "import packaging" 2>/dev/null || venv/bin/python -m pip install --quiet packaging
 venv/bin/python -m pip uninstall -y pyrogram kurigram pyrofork wzgram wzxpyro >/dev/null 2>&1 || true
-PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 venv/bin/python -m pip install --upgrade 'cbcrypto>=0.8.4' 'cbgram>=3.1.11' imdbinfo pycountry aiofiles pyyaml 'numpy>=1.26,<3'
-venv/bin/python -m pip install --upgrade --pre 'yt-dlp[default,curl-cffi]' yt-dlp-ejs
-venv/bin/python -m pip install --upgrade 'bgutil-ytdlp-pot-provider==2.0.2' || warn 'Optional PO-token plugin could not be installed.'
+venv/bin/python - <<'PYCHECK' > /tmp/lmb_user_missing_reqs.txt
+import importlib.metadata as im, pathlib, re
+from packaging.requirements import Requirement
+from packaging.version import Version
+
+installed = {}
+for dist in im.distributions():
+    name = dist.metadata.get("Name")
+    if name:
+        installed[re.sub(r"[-_.]+", "-", name).lower()] = dist.version
+
+extras = [
+    "cbcrypto>=0.8.3",
+    "cbgram>=3.1.10",
+    "imdbinfo",
+    "pycountry",
+    "aiofiles",
+    "pyyaml",
+    "numpy>=1.26,<3",
+]
+raw_lines = pathlib.Path("requirements.txt").read_text(encoding="utf-8", errors="ignore").splitlines() + extras
+seen = set()
+for raw in raw_lines:
+    line = raw.strip()
+    if not line or line.startswith("#") or line in seen:
+        continue
+    seen.add(line)
+    if line.startswith(("git+", "http://", "https://", "-e ", "--")):
+        print(line)
+        continue
+    try:
+        req = Requirement(line)
+    except Exception:
+        print(line)
+        continue
+    if req.marker and not req.marker.evaluate():
+        continue
+    norm = re.sub(r"[-_.]+", "-", req.name).lower()
+    cur_ver = installed.get(norm)
+    if cur_ver is None:
+        print(line)
+    elif req.specifier:
+        try:
+            if not req.specifier.contains(Version(cur_ver), prereleases=True):
+                print(line)
+        except Exception:
+            print(line)
+PYCHECK
+if [[ -s /tmp/lmb_user_missing_reqs.txt ]]; then
+  info "Installing ONLY missing/outdated Python packages ($(wc -l < /tmp/lmb_user_missing_reqs.txt) pkg(s))..."
+  PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 venv/bin/python -m pip install --upgrade-strategy only-if-needed -r /tmp/lmb_user_missing_reqs.txt
+else
+  info "All Python packages are already installed — skipping pip install."
+fi
+rm -f /tmp/lmb_user_missing_reqs.txt
+venv/bin/python -c "import yt_dlp" 2>/dev/null || venv/bin/python -m pip install --pre 'yt-dlp[default,curl-cffi]' yt-dlp-ejs || true
 
 venv/bin/python - <<'PY_DEPENDENCY_PREFLIGHT'
 import importlib
@@ -148,7 +201,7 @@ if command -v curl >/dev/null 2>&1; then
     armv7l|armhf) CF_ARCH="arm" ;;
   esac
 
-  if [[ -n "$CF_ARCH" ]] && { ! command -v cloudflared >/dev/null 2>&1 || [[ "${AUTO_UPDATE_TOOLS:-1}" == "1" ]]; }; then
+  if [[ -n "$CF_ARCH" ]] && { ! command -v cloudflared >/dev/null 2>&1 || [[ "${AUTO_UPDATE_TOOLS:-0}" == "1" ]]; }; then
     info "Installing user-local cloudflared into $HOME/.local/bin..."
     curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}" -o "$HOME/.local/bin/cloudflared" && \
       chmod +x "$HOME/.local/bin/cloudflared" || rm -f "$HOME/.local/bin/cloudflared"

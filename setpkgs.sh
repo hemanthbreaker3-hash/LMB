@@ -44,6 +44,17 @@ else
     SAB_CMD="cpulimit -l $CPU_LIMIT -- $SABNZBDPLUS"
 fi
 
+_RAM_MB="$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 2048)"
+if [ "$_RAM_MB" -le 2560 ]; then
+    _ARIA_CACHE="64M"
+    _ARIA_OPEN_FILES="256"
+elif [ "$_RAM_MB" -le 5120 ]; then
+    _ARIA_CACHE="128M"
+    _ARIA_OPEN_FILES="512"
+else
+    _ARIA_CACHE="256M"
+    _ARIA_OPEN_FILES="1000"
+fi
 tracker_list=$(curl -fsSL --max-time 10 https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_all.txt 2>/dev/null | awk '$0' | tr '\n\n' ',' || true)
 $ARIA2_CMD \
     --daemon=true \
@@ -71,7 +82,7 @@ $ARIA2_CMD \
     --bt-detach-seed-only=true \
     --bt-remove-unselected-file=true \
     --bt-max-peers=0 \
-    --bt-max-open-files=1000 \
+    --bt-max-open-files=$_ARIA_OPEN_FILES \
     --bt-request-peer-speed-limit=1M \
     --seed-ratio=0 \
     --peer-id-prefix="-qB5220-" \
@@ -84,7 +95,7 @@ $ARIA2_CMD \
     --timeout=60 \
     --retry-wait=5 \
     --file-allocation=falloc \
-    --disk-cache=256M \
+    --disk-cache=$_ARIA_CACHE \
     --check-integrity=true \
     --max-upload-limit=1K \
     --quiet=true \

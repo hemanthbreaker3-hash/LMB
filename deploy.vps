@@ -674,29 +674,58 @@ build_compose_cmd
 info "Validating Docker Compose configuration (project=${COMPOSE_PROJECT_NAME}, env=${ENV_FILE})..."
 "${COMPOSE[@]}" config --quiet || die "Compose configuration is invalid. Check ${ENV_FILE} and docker-compose.yml."
 
-TUNNEL_IMG_ID="$("${COMPOSE[@]}" images -q tunnel 2>/dev/null | head -n 1 || true)"
-if [[ -z "$TUNNEL_IMG_ID" ]]; then
-  TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}-tunnel" 2>/dev/null | head -n 1 || true)"
-fi
-if [[ -z "$TUNNEL_IMG_ID" ]]; then
-  TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q "${COMPOSE_PROJECT_NAME}_tunnel" 2>/dev/null | head -n 1 || true)"
-fi
+export DOCKER_BUILDKIT=1
+export COMPOSE_DOCKER_CLI_BUILD=1
+
+# Compute deterministic build fingerprint of Dockerfile, requirements.txt, scripts, and bot/ code.
+# If lmb-bot:latest is already built with this exact hash, skip building completely (0s deploy)!
+LMB_BUILD_HASH="$(python3 - <<'PYHASH'
+import hashlib, os, pathlib
+h = hashlib.sha256()
+for fname in ("Dockerfile", "requirements.txt", "start.sh", "setpkgs.sh"):
+    p = pathlib.Path(fname)
+    if p.is_file():
+        h.update(fname.encode())
+        h.update(p.read_bytes())
+bot_dir = pathlib.Path("bot")
+if bot_dir.is_dir():
+    for root, dirs, files in os.walk(bot_dir):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        for f in sorted(files):
+            if f.endswith((".pyc", ".pyo")):
+                continue
+            fp = pathlib.Path(root) / f
+            h.update(fp.as_posix().encode())
+            h.update(fp.read_bytes())
+print(h.hexdigest()[:16])
+PYHASH
+)"
+export LMB_BUILD_HASH
+
+LMB_IMG_HASH="$("${DOCKER[@]}" image inspect lmb-bot:latest --format '{{index .Config.Labels "com.lmb.build_hash"}}' 2>/dev/null || true)"
+TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q lmb-tunnel:latest 2>/dev/null | head -n 1 || true)"
 
 UP_BUILD_FLAG=(--no-build)
 if [[ "${REBUILD_NO_CACHE:-0}" == "1" ]]; then
   info "Building all Docker images with --no-cache..."
   "${COMPOSE[@]}" build --no-cache
 elif [[ "${SKIP_BUILD:-0}" == "1" ]]; then
-  warn "SKIP_BUILD=1 set — skipping Docker rebuild; code changes in bot/ will NOT be applied."
+  info "SKIP_BUILD=1 set — skipping Docker build."
   if [[ -z "$TUNNEL_IMG_ID" ]]; then
-    info "Building missing tunnel image..."
+    info "Building missing tunnel image (lmb-tunnel:latest)..."
+    "${COMPOSE[@]}" build tunnel
+  fi
+elif [[ -n "$LMB_IMG_HASH" && "$LMB_IMG_HASH" == "$LMB_BUILD_HASH" && "${FORCE_BUILD:-0}" != "1" && "${REBUILD:-0}" != "1" ]]; then
+  info "Image lmb-bot:latest is already built and up to date (hash=${LMB_BUILD_HASH}) — skipping build!"
+  if [[ -z "$TUNNEL_IMG_ID" ]]; then
+    info "Building missing tunnel image (lmb-tunnel:latest)..."
     "${COMPOSE[@]}" build tunnel
   fi
 else
-  info "Rebuilding lmb image (cached layers reused so code updates are fast and always applied)..."
+  info "Building lmb-bot:latest (hash=${LMB_BUILD_HASH}; BuildKit cache skips already-installed packages)..."
   "${COMPOSE[@]}" build lmb
   if [[ -z "$TUNNEL_IMG_ID" || "${FORCE_BUILD:-0}" == "1" || "${REBUILD:-0}" == "1" ]]; then
-    info "Building tunnel image..."
+    info "Building tunnel image (lmb-tunnel:latest)..."
     "${COMPOSE[@]}" build tunnel
   fi
 fi

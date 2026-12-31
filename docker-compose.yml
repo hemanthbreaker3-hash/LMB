@@ -1,5 +1,6 @@
 services:
   tunnel:
+    image: lmb-tunnel:latest
     build:
       context: .
       dockerfile: tunnel.Dockerfile
@@ -35,9 +36,13 @@ services:
       - ${LMB_DATA_DIR:-.}/downloads:/downloads
 
   lmb:
+    image: lmb-bot:latest
+    pids_limit: 512
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        LMB_BUILD_HASH: ${LMB_BUILD_HASH:-dev}
     restart: unless-stopped
     logging:
       driver: "json-file"
