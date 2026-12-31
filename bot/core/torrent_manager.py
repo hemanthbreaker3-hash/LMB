@@ -68,6 +68,23 @@ async def _connect_aria2(retries=30, delay=1):
     ) from last_error
 
 
+
+async def _connect_qbit(retries=15, delay=1):
+    """Wait for local qBittorrent WebUI on 127.0.0.1:8090 instead of failing on startup race."""
+    last_error = None
+    for attempt in range(retries):
+        try:
+            client = await create_client("http://127.0.0.1:8090/api/v2/")
+            return wrap_with_retry(client)
+        except Exception as exc:
+            last_error = exc
+            if attempt + 1 < retries:
+                await sleep(min(delay * (attempt + 1), 3))
+    raise RuntimeError(
+        f"Unable to connect to qBittorrent WebUI at 127.0.0.1:8090 after {retries} attempts: {last_error}"
+    ) from last_error
+
+
 class TorrentManager:
     aria2 = None
     qbittorrent = None
@@ -98,15 +115,23 @@ class TorrentManager:
                 LOGGER.info("Torrents are disabled.")
                 return
 
+            qbit_profile = Path(getcwd()) / "configs" / "qbittorrent"
+            (qbit_profile / "qBittorrent" / "config").mkdir(parents=True, exist_ok=True)
             cls._qbit_process = await create_subprocess_exec(
-                BinConfig.QBIT_NAME, "-d", f"--profile={getcwd()}/configs/qbittorrent"
+                BinConfig.QBIT_NAME,
+                "-d",
+                "--confirm-legal-notice",
+                "--webui-port=8090",
+                f"--profile={qbit_profile}",
             )
             await sleep(2)
-            LOGGER.info("qBittorrent started !")
-
-            cls.qbittorrent = await create_client("http://localhost:8090/api/v2/")
-            cls.qbittorrent = wrap_with_retry(cls.qbittorrent)
-            await cls._auth_qbit()
+            try:
+                cls.qbittorrent = await _connect_qbit()
+                await cls._auth_qbit()
+                LOGGER.info("qBittorrent started on 127.0.0.1:8090!")
+            except Exception as qb_err:
+                LOGGER.warning(f"qBittorrent WebUI not ready on startup ({qb_err}); continuing without qBittorrent.")
+                cls.qbittorrent = None
 
         except Exception as e:
             LOGGER.error(f"Error during initialization: {e}")
@@ -149,12 +174,17 @@ class TorrentManager:
                 except Exception:
                     pass
                 cls.qbittorrent = None
+            qbit_profile = Path(getcwd()) / "configs" / "qbittorrent"
+            (qbit_profile / "qBittorrent" / "config").mkdir(parents=True, exist_ok=True)
             cls._qbit_process = await create_subprocess_exec(
-                BinConfig.QBIT_NAME, "-d", f"--profile={getcwd()}/configs/qbittorrent"
+                BinConfig.QBIT_NAME,
+                "-d",
+                "--confirm-legal-notice",
+                "--webui-port=8090",
+                f"--profile={qbit_profile}",
             )
-            await sleep(3)
-            cls.qbittorrent = await create_client("http://localhost:8090/api/v2/")
-            cls.qbittorrent = wrap_with_retry(cls.qbittorrent)
+            await sleep(2)
+            cls.qbittorrent = await _connect_qbit()
             await cls._auth_qbit()
             LOGGER.info("qBittorrent (re)started successfully")
             return True

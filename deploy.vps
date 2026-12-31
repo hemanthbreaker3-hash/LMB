@@ -420,9 +420,19 @@ mkdir -p \
   "${DATA_DIR}/rclone" \
   "${DATA_DIR}/cookies" \
   "${DATA_DIR}/Images" \
+  "${DATA_DIR}/configs/qbittorrent/qBittorrent/config" \
   "${DATA_DIR}/configs/sabnzbd" \
   "${DATA_DIR}/configs/nzbhydra2" \
   "${DATA_DIR}/logs"
+# Seed default qBittorrent & SABnzbd configs for isolated named instances without overwriting existing files
+if [[ -n "$INSTANCE_NAME" ]]; then
+  if [[ -f "${SCRIPT_DIR}/configs/qbittorrent/qBittorrent/config/qBittorrent.conf" && ! -f "${DATA_DIR}/configs/qbittorrent/qBittorrent/config/qBittorrent.conf" ]]; then
+    cp "${SCRIPT_DIR}/configs/qbittorrent/qBittorrent/config/qBittorrent.conf" "${DATA_DIR}/configs/qbittorrent/qBittorrent/config/qBittorrent.conf"
+  fi
+  if [[ -f "${SCRIPT_DIR}/configs/sabnzbd/SABnzbd.ini" && ! -f "${DATA_DIR}/configs/sabnzbd/SABnzbd.ini" ]]; then
+    cp "${SCRIPT_DIR}/configs/sabnzbd/SABnzbd.ini" "${DATA_DIR}/configs/sabnzbd/SABnzbd.ini"
+  fi
+fi
 chmod 700 "${DATA_DIR}/.sessions" 2>/dev/null || true
 chmod 777 "${DATA_DIR}/configs/nzbhydra2" 2>/dev/null || true
 [[ -f "${SCRIPT_DIR}/config.py" ]] || printf '# LMB config (environment variables in .env take precedence)\n' > "${SCRIPT_DIR}/config.py"
