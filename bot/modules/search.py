@@ -21,13 +21,17 @@ async def initiate_search_tools():
     if Config.DISABLE_TORRENTS or Config.DISABLE_SEARCH:
         LOGGER.warning("Torrents are disabled. Skipping search plugin initialization.")
         return
-    qb_plugins = await TorrentManager.qbittorrent.search.plugins()
-    if qb_plugins:
-        names = [plugin.name for plugin in qb_plugins]
-        await TorrentManager.qbittorrent.search.uninstall_plugin(names)
-        PLUGINS.clear()
-    if Config.SEARCH_PLUGINS:
-        await TorrentManager.qbittorrent.search.install_plugin(Config.SEARCH_PLUGINS)
+    if TorrentManager.qbittorrent:
+        try:
+            qb_plugins = await TorrentManager.qbittorrent.search.plugins()
+            if qb_plugins:
+                names = [plugin.name for plugin in qb_plugins]
+                await TorrentManager.qbittorrent.search.uninstall_plugin(names)
+                PLUGINS.clear()
+            if Config.SEARCH_PLUGINS:
+                await TorrentManager.qbittorrent.search.install_plugin(Config.SEARCH_PLUGINS)
+        except Exception as e:
+            LOGGER.warning(f"Skipping qBittorrent search plugins setup: {e}")
 
     if Config.SEARCH_API_LINK:
         global SITES

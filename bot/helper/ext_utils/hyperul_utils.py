@@ -263,18 +263,17 @@ class HypertgUpload(HypertgTransfer):
         up_size = ospath.getsize(file_path)
         hyper_user_only = False
 
-        if getattr(self._listener, "merged_dump_only", False) and getattr(self._listener, "merged_dump_dests", None):
-            # Exclusive merged-dump routing: merge tasks with AUTO_MERGE_DUMP
-            # upload ONLY to merged dump(s) and NEVER to normal LEECH_LOG_CHAT.
+        if Config.LEECH_LOG_CHAT:
+            # Bot settings dump is ALWAYS the primary staging destination so user/Hyper
+            # clients upload at full speed without 400 CHANNEL_INVALID on user-only dumps.
+            # Bot then copies sequentially to User DM + Merge Dump(s) (or User Main Dump(s)).
+            upload_chat_id, thread_id = parse_dest(Config.LEECH_LOG_CHAT)
+        elif getattr(self._listener, "merged_dump_only", False) and getattr(self._listener, "merged_dump_dests", None):
             md0 = self._listener.merged_dump_dests[0]
             if isinstance(md0, (tuple, list)):
                 upload_chat_id, thread_id = md0[0], (md0[1] if len(md0) > 1 else None)
             else:
                 upload_chat_id, thread_id = parse_dest(md0)
-        elif Config.LEECH_LOG_CHAT:
-            # Bot settings dump is always the primary staging destination;
-            # bot then copies sequentially to User PM and all user/additional dumps.
-            upload_chat_id, thread_id = parse_dest(Config.LEECH_LOG_CHAT)
         elif self._listener.up_dest:
             upload_chat_id = self._listener.up_dest
             thread_id = self._listener.chat_thread_id

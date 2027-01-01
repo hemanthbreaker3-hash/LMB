@@ -46,13 +46,13 @@ def _qbit_password():
 
 async def update_qb_options():
     LOGGER.info("Get qBittorrent options from server")
+    if not TorrentManager.qbittorrent:
+        LOGGER.warning(
+            "qBittorrent is not initialized. Skipping qBittorrent options update."
+        )
+        return
     pwd = _qbit_password()
     if not qbit_options:
-        if not TorrentManager.qbittorrent:
-            LOGGER.warning(
-                "qBittorrent is not initialized. Skipping qBittorrent options update."
-            )
-            return
         opt = await TorrentManager.qbittorrent.app.preferences()
         qbit_options.update(opt)
         del qbit_options["listen_port"]
@@ -567,8 +567,8 @@ async def load_configurations():
 
     await TorrentManager.initiate()
 
-    if Config.DISABLE_TORRENTS:
-        LOGGER.info("Torrents are disabled. Skipping qBittorrent initialization.")
+    if Config.DISABLE_TORRENTS or not TorrentManager.qbittorrent:
+        LOGGER.info("Skipping qBittorrent preferences sync (disabled or unavailable).")
     else:
         try:
             await TorrentManager.qbittorrent.app.set_preferences(qbit_options)

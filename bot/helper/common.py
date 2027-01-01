@@ -2547,18 +2547,17 @@ class TaskConfig:
     def _add_auto_merge_dumps(self):
         merge_seats = self._collect_auto_merge_dumps()
         if merge_seats:
-            # Exclusive routing: when merged dumps are configured, merge tasks
-            # MUST upload ONLY to merged dump(s) and NEVER to normal dumps.
+            # Exclusive copy routing: primary upload stages first in Bot Settings
+            # LEECH_LOG_CHAT (when configured), then bot copies ONLY to User DM
+            # and merged dump(s) — never to User Main Dump(s).
             self.merged_dump_only = True
             self.merged_dump_dests = list(merge_seats)
             self.leech_dests = list(merge_seats)
-            self.up_dest = merge_seats[0][0]
-            self.chat_thread_id = merge_seats[0][1]
             self.cmd_up_dest = None
             self.cmd_thread_id = None
             self.cmd_up_dests = []
             LOGGER.info(
-                "Merged dump exclusive routing active (%d merged dump(s)); normal dumps skipped.",
+                "Merged dump routing active (%d merged dump(s)); primary stages in Bot Dump, copies to Merge Dump(s) + DM only.",
                 len(merge_seats),
             )
         else:

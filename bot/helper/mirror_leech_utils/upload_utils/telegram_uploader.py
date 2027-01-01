@@ -181,44 +181,37 @@ class TelegramUploader:
         if self._user_session and TgClient.user is None:
             self._user_session = False
 
-        # Exclusive merged-dump routing: when AUTO_MERGE_DUMP is configured for
-        # a merge task, upload ONLY to merged dump(s) — never to normal dumps.
+        # ALWAYS stage FIRST in Bot Settings LEECH_LOG_CHAT when configured
+        # (user session / HyperUP uploads there at full speed without 400 CHANNEL_INVALID).
+        # Then the bot copies from Bot Dump -> User DM + User Merge Dump (if configured
+        # for a merge task) OR User DM + User Main Dump(s) (otherwise).
+        parsed_bot_dump, parsed_bot_dump_thread = (
+            parse_dest(Config.LEECH_LOG_CHAT) if Config.LEECH_LOG_CHAT else (None, None)
+        )
         merged_only = bool(getattr(self._listener, "merged_dump_only", False))
         merged_dests = getattr(self._listener, "merged_dump_dests", None) or []
+        leech_dests = getattr(self._listener, "leech_dests", None) or []
+        first_dump = None
+        first_thread = None
         if merged_only and merged_dests:
-            md0 = merged_dests[0]
-            first_dump = md0[0] if isinstance(md0, (tuple, list)) else md0
-            first_thread = md0[1] if isinstance(md0, (tuple, list)) and len(md0) > 1 else None
+            fd = merged_dests[0]
+            first_dump = fd[0] if isinstance(fd, (tuple, list)) else fd
+            first_thread = fd[1] if isinstance(fd, (tuple, list)) and len(fd) > 1 else None
+        elif leech_dests:
+            fd = leech_dests[0]
+            first_dump = fd[0] if isinstance(fd, (tuple, list)) else fd
+            first_thread = fd[1] if isinstance(fd, (tuple, list)) and len(fd) > 1 else None
+
+        if parsed_bot_dump and parsed_bot_dump != self._listener.user_id:
+            self._listener.up_dest = parsed_bot_dump
+            self._listener.chat_thread_id = parsed_bot_dump_thread
+        elif not getattr(self._listener, "up_dest", None) and first_dump:
             self._listener.up_dest = first_dump
             self._listener.chat_thread_id = first_thread
-            if TgClient.user is not None and self._listener.up_dest:
-                self._user_session = True
-            has_primary_dump = bool(self._listener.up_dest)
-        else:
-            # Prefer sudo-configured leech chat as the PRIMARY upload target.
-            # User session (if present) uploads there first at full MTProto speed;
-            # the bot then copies to user DM + dumps (no user session on those hops).
-            leech_dests = getattr(self._listener, "leech_dests", None) or []
-            first_dump = None
-            if leech_dests:
-                fd = leech_dests[0]
-                first_dump = fd[0] if isinstance(fd, (tuple, list)) else fd
 
-            parsed_bot_dump, parsed_bot_dump_thread = (
-                parse_dest(Config.LEECH_LOG_CHAT) if Config.LEECH_LOG_CHAT else (None, None)
-            )
-            if parsed_bot_dump and parsed_bot_dump != self._listener.user_id:
-                self._listener.up_dest = parsed_bot_dump
-                self._listener.chat_thread_id = parsed_bot_dump_thread
-            elif not getattr(self._listener, "up_dest", None) and first_dump:
-                self._listener.up_dest = first_dump
-                if leech_dests and isinstance(leech_dests[0], (tuple, list)) and len(leech_dests[0]) > 1:
-                    self._listener.chat_thread_id = leech_dests[0][1]
-
-            if TgClient.user is not None and (Config.LEECH_LOG_CHAT or self._listener.up_dest or first_dump):
-                # Always prefer user session for the primary high-speed upload hop to leech/dump chat.
-                self._user_session = True
-            has_primary_dump = bool(self._listener.up_dest or Config.LEECH_LOG_CHAT or first_dump)
+        if TgClient.user is not None and (Config.LEECH_LOG_CHAT or self._listener.up_dest or first_dump):
+            self._user_session = True
+        has_primary_dump = bool(self._listener.up_dest or Config.LEECH_LOG_CHAT or first_dump)
 
         if not has_primary_dump:
             # No leech chat configured — upload directly to User PM via bot only.

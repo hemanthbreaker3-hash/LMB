@@ -244,6 +244,19 @@ def _is_link_token(token):
     return False
 
 
+def _is_strict_url_token(token):
+    """True only for real URLs/protocols (never false-positives on titles like 'Re:Zero' or 'Part:1')."""
+    if not isinstance(token, str):
+        return False
+    low = token.strip().lower()
+    if not low:
+        return False
+    return "://" in low or low.startswith((
+        "http://", "https://", "magnet:", "tg://", "ftp://", "ftps://", "mega:", "www.",
+        "mtp:", "tp:", "sa:", "mrcc:", "mt:",
+    ))
+
+
 def arg_parser(items, arg_base):
     if not items:
         return
@@ -375,17 +388,27 @@ def arg_parser(items, arg_base):
                             break
                         if not sub_list:
                             break
-                        check = " ".join(sub_list).strip()
-                        if check.startswith("[") and check.endswith("]"):
-                            break
-                        elif not check.startswith("["):
+                        if part == "-ff":
+                            check = " ".join(sub_list).strip()
+                            if check.startswith("[") and check.endswith("]"):
+                                break
+                            elif not check.startswith("["):
+                                break
+                        else:
+                            # For -n and all non-ff flags, any next flag cleanly ends the value
+                            # (even if the name starts with '[' like '-n [TD] King 2026 -am').
                             break
                     # -id / -i / -sp only ever take 1 token
                     if sub_list and part in ("-id", "-i", "-sp"):
                         break
-                    # Stop consuming value tokens if a URL/link appears after a single-value flag
-                    if sub_list and part not in ("-opt", "-h") and _is_link_token(items[j]):
-                        break
+                    # Stop consuming value tokens if a URL/link appears after a value flag.
+                    # For -n / -m (unquoted names), only stop on real URLs so titles like 'Re:Zero' stay intact.
+                    if sub_list and part not in ("-opt", "-h"):
+                        if part in ("-n", "-m"):
+                            if _is_strict_url_token(items[j]):
+                                break
+                        elif _is_link_token(items[j]):
+                            break
                     sub_list.append(items[j])
                 if sub_list:
                     if part == "-ff":
