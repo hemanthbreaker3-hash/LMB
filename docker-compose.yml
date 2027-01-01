@@ -4,6 +4,8 @@ services:
     build:
       context: .
       dockerfile: tunnel.Dockerfile
+      args:
+        LMB_TUNNEL_HASH: ${LMB_TUNNEL_HASH:-dev}
     shm_size: "512m"
     restart: unless-stopped
     logging:

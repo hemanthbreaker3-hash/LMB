@@ -1,4 +1,4 @@
-from aiofiles.os import path as aiopath
+from aiofiles.os import makedirs, path as aiopath
 from aiohttp.client_exceptions import ClientError
 from asyncio import TimeoutError
 from secrets import token_hex
@@ -41,6 +41,9 @@ async def add_aria2_download(listener, dpath, header, ratio, seed_time):
         await add_qb_torrent(listener, dpath, ratio, seed_time)
         return
 
+    # Ensure destination directory exists before realpath() so Varno O_NOFOLLOW pin_directory succeeds
+    await makedirs(dpath, exist_ok=True)
+
     a2c_opt = {"dir": dpath}
     if listener.name:
         a2c_opt["out"] = listener.name
@@ -63,14 +66,36 @@ async def add_aria2_download(listener, dpath, header, ratio, seed_time):
         if listener.is_cancelled:
             return
 
+    if TorrentManager.aria2 is None and not await TorrentManager.ensure_varno():
+        await listener.on_download_error("Varno download engine is unavailable. Please retry.")
+        return
+
     try:
         gid = await TorrentManager.aria2.addUri(
             uris=[link_str], options=a2c_opt
         )
-    except (TimeoutError, ClientError, Exception) as e:
+    except (TimeoutError, ClientError, ConnectionError, OSError) as conn_err:
+        LOGGER.warning(f"Varno addUri connection error ({conn_err}); reconnecting and retrying once...")
+        if await TorrentManager.ensure_varno(force_reconnect=True):
+            try:
+                gid = await TorrentManager.aria2.addUri(
+                    uris=[link_str], options=a2c_opt
+                )
+            except Exception as e:
+                LOGGER.info(f"Varno Download Error after reconnect: {e}")
+                await listener.on_download_error(f"{e}")
+                return
+        else:
+            await listener.on_download_error(f"Varno RPC unavailable: {conn_err}")
+            return
+    except Exception as e:
         LOGGER.info(f"Varno Download Error: {e}")
         await listener.on_download_error(f"{e}")
         return
+
+    # Register task IMMEDIATELY after addUri so ultra-fast downloads never miss onDownloadComplete
+    async with task_dict_lock:
+        task_dict[listener.mid] = Aria2Status(listener, gid, queued=False)
 
     download = await TorrentManager.aria2.tellStatus(gid)
     if download.get("errorMessage"):
@@ -80,9 +105,7 @@ async def add_aria2_download(listener, dpath, header, ratio, seed_time):
         await listener.on_download_error(error)
         return
 
-    name = aria2_name(download)
-    async with task_dict_lock:
-        task_dict[listener.mid] = Aria2Status(listener, gid, queued=False)
+    name = aria2_name(download) or listener.name
     LOGGER.info(f"VarnoDownload started: {name}. Gid: {gid}")
 
     if not add_to_queue:

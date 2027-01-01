@@ -62,7 +62,6 @@ docker run -d   --name "$CONTAINER"   --restart unless-stopped   --init   --pids
 
 # Keep VPS disk lean after deploy
 docker image prune -f >/dev/null 2>&1 || true
-docker builder prune --keep-storage=1GB -f >/dev/null 2>&1 || true
 
 echo
 echo "Deployment started: $CONTAINER"

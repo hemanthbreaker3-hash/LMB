@@ -1,4 +1,4 @@
-from asyncio import TimeoutError, create_subprocess_exec, gather, sleep
+from asyncio import TimeoutError, create_subprocess_exec, create_subprocess_shell, gather, sleep, wait_for
 from contextlib import suppress
 from inspect import iscoroutinefunction
 from pathlib import Path
@@ -279,6 +279,7 @@ class TorrentManager:
     direct_gids = set()
     _qbit_process = None
     _last_qbit_restart = 0
+    _last_varno_restart = 0
     _restart_debounce = 60
 
     @classmethod
@@ -340,6 +341,60 @@ class TorrentManager:
             await gather(*close_tasks)
 
     @classmethod
+    async def ensure_varno(cls, *, force_reconnect: bool = False):
+        """Verify Varno RPC WebSocket is alive; auto-reconnect or restart Varno daemon if dropped."""
+        if cls.aria2 is not None and not force_reconnect:
+            try:
+                await wait_for(cls.aria2.getVersion(), timeout=3)
+                return True
+            except Exception as exc:
+                LOGGER.warning(f"Varno RPC health-check failed ({exc}); reconnecting...")
+        return await cls._reconnect_varno()
+
+    @classmethod
+    async def _reconnect_varno(cls):
+        now = time()
+        if cls.aria2 is not None:
+            with suppress(Exception):
+                await cls.aria2.close()
+            cls.aria2 = None
+
+        # First try reconnecting to an already-running Varno daemon
+        try:
+            cls.aria2 = await _connect_aria2(retries=3, delay=1)
+        except Exception:
+            if now - cls._last_varno_restart < 15:
+                return False
+            cls._last_varno_restart = now
+            LOGGER.warning("Varno daemon unreachable on 127.0.0.1:6800; restarting via setpkgs.sh...")
+            try:
+                import shutil
+                from .cpu import service_cores
+
+                environ["VARNO_RPC_SECRET"] = varno_rpc_secret()
+                varno_bin = shutil.which(BinConfig.ARIA2_NAME) or "/usr/local/bin/varno"
+                proc = await create_subprocess_shell(
+                    f'chmod +x setpkgs.sh && ./setpkgs.sh {varno_bin} "{service_cores()}" {Config.CPU_LIMIT}'
+                )
+                await wait_for(proc.wait(), timeout=45)
+                cls.aria2 = await _connect_aria2(retries=10, delay=1)
+            except Exception as exc:
+                LOGGER.error(f"Failed to restart/reconnect Varno daemon: {exc}")
+                return False
+
+        # Re-bind WebSocket event callbacks and re-apply global options
+        with suppress(Exception):
+            from ..helper.listeners.aria2_listener import add_aria2_callbacks
+            add_aria2_callbacks()
+        if aria2_options:
+            clean_opts = sanitize_varno_options(aria2_options, global_scope=True)
+            if clean_opts:
+                with suppress(Exception):
+                    await cls.aria2.changeGlobalOption(clean_opts)
+        LOGGER.info("Varno RPC WebSocket reconnected and callbacks restored.")
+        return True
+
+    @classmethod
     async def ensure_qbit(cls):
         if cls.qbittorrent is None:
             return await cls._start_qbit()
@@ -383,8 +438,12 @@ class TorrentManager:
 
     @classmethod
     async def aria2_remove(cls, download):
+        if not download:
+            return
         gid = download.get("gid", "")
         cls.direct_gids.discard(gid)
+        if not cls.aria2 or not gid:
+            return
         if download.get("status", "") in ["active", "paused", "waiting"]:
             with suppress(Exception):
                 await cls.aria2.forceRemove(gid)
@@ -395,51 +454,65 @@ class TorrentManager:
     @classmethod
     async def remove_all(cls):
         await cls.pause_all()
+        purge_tasks = []
         if cls.qbittorrent:
-            await gather(
-                cls.qbittorrent.torrents.delete("all", False),
-                cls.aria2.purgeDownloadResult(),
-            )
-        else:
-            await gather(
-                cls.aria2.purgeDownloadResult(),
-            )
-        downloads = []
-        results = await gather(cls.aria2.tellActive(), cls.aria2.tellWaiting(0, 1000))
-        for res in results:
-            downloads.extend(res)
-        tasks = []
-        tasks.extend(
-            cls.aria2.forceRemove(download.get("gid")) for download in downloads
-        )
+            purge_tasks.append(cls.qbittorrent.torrents.delete("all", False))
+        if cls.aria2:
+            purge_tasks.append(cls.aria2.purgeDownloadResult())
+        if purge_tasks:
+            with suppress(Exception):
+                await gather(*purge_tasks, return_exceptions=True)
+        if cls.aria2:
+            downloads = []
+            with suppress(Exception):
+                results = await gather(cls.aria2.tellActive(), cls.aria2.tellWaiting(0, 1000))
+                for res in results:
+                    downloads.extend(res)
+            tasks = [
+                cls.aria2.forceRemove(download.get("gid"))
+                for download in downloads
+                if download.get("gid")
+            ]
+            if tasks:
+                with suppress(Exception):
+                    await gather(*tasks, return_exceptions=True)
         cls.direct_gids.clear()
-        with suppress(Exception):
-            await gather(*tasks)
 
     @classmethod
     async def overall_speed(cls):
-        aria2_speed = await cls.aria2.getGlobalStat()
-        download_speed = int(aria2_speed.get("downloadSpeed", "0"))
-        upload_speed = int(aria2_speed.get("uploadSpeed", "0"))
+        download_speed = 0
+        upload_speed = 0
+        if cls.aria2:
+            with suppress(Exception):
+                aria2_speed = await cls.aria2.getGlobalStat()
+                download_speed += int(aria2_speed.get("downloadSpeed", "0"))
+                upload_speed += int(aria2_speed.get("uploadSpeed", "0"))
 
         if cls.qbittorrent:
-            qb_speed = await cls.qbittorrent.transfer.info()
-            download_speed += qb_speed.dl_info_speed
-            upload_speed += qb_speed.up_info_speed
+            with suppress(Exception):
+                qb_speed = await cls.qbittorrent.transfer.info()
+                download_speed += qb_speed.dl_info_speed
+                upload_speed += qb_speed.up_info_speed
 
         return download_speed, upload_speed
 
     @classmethod
     async def pause_all(cls):
-        pause_tasks = [cls.aria2.forcePauseAll()]
+        pause_tasks = []
+        if cls.aria2:
+            pause_tasks.append(cls.aria2.forcePauseAll())
         if cls.qbittorrent:
             pause_tasks.append(cls.qbittorrent.torrents.stop("all"))
-        await gather(*pause_tasks)
+        if pause_tasks:
+            with suppress(Exception):
+                await gather(*pause_tasks, return_exceptions=True)
 
     @classmethod
     async def change_aria2_option(cls, key, value):
         if key not in VARNO_GLOBAL_OPTIONS:
             LOGGER.info(f"Skipping unsupported Varno option: {key}")
+            return
+        if not cls.aria2 and not await cls.ensure_varno():
             return
         sanitized = sanitize_varno_options({key: value}, global_scope=True)
         if not sanitized:

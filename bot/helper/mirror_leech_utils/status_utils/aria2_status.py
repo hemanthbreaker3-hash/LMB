@@ -11,12 +11,15 @@ from ...ext_utils.status_utils import (
 
 
 async def get_download(gid, old_info=None):
+    fallback = old_info if isinstance(old_info, dict) else {}
+    if TorrentManager.aria2 is None:
+        return fallback
     try:
         res = await TorrentManager.aria2.tellStatus(gid)
-        return res or old_info
+        return res or fallback
     except Exception as e:
         LOGGER.error(f"{e}: Varno, Error while getting download info")
-        return old_info
+        return fallback
 
 
 class Aria2Status:
@@ -33,7 +36,7 @@ class Aria2Status:
         self._download = await get_download(self._gid, self._download)
         if self._download.get("followedBy", []):
             self._gid = self._download["followedBy"][0]
-            self._download = await get_download(self._gid)
+            self._download = await get_download(self._gid, self._download)
 
     def progress(self):
         try:
@@ -50,7 +53,7 @@ class Aria2Status:
         )
 
     def name(self):
-        return aria2_name(self._download)
+        return aria2_name(self._download) or self.listener.name
 
     def size(self):
         return get_readable_file_size(int(self._download.get("totalLength", "0")))
@@ -117,7 +120,7 @@ class Aria2Status:
     async def cancel_task(self):
         self.listener.is_cancelled = True
         await self.update()
-        await TorrentManager.aria2_remove(self._download)
+        await TorrentManager.aria2_remove(self._download or {"gid": self._gid, "status": "active"})
         if self._download.get("seeder", "") == "true" and self.seeding:
             LOGGER.info(f"Cancelling Seed: {self.name()}")
             await self.listener.on_upload_error(

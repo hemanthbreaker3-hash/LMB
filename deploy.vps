@@ -331,6 +331,7 @@ build_compose_cmd() {
     "LMB_ENV_FILE=${LMB_ENV_FILE}"
     "LMB_CONFIG_PY=${LMB_CONFIG_PY}"
     "LMB_BUILD_HASH=${LMB_BUILD_HASH:-dev}"
+    "LMB_TUNNEL_HASH=${LMB_TUNNEL_HASH:-dev}"
   )
   if [[ "${COMPOSE_BASE[0]}" == "sudo" ]]; then
     COMPOSE=(sudo env "${env_args[@]}" "${COMPOSE_BASE[@]:1}" -p "${COMPOSE_PROJECT_NAME}")
@@ -373,7 +374,7 @@ build_compose_cmd
 if [[ "$ACTION" == "clean" ]]; then
   info "Cleaning VPS: pruning dangling Docker images, build cache (>1GB), unused networks, and stale temp files..."
   "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
-  "${DOCKER[@]}" builder prune --keep-storage=1GB -f >/dev/null 2>&1 || true
+  "${DOCKER[@]}" builder prune --filter "until=168h" --keep-storage=4GB -f >/dev/null 2>&1 || true
   "${DOCKER[@]}" network prune -f >/dev/null 2>&1 || true
   find /tmp -maxdepth 1 \( -name 'lmb_*' -o -name 'tmp_lmb_*' -o -name 'tmv_torrents_*' -o -name '.mega_account_*' -o -name 'varno-install*' \) -mmin +30 -exec rm -rf {} + 2>/dev/null || true
   find "${SCRIPT_DIR}/thumbnails" "${SCRIPT_DIR}/.instances" -maxdepth 3 -type d -name 'auto_*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
@@ -745,7 +746,22 @@ PYHASH
 export LMB_BUILD_HASH
 build_compose_cmd
 
+LMB_TUNNEL_HASH="$(python3 - <<'PYTHASH'
+import hashlib, pathlib
+h = hashlib.sha256()
+for fname in ("tunnel.Dockerfile", "tunnel.sh"):
+    p = pathlib.Path(fname)
+    if p.is_file():
+        h.update(fname.encode())
+        h.update(p.read_bytes())
+print(h.hexdigest()[:16])
+PYTHASH
+)"
+export LMB_TUNNEL_HASH
+build_compose_cmd
+
 LMB_IMG_HASH="$("${DOCKER[@]}" image inspect lmb-bot:latest --format '{{index .Config.Labels "com.lmb.build_hash"}}' 2>/dev/null || true)"
+TUNNEL_IMG_HASH="$("${DOCKER[@]}" image inspect lmb-tunnel:latest --format '{{index .Config.Labels "com.lmb.tunnel_hash"}}' 2>/dev/null || true)"
 TUNNEL_IMG_ID="$("${DOCKER[@]}" images -q lmb-tunnel:latest 2>/dev/null | head -n 1 || true)"
 
 UP_BUILD_FLAG=(--no-build)
@@ -758,23 +774,26 @@ elif [[ "${SKIP_BUILD:-0}" == "1" ]]; then
     info "Building missing tunnel image (lmb-tunnel:latest)..."
     "${COMPOSE[@]}" build tunnel
   fi
-elif [[ -n "$LMB_IMG_HASH" && "$LMB_IMG_HASH" == "$LMB_BUILD_HASH" && "${FORCE_BUILD:-0}" != "1" && "${REBUILD:-0}" != "1" ]]; then
-  info "Image lmb-bot:latest is already built and up to date (hash=${LMB_BUILD_HASH}) — skipping build!"
-  if [[ -z "$TUNNEL_IMG_ID" ]]; then
-    info "Building missing tunnel image (lmb-tunnel:latest)..."
-    "${COMPOSE[@]}" build tunnel
-  fi
 else
-  info "Building lmb-bot:latest (hash=${LMB_BUILD_HASH}; BuildKit cache skips already-installed packages)..."
-  "${COMPOSE[@]}" build lmb
-  if [[ -z "$TUNNEL_IMG_ID" || "${FORCE_BUILD:-0}" == "1" || "${REBUILD:-0}" == "1" ]]; then
-    info "Building tunnel image (lmb-tunnel:latest)..."
+  # Build ONLY images that are missing or whose content hash actually changed (never rebuild unchanged images!)
+  if [[ -n "$LMB_IMG_HASH" && "$LMB_IMG_HASH" == "$LMB_BUILD_HASH" && "${FORCE_BUILD:-0}" != "1" && "${REBUILD:-0}" != "1" ]]; then
+    info "Image lmb-bot:latest is already built and up to date (hash=${LMB_BUILD_HASH}) — skipping build!"
+  else
+    info "Building ONLY changed layers of lmb-bot:latest (hash=${LMB_BUILD_HASH}; cached base/apt/varno/pip layers reused)..."
+    "${COMPOSE[@]}" build lmb
+  fi
+  if [[ -n "$TUNNEL_IMG_ID" && "$TUNNEL_IMG_HASH" == "$LMB_TUNNEL_HASH" && "${FORCE_BUILD:-0}" != "1" && "${REBUILD:-0}" != "1" ]]; then
+    info "Image lmb-tunnel:latest is already built and up to date (hash=${LMB_TUNNEL_HASH}) — skipping build!"
+  else
+    info "Building tunnel image (lmb-tunnel:latest, hash=${LMB_TUNNEL_HASH})..."
     "${COMPOSE[@]}" build tunnel
   fi
 fi
 
-# Start NZBHydra2 sidecar and auto-configure HYDRA_IP / HYDRA_API_KEY in this instance's ENV_FILE.
-"${COMPOSE[@]}" up -d --no-build --no-deps --force-recreate nzbhydra2 2>/dev/null || true
+# Start NZBHydra2 sidecar only if not already running (avoid unnecessary recreate)
+if ! "${DOCKER[@]}" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=nzbhydra2" --filter "status=running" --format "{{.ID}}" 2>/dev/null | grep -q .; then
+  "${COMPOSE[@]}" up -d --no-build --no-deps nzbhydra2 2>/dev/null || true
+fi
 HYDRA_CFG="${DATA_DIR}/configs/nzbhydra2/nzbhydra.yml"
 for _ in $(seq 1 20); do
   [[ -s "$HYDRA_CFG" ]] && break
@@ -886,10 +905,8 @@ from bot.core.config_manager import Config
 print("[VERIFY] BotCommands.all_names:", hasattr(BotCommands, "all_names"), "| CMD_SUFFIX:", repr(Config.CMD_SUFFIX))
 PYEOF
     "${COMPOSE[@]}" ps
-    # Keep VPS disk lean automatically after successful deploy (remove untagged old images & trim >1GB build cache)
+    # Prune only dangling untagged images after deploy (keep BuildKit layer cache intact so future deploys never rebuild!)
     "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
-    "${DOCKER[@]}" builder prune --keep-storage=1GB -f >/dev/null 2>&1 || true
-    "${DOCKER[@]}" network prune -f >/dev/null 2>&1 || true
     info "Recent bot logs:"
     "${COMPOSE[@]}" logs --tail=20 lmb || true
     info "Manage this bot: ${MANAGE_HINT} --logs | --restart | --stop | --remove  (or ./deploy.vps --list)"
@@ -901,7 +918,6 @@ done
 if "${DOCKER[@]}" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=lmb" --filter "status=running" --format "{{.ID}}" 2>/dev/null | grep -q . && \
    "${COMPOSE[@]}" exec -T lmb pgrep -f 'python.*-m bot' >/dev/null 2>&1; then
   "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
-  "${DOCKER[@]}" builder prune --keep-storage=1GB -f >/dev/null 2>&1 || true
   warn "LMB container is running, but startup banner not seen yet. Recent logs:"
   "${COMPOSE[@]}" logs --tail=40 lmb || true
   info "Manage this bot: ${MANAGE_HINT} --logs | --restart | --stop | --remove  (or ./deploy.vps --list)"

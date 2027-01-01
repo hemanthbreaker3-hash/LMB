@@ -89,7 +89,13 @@ async def update_aria2_options():
         aria2_options.update(op)
     if str(aria2_options.get("min-split-size", "")).upper().endswith("K"):
         aria2_options["min-split-size"] = "1M"
-    aria2_options.update(speed_opts)
+    for k, v in speed_opts.items():
+        aria2_options.setdefault(k, v)
+    try:
+        if int(aria2_options.get("max-concurrent-downloads", "8")) > 8:
+            aria2_options["max-concurrent-downloads"] = "8"
+    except (TypeError, ValueError):
+        aria2_options["max-concurrent-downloads"] = "8"
     clean_opts = sanitize_varno_options(aria2_options, global_scope=True)
     aria2_options.clear()
     aria2_options.update(clean_opts)
@@ -554,10 +560,12 @@ async def load_configurations():
         or ("/usr/local/bin/varno" if await aiopath.exists("/usr/local/bin/varno") else BinConfig.ARIA2_NAME)
     )
     sab_bin = shutil.which(BinConfig.SABNZBD_NAME) or ("/usr/bin/sabnzbdplus" if await aiopath.exists("/usr/bin/sabnzbdplus") else BinConfig.SABNZBD_NAME)
-    cmd = f'chmod 600 .netrc && cp .netrc /root/.netrc && chmod +x setpkgs.sh && ./setpkgs.sh {varno_bin} "{service_cores()}" {Config.CPU_LIMIT}'
+    cmd = f'chmod 600 .netrc && (cp .netrc "${{HOME:-/root}}/.netrc" 2>/dev/null || true) && chmod +x setpkgs.sh && ./setpkgs.sh {varno_bin} "{service_cores()}" {Config.CPU_LIMIT}'
     if not Config.DISABLE_NZB:
         cmd += f" {sab_bin}"
-    await (await create_subprocess_shell(cmd)).wait()
+    rc = await (await create_subprocess_shell(cmd)).wait()
+    if rc != 0:
+        LOGGER.error(f"setpkgs.sh exited with code {rc}; check Varno/SABnzbd startup logs.")
 
     if await aiopath.exists("cfg.zip"):
         if await aiopath.exists("/JDownloader/cfg"):

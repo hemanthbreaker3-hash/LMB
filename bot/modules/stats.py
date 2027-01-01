@@ -1,5 +1,6 @@
 from asyncio import gather, sleep, wait_for, TimeoutError
 from pyrogram.enums import ButtonStyle
+from html import escape
 from platform import platform, version
 from re import search as research
 from time import time
@@ -172,8 +173,8 @@ async def get_stats(event, key="home"):
 
 <blockquote>🐧 <b>OS Information:</b>
 • <b>Uptime:</b> {get_readable_time(time() - boot_time())}
-• <b>Version:</b> {version()}
-• <b>Arch:</b> {platform()}
+• <b>Version:</b> {escape(str(version()))}
+• <b>Arch:</b> {escape(str(platform()))}
 
 🌐 <b>Network Usage:</b>
 • <b>Uploaded:</b> {get_readable_file_size(net_io_counters().bytes_sent)}
@@ -188,9 +189,9 @@ async def get_stats(event, key="home"):
 """
     elif key == "strepo":
         last_commit = git_info.commit_date() or "No Data"
-        changelog = git_info.commit_msg() or "N/A"
+        changelog = escape(str(git_info.commit_msg() or "N/A"))
         if git_info.commit_hash() != "unknown":
-            changelog += f" (<code>{git_info.commit_hash()}</code>)"
+            changelog += f" (<code>{escape(str(git_info.commit_hash()))}</code>)"
         official_v = (
             await cmd_exec(
                 f"curl -o latestversion.py https://raw.githubusercontent.com/SilentDemonSD/LMB/{Config.UPSTREAM_BRANCH}/bot/version.py -s && python3 latestversion.py && rm latestversion.py",
@@ -200,8 +201,8 @@ async def get_stats(event, key="home"):
         msg = f"""<b>📦 Repository Version Information</b>
 
 <blockquote>• <b>Last Updated:</b> {last_commit}
-• <b>Installed Version:</b> {get_version()}
-• <b>Upstream Version:</b> {official_v}
+• <b>Installed Version:</b> <code>{escape(str(get_version()))}</code>
+• <b>Upstream Version:</b> <code>{escape(str(official_v or 'N/A').strip())}</code>
 • <b>Recent Commit:</b> {changelog}
 
 📌 <b>Status:</b> <code>{compare_versions(get_version(), official_v)}</code></blockquote>
@@ -225,9 +226,9 @@ async def get_stats(event, key="home"):
 • <b>MegaSDK:</b> v{get_v("mega", "10.20.20")}</blockquote>
 """
     elif key == "tlimits":
-        msg = f"""<b>🛑 Bot Task Configuration & Limits</b>
+        msg = f"""<b>🛑 Bot Task Configuration &amp; Limits</b>
 
-<blockquote>• <b>Direct Limit:</b> {Config.DIRECT_LIMIT or "∞"} GB
+<blockquote expandable>• <b>Direct Limit:</b> {Config.DIRECT_LIMIT or "∞"} GB
 • <b>Torrent Limit:</b> {Config.TORRENT_LIMIT or "∞"} GB
 • <b>GDrive DL Limit:</b> {Config.GD_DL_LIMIT or "∞"} GB
 • <b>Rclone DL Limit:</b> {Config.RC_DL_LIMIT or "∞"} GB
@@ -275,13 +276,13 @@ async def get_stats(event, key="home"):
         msg = "<b>⚡ High Resource System Tasks</b>\n\n"
 
         if processes:
-            msg += "<blockquote>"
+            msg += "<blockquote expandable>"
             for i, proc in enumerate(processes, 1):
-                name = proc.get("name", "Unknown")[:20]
+                name = escape(str(proc.get("name", "Unknown")[:20]))
                 cpu = proc.get("cpu_percent", 0)
                 mem = proc.get("memory_percent", 0)
-                user = proc.get("username", "Unknown")[:10]
-                msg += f"<b>{i}. {name}</b> (PID: {proc['pid']})\n• CPU: {cpu:.1f}% | MEM: {mem:.1f}% | User: {user}\n"
+                user = escape(str(proc.get("username", "Unknown")[:10]))
+                msg += f"<b>{i}. {name}</b> (<code>PID {proc['pid']}</code>)\n• CPU: <code>{cpu:.1f}%</code> · MEM: <code>{mem:.1f}%</code> · User: <code>{user}</code>\n"
                 btns.data_button(f"{i}", f"stats {user_id} killproc {proc['pid']}")
             msg += "Click index button to terminate a process.</blockquote>"
         else:

@@ -76,17 +76,17 @@ async def task_status(_, message):
         await clear_chat_status_messages(message.chat.id)
 
         currentTime = get_readable_time(time() - bot_start_time)
-        free = get_readable_file_size(disk_usage(DOWNLOAD_DIR).free)
+        du = disk_usage(DOWNLOAD_DIR)
+        free = get_readable_file_size(du.free)
         msg = (
-            "<b>📊 Active Bot Status</b>\n\n"
-            "<i>No active tasks running.</i>\n\n"
-            "<b>🖥 System</b>\n"
-            f"⚡ CPU: <b>{cpu_percent()}%</b>\n"
-            f"💾 Free disk: <b>{free}</b> ({round(100 - disk_usage(DOWNLOAD_DIR).percent, 1)}%)\n"
-            f"🧠 RAM: <b>{virtual_memory().percent}%</b>\n"
-            f"⏱️ Uptime: <b>{currentTime}</b>\n\n"
-            f"Use <code>/{BotCommands.StatusCommand[0]} me</code> for personal tasks or "
-            f"<code>/{BotCommands.StatusCommand[0]} user_id</code> for a specific user."
+            "<b>📊 LMB Active Status</b>\n\n"
+            "<blockquote><i>💤 No active tasks running right now.</i></blockquote>\n\n"
+            "<blockquote>"
+            f"<b>🖥 CPU:</b> <code>{cpu_percent()}%</code> · <b>🧠 RAM:</b> <code>{virtual_memory().percent}%</code>\n"
+            f"<b>💾 Free Disk:</b> <code>{free} ({round(100 - du.percent, 1)}%)</code>\n"
+            f"<b>⏱ Uptime:</b> <code>{currentTime}</code>"
+            "</blockquote>\n\n"
+            f"<i>Tip: Use <code>/{BotCommands.StatusCommand[0]} me</code> for personal tasks.</i>"
         )
         reply_message = await send_message(message, msg)
         await auto_delete_message(message, reply_message)
@@ -124,7 +124,7 @@ async def get_download_status(download):
     eng = download.engine
     speed = (
         download.speed()
-        if eng.startswith(("WzPyro", "yt-dlp", "RClone", "Google-API"))
+        if str(eng or "").startswith(("cbgram", "WzPyro", "yt-dlp", "RClone", "Google-API", "AioHttp", "MegaSDK", "Seedr", "Uphoster", "Youtube-Api"))
         else 0
     )
     return (
@@ -329,15 +329,16 @@ async def status_pages(_, query):
                     tasks["Other"] += 1
 
         total_tasks = sum(tasks.values())
+        active_lines = [f"• <b>{k}:</b> <code>{v}</code>" for k, v in tasks.items() if v > 0]
+        active_block = "\n".join(active_lines) if active_lines else "<i>No active tasks</i>"
         msg = (
-            "<b>📊 System Tasks Overview</b>\n\n"
-            f"📦 <b>Total Tasks:</b> {total_tasks}\n\n"
-            "<b>Active work</b>\n"
-            + "\n".join(f"• {k}: <b>{v}</b>" for k, v in tasks.items())
-            + "\n\n"
-            f"⚡ Download: <b>{get_readable_file_size(dl_speed)}/s</b>\n"
-            f"⚡ Upload: <b>{get_readable_file_size(up_speed)}/s</b>\n"
-            f"🌱 Seed: <b>{get_readable_file_size(seed_speed)}/s</b>"
+            f"<b>📊 System Tasks Overview</b> · <b>📦 Total:</b> <code>{total_tasks}</code>\n\n"
+            f"<blockquote>{active_block}</blockquote>\n\n"
+            "<blockquote>"
+            f"<b>⬇️ Download:</b> <code>{get_readable_file_size(dl_speed)}/s</code>\n"
+            f"<b>⬆️ Upload:</b> <code>{get_readable_file_size(up_speed)}/s</code>\n"
+            f"<b>🌱 Seed:</b> <code>{get_readable_file_size(seed_speed)}/s</code>"
+            "</blockquote>"
         )
         button = ButtonMaker()
         button.data_button("◀️ Back", f"status {data[1]} ref")
@@ -372,16 +373,17 @@ async def tmv_task_status(_, message):
     if count == 0:
         await clear_chat_status_messages(message.chat.id)
         currentTime = get_readable_time(time() - bot_start_time)
-        free = get_readable_file_size(disk_usage(DOWNLOAD_DIR).free)
+        du = disk_usage(DOWNLOAD_DIR)
+        free = get_readable_file_size(du.free)
         msg = (
             "<b>📊 /tmv Auto-Leech Status</b>\n\n"
-            "<i>No active 1TamilMV / TMV monitor tasks.</i>\n\n"
-            "<b>🖥 System</b>\n"
-            f"⚡ CPU: <b>{cpu_percent()}%</b>\n"
-            f"💾 Free disk: <b>{free}</b> ({round(100 - disk_usage(DOWNLOAD_DIR).percent, 1)}%)\n"
-            f"🧠 RAM: <b>{virtual_memory().percent}%</b>\n"
-            f"⏱️ Uptime: <b>{currentTime}</b>\n\n"
-            f"Use <code>/{BotCommands.StatusCommand[0]}</code> for normal (non-TMV) tasks."
+            "<blockquote><i>💤 No active 1TamilMV / TMV monitor tasks.</i></blockquote>\n\n"
+            "<blockquote>"
+            f"<b>🖥 CPU:</b> <code>{cpu_percent()}%</code> · <b>🧠 RAM:</b> <code>{virtual_memory().percent}%</code>\n"
+            f"<b>💾 Free Disk:</b> <code>{free} ({round(100 - du.percent, 1)}%)</code>\n"
+            f"<b>⏱ Uptime:</b> <code>{currentTime}</code>"
+            "</blockquote>\n\n"
+            f"<i>Tip: Use <code>/{BotCommands.StatusCommand[0]}</code> for normal tasks.</i>"
         )
         reply_message = await send_message(message, msg)
         await auto_delete_message(message, reply_message)

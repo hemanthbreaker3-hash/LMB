@@ -56,7 +56,12 @@ async def _on_download_complete(api, data):
         return
 
     LOGGER.info(f"onDownloadComplete (Varno): {aria2_name(download)} - Gid: {gid}")
-    if task := await get_task_by_gid(gid):
+    task = await get_task_by_gid(gid)
+    if task is None:
+        # Handle fast-complete race where WebSocket event arrives before task_dict registration
+        await sleep(0.5)
+        task = await get_task_by_gid(gid)
+    if task:
         await task.listener.on_download_complete()
         if intervals["stopAll"]:
             return
@@ -81,7 +86,9 @@ async def _on_download_error(api, data):
     error = "None"
     with suppress(TimeoutError, ClientError, Exception):
         download = await api.tellStatus(gid)
-        error = download.get("errorMessage", "")
+        error = download.get("errorMessage", "") or (
+            f"Varno error code {download.get('errorCode')}" if download.get("errorCode") else "Download failed"
+        )
         LOGGER.info(f"Download Error: {error}")
     if task := await get_task_by_gid(gid):
         await task.listener.on_download_error(error)

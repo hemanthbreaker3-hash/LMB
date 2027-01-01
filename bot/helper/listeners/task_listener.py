@@ -1019,9 +1019,9 @@ class TaskListener(TaskConfig):
             )
         msg = (
             f"<b>✅ {escape(self.name)}</b>\n\n"
-            f"<blockquote>• <b>Size:</b> {get_readable_file_size(self.size)}\n"
-            f"• <b>Elapsed:</b> {get_readable_time(elapsed_sec)}\n"
-            f"• <b>Mode:</b> {escape(in_mode)} ➜ {escape(out_mode)}{merged_info_lines}</blockquote>"
+            f"<blockquote><b>📦 Size:</b> <code>{get_readable_file_size(self.size)}</code>\n"
+            f"<b>⏱ Elapsed:</b> <code>{get_readable_time(elapsed_sec)}</code>\n"
+            f"<b>🔀 Mode:</b> <code>{escape(in_mode)} ➜ {escape(out_mode)}</code>{merged_info_lines}</blockquote>"
         )
         LOGGER.info(f"Task Done: {self.name}")
         if self.is_leech:
@@ -1042,10 +1042,12 @@ class TaskListener(TaskConfig):
                     "<blockquote>Files have been delivered to your Bot PM and configured destinations in sequence.</blockquote>\n"
                 )
                 if files_links_on and files:
-                    pmsg += "\n<b>📂 Files:</b>\n" + "\n".join(
+                    _flines = "\n".join(
                         f"{idx}. <a href='{escape(str(lnk), quote=True)}'>{escape(str(nm))}</a>"
                         for idx, (lnk, nm) in enumerate(list(files.items())[:25], start=1)
-                    ) + "\n"
+                    )
+                    _qtag = "blockquote expandable" if len(files) > 5 else "blockquote"
+                    pmsg += f"\n<b>📂 Files ({len(files)}):</b>\n<{_qtag}>{_flines}</blockquote>\n"
                 pm_btns = ButtonMaker()
                 if TgClient.BNAME:
                     pm_btns.url_button(

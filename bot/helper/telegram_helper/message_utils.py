@@ -1,3 +1,4 @@
+import re
 from asyncio import sleep, gather
 from random import choice
 from re import match as re_match
@@ -174,7 +175,7 @@ async def edit_message(message, text, buttons=None, block=True, photo=None):
             payload = {
                 "chat_id": int(message.chat.id),
                 "message_id": int(message.id),
-                "text": text[:4090] + "..." if len(text) > 4096 else text,
+                "text": _safe_html_truncate(text, 4096),
                 "parse_mode": "HTML",
                 "link_preview_options": {"is_disabled": True},
             }
@@ -702,6 +703,41 @@ class _BotApiMessage:
         )
 
 
+
+_TG_HTML_TAG_RE = re.compile(r"<(/?)(b|strong|i|em|u|ins|s|strike|del|code|pre|a|blockquote|tg-spoiler|tg-emoji)(?:\s[^>]*)?>", re.I)
+
+
+def _safe_html_truncate(text: str, max_len: int = 4096) -> str:
+    """Truncate Telegram Bot API HTML safely without leaving unclosed or half-cut tags."""
+    if not text or len(text) <= max_len:
+        return text
+    limit = max(64, max_len - 64)
+    cut = text[:limit]
+    # Avoid cutting inside an incomplete HTML tag or entity
+    last_lt = cut.rfind("<")
+    last_gt = cut.rfind(">")
+    if last_lt > last_gt:
+        cut = cut[:last_lt]
+    last_amp = cut.rfind("&")
+    last_semi = cut.rfind(";")
+    if last_amp > last_semi and len(cut) - last_amp < 10:
+        cut = cut[:last_amp]
+    stack = []
+    for m in _TG_HTML_TAG_RE.finditer(cut):
+        is_close = bool(m.group(1))
+        tag = m.group(2).lower()
+        if is_close:
+            if tag in stack:
+                while stack:
+                    popped = stack.pop()
+                    if popped == tag:
+                        break
+        else:
+            stack.append(tag)
+    closing = "".join(f"</{t}>" for t in reversed(stack))
+    return cut.rstrip() + "…" + closing
+
+
 async def _bot_api_call(method: str, payload: dict):
     """Call official https://core.telegram.org/bots/api endpoint directly."""
     token = getattr(Config, "BOT_TOKEN", "")
@@ -733,7 +769,7 @@ async def _send_rich_status(chat_id, text, markup=None, reply_to=None):
     text = apply_premium_emojis(str(text))
     payload = {
         "chat_id": chat_id,
-        "text": text[:4096],
+        "text": _safe_html_truncate(text, 4096),
         "parse_mode": "HTML",
         "link_preview_options": {"is_disabled": True},
         "disable_notification": True,
@@ -764,7 +800,7 @@ async def _send_rich_status(chat_id, text, markup=None, reply_to=None):
     reply_parameters = ReplyParameters(message_id=int(reply_to)) if reply_to else None
     return await TgClient.bot.send_message(
         chat_id=chat_id,
-        text=text[:4096],
+        text=_safe_html_truncate(text, 4096),
         parse_mode=ParseMode.HTML,
         reply_markup=markup,
         reply_parameters=reply_parameters,
@@ -781,7 +817,7 @@ async def _edit_rich_status(message, text, markup=None):
     payload = {
         "chat_id": chat_id,
         "message_id": msg_id,
-        "text": text[:4096],
+        "text": _safe_html_truncate(text, 4096),
         "parse_mode": "HTML",
         "link_preview_options": {"is_disabled": True},
     }
@@ -810,7 +846,7 @@ async def _edit_rich_status(message, text, markup=None):
         LOGGER.debug("Bot API editMessageText failed (%s); using MTProto fallback", e)
 
     try:
-        updated = await edit_message(message, text[:4096], markup)
+        updated = await edit_message(message, _safe_html_truncate(text, 4096), markup)
         if updated is None:
             message.text = text
             return message

@@ -9,8 +9,7 @@ WORKDIR /usr/src/app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/root/.cargo/bin:${PATH}"
 RUN test -x /wzvenv/bin/python || (echo "ERROR: base image does not provide /wzvenv/bin/python" >&2; exit 1)
 
-# 1. Install ONLY missing system packages (never --reinstall already-installed packages)
-# Placed BEFORE COPY requirements.txt so Python dependency edits never re-run apt!
+# 1. Install ONLY missing system packages (cached independently of Varno, Rust, pip, and bot code)
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     <<'APT_EOF'
@@ -31,7 +30,6 @@ if [ -n "$MISSING" ]; then
 else
   echo "All required apt packages are already installed — skipping bulk apt install."
 fi
-# Repair ONLY the specific missing/broken binary (never reinstall all packages).
 REPAIR=""
 if [ ! -x /usr/bin/ffmpeg ] && ! command -v ffmpeg >/dev/null 2>&1; then REPAIR="$REPAIR ffmpeg"; fi
 if [ ! -x /usr/bin/7z ] && ! command -v 7z >/dev/null 2>&1; then REPAIR="$REPAIR p7zip-full"; fi
@@ -40,22 +38,28 @@ if [ ! -x /usr/bin/qbittorrent-nox ] && ! command -v qbittorrent-nox >/dev/null 
 if [ -n "$REPAIR" ]; then
   echo "Repairing missing binary package(s):$REPAIR"
   [ "$APT_UPDATED" -eq 1 ] || apt-get update -qq
-  APT_UPDATED=1
   DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall --no-install-recommends $REPAIR
 fi
 if ! dpkg -s p7zip-rar >/dev/null 2>&1; then
   (apt-cache show p7zip-rar >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends p7zip-rar || true)
 fi
-# Completely remove legacy aria2 binaries (replaced by Varno)
 rm -f /usr/bin/aria2c /usr/local/bin/aria2c /usr/local/bin/xaria2c
 for bin in ffmpeg 7z rclone qbittorrent-nox; do
   if [ -e "/usr/local/bin/$bin" ] && ! "/usr/local/bin/$bin" --version >/dev/null 2>&1 && [ -x "/usr/bin/$bin" ]; then
     rm -f "/usr/local/bin/$bin"
   fi
 done
-# Install Varno (Rust replacement for aria2) from latest GitHub release if missing
+ffmpeg -version >/dev/null
+7z --help >/dev/null
+rclone --version >/dev/null
+qbittorrent-nox --version >/dev/null
+APT_EOF
+
+# 2. Install Varno (latest DownloaderZone/Varno release) & Bento4 mp4decrypt in their own cached layer
+RUN <<'BIN_EOF'
+set -e
+ARCH="$(uname -m)"
 if [ ! -x /usr/local/bin/varno ] || ! /usr/local/bin/varno --version >/dev/null 2>&1; then
-  ARCH="$(uname -m)"
   case "$ARCH" in
     x86_64)  VARNO_ARCH="amd64" ;;
     aarch64) VARNO_ARCH="arm64" ;;
@@ -73,16 +77,26 @@ else
   echo "Varno is already installed — skipping download."
 fi
 /usr/local/bin/varno --version
-ffmpeg -version >/dev/null
-7z --help >/dev/null
-rclone --version >/dev/null
-qbittorrent-nox --version >/dev/null
-APT_EOF
 
-# 1b. Install minimal Rust toolchain once (cached independently of requirements.txt)
+if ! command -v mp4decrypt >/dev/null 2>&1; then
+  BENTO_URL=""
+  if [ "$ARCH" = "x86_64" ]; then
+    BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip"
+  elif [ "$ARCH" = "aarch64" ]; then
+    BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.arm64-unknown-linux.zip"
+  fi
+  if [ -n "$BENTO_URL" ]; then
+    curl -fsSL "$BENTO_URL" -o /tmp/bento4.zip && \
+    /wzvenv/bin/python -c "import zipfile; z=zipfile.ZipFile('/tmp/bento4.zip'); m=[n for n in z.namelist() if n.endswith('/bin/mp4decrypt')][0]; open('/usr/local/bin/mp4decrypt','wb').write(z.read(m))" && \
+    chmod +x /usr/local/bin/mp4decrypt && rm -f /tmp/bento4.zip || true
+  fi
+fi
+BIN_EOF
+
+# 3. Install minimal Rust toolchain once (cached independently of requirements.txt)
 RUN command -v cargo >/dev/null 2>&1 || (curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal)
 
-# 2. Install ONLY missing or out-of-spec Python packages (never reinstall already-installed ones)
+# 4. Install ONLY missing or out-of-spec Python packages (never reinstall already-installed ones)
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=cache,target=/root/.cache/pip \
@@ -151,25 +165,13 @@ rm -f /tmp/req-missing.txt
 
 /wzvenv/bin/python -c "import yt_dlp" 2>/dev/null || uv pip install --python /wzvenv/bin/python --prerelease=allow "yt-dlp[default,curl-cffi]" yt-dlp-ejs || true
 /wzvenv/bin/python -c "from mega import MegaApi" 2>/dev/null || uv pip uninstall --python /wzvenv/bin/python mega mega.py >/dev/null 2>&1 || true
-ls /root/.cache/ms-playwright/chromium-* >/dev/null 2>&1 || /wzvenv/bin/playwright install --with-deps chromium || true
 /wzvenv/bin/python -c "import apscheduler, cbgram, cbcrypto, fastapi, uvicorn, websockets, playwright, aiohttp, uvloop, pymongo, yt_dlp; from cbgram import Client; print('LMB_DEPS_OK', 'cbgram=' + cbgram.__version__, 'cbcrypto=' + cbcrypto.__version__, cbcrypto.backend())"
-
-if ! command -v mp4decrypt >/dev/null 2>&1; then
-  ARCH="$(uname -m)"
-  BENTO_URL=""
-  if [ "$ARCH" = "x86_64" ]; then
-    BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip"
-  elif [ "$ARCH" = "aarch64" ]; then
-    BENTO_URL="https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.arm64-unknown-linux.zip"
-  fi
-  if [ -n "$BENTO_URL" ]; then
-    curl -fsSL "$BENTO_URL" -o /tmp/bento4.zip && \
-    /wzvenv/bin/python -c "import zipfile; z=zipfile.ZipFile('/tmp/bento4.zip'); m=[n for n in z.namelist() if n.endswith('/bin/mp4decrypt')][0]; open('/usr/local/bin/mp4decrypt','wb').write(z.read(m))" && \
-    chmod +x /usr/local/bin/mp4decrypt && rm -f /tmp/bento4.zip || true
-  fi
-fi
 PIP_EOF
 
+# 5. Install Playwright Chromium once if not already present (cached separately)
+RUN ls /root/.cache/ms-playwright/chromium-* >/dev/null 2>&1 || /wzvenv/bin/playwright install --with-deps chromium || true
+
+# 6. App code layer (only this ~1s layer rebuilds when bot/ or scripts change)
 ARG LMB_BUILD_HASH=dev
 LABEL com.lmb.build_hash="${LMB_BUILD_HASH}"
 
