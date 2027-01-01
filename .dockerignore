@@ -9,6 +9,12 @@ venv
 .venv
 .env
 .env.*
+.instances
+.instances/**
+.cdmlx-user.*
+.lmb-user.*
+.tunnel_url.txt
+run-user.sh
 config.py
 config.env
 config.local.py
@@ -33,8 +39,14 @@ downloads/**
 log.txt
 rlog.txt
 cfg.zip
+*.zip
+*.tar
+*.tar.gz
+*.tar.xz
 configs/sabnzbd/SABnzbd.ini
 configs/qbittorrent/**
+configs/nzbhydra2
+configs/nzbhydra2/**
 .sessions
 .sessions/**
 logs

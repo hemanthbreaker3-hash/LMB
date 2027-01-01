@@ -1173,9 +1173,8 @@ class Mirror(TaskListener):
             pssw = args["-ap"]
             if ussr or pssw:
                 auth = f"{ussr}:{pssw}"
-                headers += (
-                    f" authorization: Basic {b64encode(auth.encode()).decode('ascii')}"
-                )
+                auth_hdr = f"Authorization: Basic {b64encode(auth.encode()).decode('ascii')}"
+                headers = f"{headers}\n{auth_hdr}" if headers else auth_hdr
             await add_aria2_download(self, path, headers, ratio, seed_time)
 
     async def resume_range_task(self, range_data):

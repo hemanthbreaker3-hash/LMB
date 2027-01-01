@@ -97,7 +97,7 @@ async def select(_, message):
                     await TorrentManager.aria2.forcePause(id_)
                 except Exception as e:
                     LOGGER.error(
-                        f"{e} Error in pause, this mostly happens after abuse aria2"
+                        f"{e} Error in pause (Varno)"
                     )
         task.listener.select = True
     except Exception:
@@ -179,7 +179,7 @@ async def confirm_selection(_, query):
                         await TorrentManager.aria2.unpause(id_)
                     except Exception as e:
                         LOGGER.error(
-                            f"{e} Error in resume, this mostly happens after abuse aria2."
+                            f"{e} Error in resume (Varno)"
                         )
         elif task.listener.is_nzb:
             if not task.queued:

@@ -1,4 +1,4 @@
-# Render deployment blueprint (Docker runtime includes ffmpeg, aria2c, 7z, rclone, qBittorrent, SABnzbd).
+# Render deployment blueprint (Docker runtime includes ffmpeg, varno, 7z, rclone, qBittorrent, SABnzbd).
 services:
   - type: worker
     name: lmb-bot

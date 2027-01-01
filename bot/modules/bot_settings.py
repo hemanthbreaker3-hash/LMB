@@ -399,7 +399,7 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
         buttons.data_button("Module Settings", "botset setonoff")
         buttons.data_button("Private Files", "botset private open")
         buttons.data_button("Qbit Settings", "botset qbit")
-        buttons.data_button("Aria2c Settings", "botset aria")
+        buttons.data_button("Varno Settings", "botset aria")
         buttons.data_button("Sabnzbd Settings", "botset nzb")
         buttons.data_button("JDownloader Sync", "botset syncjd")
         buttons.data_button("FFmpeg CMDs", "botset ffmpegcmds")
@@ -696,7 +696,7 @@ async def get_buttons(key=None, edit_type=None, edit_mode=False):
             buttons.data_button(
                 f"{int(x / 10)}", f"botset start aria {x}", position="footer"
             )
-        msg = f"<b>⚙️ Aria2c Options</b> (Page {int(start / 10)} | Mode: {state})"
+        msg = f"<b>⚙️ Varno Options</b> (Page {int(start / 10)} | Mode: {state})"
     elif key == "qbit":
         for k in list(qbit_options.keys())[start : 10 + start]:
             buttons.data_button(k, f"botset qbitvar {k}")

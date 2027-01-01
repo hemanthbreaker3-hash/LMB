@@ -160,10 +160,11 @@ if _clean_task is not None:
     except Exception as e:
         LOGGER.error(f"clean_all error: {e}")
 try:
-    from .helper.ext_utils.files_utils import reconcile_mongodb_cleanup
+    from .helper.ext_utils.files_utils import reconcile_mongodb_cleanup, sweep_orphan_storage
     bot_loop.run_until_complete(reconcile_mongodb_cleanup(startup=True))
+    bot_loop.run_until_complete(sweep_orphan_storage(min_age_seconds=0, thumb_max_age=3600, tmp_max_age=0))
 except Exception as e:
-    LOGGER.error(f"reconcile_mongodb_cleanup error: {e}")
+    LOGGER.error(f"startup VPS cleanup error: {e}")
 try:
     bot_loop.run_until_complete(restart_notification())
 except Exception as e:

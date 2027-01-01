@@ -52,7 +52,7 @@ class EngineStatus:
     def __init__(self):
         ver = bot_cache.get("eng_versions", {})
         get_v = lambda k, d: ver.get(k) if ver.get(k) and ver.get(k) != "N/A" else d
-        self.STATUS_ARIA2 = f"Aria2 v{get_v('aria2', '1.37.0')}"
+        self.STATUS_ARIA2 = f"Varno v{get_v('varno', '3.2.0')}"
         self.STATUS_AIOHTTP = f"AioHttp v{get_v('aiohttp', '3.14.5')}"
         self.STATUS_GDAPI = f"Google-API v{get_v('gapi', '2.202.0')}"
         self.STATUS_QBIT = f"qBit v{get_v('qBittorrent', '5.3.1')}"

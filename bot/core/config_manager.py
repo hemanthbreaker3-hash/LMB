@@ -6,7 +6,7 @@ try:
     from wz_bin import bin_name
 except ImportError:
     def bin_name(idx):
-        names = ["aria2c", "qbittorrent-nox", "ffmpeg", "rclone", "sabnzbdplus"]
+        names = ["varno", "qbittorrent-nox", "ffmpeg", "rclone", "sabnzbdplus"]
         return names[idx] if 0 <= idx < len(names) else "unknown"
 
 
@@ -483,6 +483,7 @@ DEFAULT_CONFIG = Config.get_all()
 
 class BinConfig:
     ARIA2_NAME = bin_name(0)
+    VARNO_NAME = ARIA2_NAME
     QBIT_NAME = bin_name(1)
     FFMPEG_NAME = bin_name(2)
     RCLONE_NAME = bin_name(3)

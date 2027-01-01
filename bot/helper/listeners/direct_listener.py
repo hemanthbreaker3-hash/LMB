@@ -3,7 +3,11 @@ from time import time
 from aiohttp.client_exceptions import ClientError
 
 from ... import LOGGER
-from ...core.torrent_manager import TorrentManager, aria2_name
+from ...core.torrent_manager import (
+    TorrentManager,
+    aria2_name,
+    sanitize_varno_options,
+)
 
 
 class DirectListener:
@@ -44,34 +48,41 @@ class DirectListener:
                 self._a2c_opt["dir"] = self._path
             filename = content["filename"]
             self._a2c_opt["out"] = filename
+            clean_opt = sanitize_varno_options(self._a2c_opt)
+            gid = None
             try:
                 gid = await TorrentManager.aria2.addUri(
-                    uris=[content["url"]], options=self._a2c_opt, position=0
+                    uris=[content["url"]], options=clean_opt, position=0
                 )
+                TorrentManager.direct_gids.add(gid)
             except (TimeoutError, ClientError, Exception) as e:
                 self._failed += 1
                 LOGGER.error(f"Unable to download {filename} due to: {e}")
                 continue
-            self.download_task = await TorrentManager.aria2.tellStatus(gid)
-            while True:
-                if self.listener.is_cancelled:
-                    if self.download_task:
-                        await TorrentManager.aria2_remove(self.download_task)
-                    break
+            try:
                 self.download_task = await TorrentManager.aria2.tellStatus(gid)
-                if error_message := self.download_task.get("errorMessage"):
-                    self._failed += 1
-                    LOGGER.error(
-                        f"Unable to download {aria2_name(self.download_task)} due to: {error_message}"
-                    )
-                    await TorrentManager.aria2_remove(self.download_task)
-                    break
-                elif self.download_task.get("status", "") == "complete":
-                    self._proc_bytes += int(self.download_task.get("totalLength", "0"))
-                    await TorrentManager.aria2_remove(self.download_task)
-                    break
-                await sleep(1)
-            self.download_task = None
+                while True:
+                    if self.listener.is_cancelled:
+                        if self.download_task:
+                            await TorrentManager.aria2_remove(self.download_task)
+                        break
+                    self.download_task = await TorrentManager.aria2.tellStatus(gid)
+                    if error_message := self.download_task.get("errorMessage"):
+                        self._failed += 1
+                        LOGGER.error(
+                            f"Unable to download {aria2_name(self.download_task)} due to: {error_message}"
+                        )
+                        await TorrentManager.aria2_remove(self.download_task)
+                        break
+                    elif self.download_task.get("status", "") == "complete":
+                        self._proc_bytes += int(self.download_task.get("totalLength", "0"))
+                        await TorrentManager.aria2_remove(self.download_task)
+                        break
+                    await sleep(1)
+            finally:
+                if gid:
+                    TorrentManager.direct_gids.discard(gid)
+                self.download_task = None
         if self.listener.is_cancelled:
             return
         if self._failed == len(contents):

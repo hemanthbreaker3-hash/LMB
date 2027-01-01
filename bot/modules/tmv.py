@@ -521,8 +521,9 @@ async def _dispatch_release_to_lmb(
     if not target_link:
         return False
     if use_qbit and TorrentManager.qbittorrent is None:
-        LOGGER.warning("TMV: qBittorrent client unavailable; falling back to Aria2 for %s", rel.get("title"))
-        use_qbit = False
+        if not await TorrentManager.ensure_qbit():
+            LOGGER.warning("TMV: qBittorrent client unavailable for %s (Varno does not support BitTorrent)", rel.get("title"))
+            return False
 
     target_chat = chat_id or uid
     is_leech = True

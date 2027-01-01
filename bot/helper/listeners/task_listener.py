@@ -81,7 +81,10 @@ class TaskListener(TaskConfig):
                 for intvl in list(st.values()):
                     intvl.cancel()
             intervals["status"].clear()
-            await gather(TorrentManager.aria2.purgeDownloadResult(), delete_status())
+            if TorrentManager.aria2:
+                await gather(TorrentManager.aria2.purgeDownloadResult(), delete_status())
+            else:
+                await delete_status()
 
     def clear(self):
         self.subname = ""

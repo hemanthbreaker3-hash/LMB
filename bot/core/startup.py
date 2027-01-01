@@ -70,31 +70,34 @@ async def update_qb_options():
 
 
 async def update_aria2_options():
-    LOGGER.info("Get aria2 options from server")
+    LOGGER.info("Get Varno options from server")
     if not TorrentManager.aria2:
-        LOGGER.warning("Aria2 is not initialized. Skipping aria2 options update.")
+        LOGGER.warning("Varno is not initialized. Skipping Varno options update.")
         return
+    from .torrent_manager import sanitize_varno_options
+
     speed_opts = {
-        "split": "32",
+        "max-concurrent-downloads": "8",
+        "split": "16",
+        "max-connection-per-server": "16",
         "min-split-size": "1M",
         "piece-length": "1M",
-        "max-file-not-found": "0",
-        "stream-piece-selector": "geom",
-        "file-allocation": "none",
         "continue": "true",
     }
     if not aria2_options:
         op = await TorrentManager.aria2.getGlobalOption()
         aria2_options.update(op)
-    aria2_options.pop("max-connection-per-server", None)
     if str(aria2_options.get("min-split-size", "")).upper().endswith("K"):
         aria2_options["min-split-size"] = "1M"
     aria2_options.update(speed_opts)
+    clean_opts = sanitize_varno_options(aria2_options, global_scope=True)
+    aria2_options.clear()
+    aria2_options.update(clean_opts)
     try:
-        await TorrentManager.aria2.changeGlobalOption(aria2_options)
+        await TorrentManager.aria2.changeGlobalOption(clean_opts)
     except Exception as e:
-        LOGGER.warning(f"Aria2 bulk changeGlobalOption failed ({e}); applying valid options individually")
-        for k, v in list(aria2_options.items()):
+        LOGGER.warning(f"Varno bulk changeGlobalOption failed ({e}); applying valid options individually")
+        for k, v in list(clean_opts.items()):
             try:
                 await TorrentManager.aria2.changeGlobalOption({k: v})
             except Exception:
@@ -542,10 +545,16 @@ async def load_configurations():
 
     from .cpu import service_cores
 
-    import shutil
-    aria2_bin = shutil.which(BinConfig.ARIA2_NAME) or ("/usr/bin/aria2c" if await aiopath.exists("/usr/bin/aria2c") else BinConfig.ARIA2_NAME)
+    import os, shutil
+    from .torrent_manager import varno_rpc_secret
+
+    os.environ["VARNO_RPC_SECRET"] = varno_rpc_secret()
+    varno_bin = (
+        shutil.which(BinConfig.ARIA2_NAME)
+        or ("/usr/local/bin/varno" if await aiopath.exists("/usr/local/bin/varno") else BinConfig.ARIA2_NAME)
+    )
     sab_bin = shutil.which(BinConfig.SABNZBD_NAME) or ("/usr/bin/sabnzbdplus" if await aiopath.exists("/usr/bin/sabnzbdplus") else BinConfig.SABNZBD_NAME)
-    cmd = f'chmod 600 .netrc && cp .netrc /root/.netrc && chmod +x setpkgs.sh && ./setpkgs.sh {aria2_bin} "{service_cores()}" {Config.CPU_LIMIT}'
+    cmd = f'chmod 600 .netrc && cp .netrc /root/.netrc && chmod +x setpkgs.sh && ./setpkgs.sh {varno_bin} "{service_cores()}" {Config.CPU_LIMIT}'
     if not Config.DISABLE_NZB:
         cmd += f" {sab_bin}"
     await (await create_subprocess_shell(cmd)).wait()

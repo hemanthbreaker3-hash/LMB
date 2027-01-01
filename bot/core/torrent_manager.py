@@ -2,7 +2,9 @@ from asyncio import TimeoutError, create_subprocess_exec, gather, sleep
 from contextlib import suppress
 from inspect import iscoroutinefunction
 from pathlib import Path
-from os import getcwd
+from os import environ, getcwd
+from os.path import realpath
+import re
 from time import time
 
 from aioaria2 import Aria2WebsocketClient
@@ -18,6 +20,179 @@ from tenacity import (
 from .. import LOGGER, aria2_options
 from ..helper.ext_utils.bot_utils import derive_service_password
 from .config_manager import BinConfig, Config
+
+VARNO_PER_DOWNLOAD_OPTIONS = frozenset({
+    "dir",
+    "out",
+    "checksum",
+    "check-integrity",
+    "header",
+    "referer",
+    "user-agent",
+    "continue",
+    "allow-overwrite",
+    "auto-file-renaming",
+    "split",
+    "max-connection-per-server",
+    "min-split-size",
+    "piece-length",
+    "max-download-limit",
+    "max-tries",
+    "retry-wait",
+    "timeout",
+    "select-file",
+})
+
+VARNO_GLOBAL_OPTIONS = VARNO_PER_DOWNLOAD_OPTIONS | frozenset({
+    "max-concurrent-downloads",
+    "max-overall-download-limit",
+})
+
+_VARNO_FORBIDDEN_HEADERS = frozenset({
+    "range",
+    "if-range",
+    "if-match",
+    "accept-encoding",
+    "content-length",
+    "transfer-encoding",
+})
+
+
+def varno_rpc_secret() -> str:
+    """Return the shared loopback RPC secret for Varno (derived deterministically from BOT_TOKEN)."""
+    secret = (environ.get("VARNO_RPC_SECRET") or "").strip()
+    if not secret:
+        secret_file = Path("/tmp/.varno_rpc_secret")
+        if secret_file.is_file():
+            with suppress(Exception):
+                secret = secret_file.read_text(encoding="utf-8").strip()
+    if not secret:
+        secret = derive_service_password(
+            (Config.BOT_TOKEN or "").split(":", 1)[0] or "0",
+            "varno",
+        )
+    environ["VARNO_RPC_SECRET"] = secret
+    return secret
+
+
+def _clean_varno_headers(raw_header):
+    items = raw_header if isinstance(raw_header, (list, tuple)) else [raw_header]
+    cleaned = []
+    for item in items:
+        if not item:
+            continue
+        for line in str(item).replace("\r", "").split("\n"):
+            line = line.strip()
+            if not line or ":" not in line:
+                continue
+            hname = line.split(":", 1)[0].strip().lower()
+            if hname in _VARNO_FORBIDDEN_HEADERS:
+                continue
+            cleaned.append(line)
+    if not cleaned:
+        return None
+    return cleaned if len(cleaned) > 1 else cleaned[0]
+
+
+_VARNO_RESERVED_STEMS = frozenset({
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+})
+_VARNO_BIDI_RE = re.compile(r"[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def _resolve_no_symlink_dir(dir_str: str) -> str:
+    """Resolve symlinks in dir path so Varno's O_NOFOLLOW pin_directory never hits ELOOP."""
+    if not dir_str:
+        return dir_str
+    try:
+        return realpath(dir_str)
+    except Exception:
+        return dir_str
+
+
+def sanitize_varno_filename(name: str) -> str:
+    """Sanitize a filename/relative path so it strictly passes Varno's input::clean_name()."""
+    raw = str(name or "").replace("\\", "/")
+    raw = _VARNO_BIDI_RE.sub("", raw)
+    # Varno forbids ':' anywhere in out/name
+    raw = raw.replace(":", " - ")
+    parts = []
+    for part in raw.split("/"):
+        part = part.strip().rstrip(". ")
+        if not part or part in (".", ".."):
+            continue
+        stem = part.split(".", 1)[0].rstrip().upper()
+        is_dev = (
+            stem in _VARNO_RESERVED_STEMS
+            or (
+                (stem.startswith("COM") or stem.startswith("LPT"))
+                and len(stem) == 4
+                and stem[3] in "0123456789¹²³"
+            )
+        )
+        if is_dev:
+            part = f"_{part}"
+        parts.append(part)
+    return "/".join(parts) if parts else "download.bin"
+
+
+def url_needs_varno_out_fallback(url_str: str) -> str | None:
+    """If the URL's decoded final path segment would be rejected by Varno clean_name(), return a safe out name."""
+    from urllib.parse import unquote, urlsplit
+
+    try:
+        path = urlsplit(url_str).path or ""
+    except Exception:
+        return None
+    seg = path.rsplit("/", 1)[-1]
+    if not seg:
+        return None
+    decoded = unquote(seg)
+    if (
+        "/" in decoded
+        or ":" in decoded
+        or "\\" in decoded
+        or decoded.endswith((".", " "))
+        or bool(_VARNO_BIDI_RE.search(decoded))
+    ):
+        return sanitize_varno_filename(decoded)
+    stem = decoded.split(".", 1)[0].rstrip().upper()
+    if stem in _VARNO_RESERVED_STEMS or (
+        (stem.startswith("COM") or stem.startswith("LPT"))
+        and len(stem) == 4
+        and stem[3] in "0123456789¹²³"
+    ):
+        return sanitize_varno_filename(decoded)
+    return None
+
+
+def sanitize_varno_options(opts: dict, *, global_scope: bool = False) -> dict:
+    """Filter and normalize an options dict so Varno never rejects unsupported legacy aria2 keys."""
+    allowed = VARNO_GLOBAL_OPTIONS if global_scope else VARNO_PER_DOWNLOAD_OPTIONS
+    clean = {}
+    for k, v in (opts or {}).items():
+        if k not in allowed or v is None:
+            continue
+        if k == "header":
+            hdr = _clean_varno_headers(v)
+            if hdr:
+                clean["header"] = hdr
+            continue
+        sval = str(v).strip()
+        if not sval:
+            continue
+        if k == "dir":
+            sval = _resolve_no_symlink_dir(sval)
+        elif k == "out":
+            sval = sanitize_varno_filename(sval)
+        elif k in ("split", "max-connection-per-server", "max-concurrent-downloads"):
+            try:
+                num = max(1, min(128, int(sval)))
+                sval = str(num)
+            except ValueError:
+                continue
+        clean[k] = sval
+    return clean
 
 
 def wrap_with_retry(obj, max_retries=3):
@@ -47,26 +222,39 @@ def _qbit_password():
 
 
 async def _connect_aria2(retries=30, delay=1):
-    """Wait for the local aria2 RPC daemon instead of failing on its startup race."""
+    """Wait for the local Varno RPC daemon and authenticate the WebSocket stream."""
     from aioaria2.exceptions import Aria2rpcException
 
+    secret = varno_rpc_secret()
     last_error = None
     for attempt in range(retries):
+        client = None
         try:
-            # Use IPv4 explicitly; localhost may resolve to ::1 while aria2
-            # is bound only to 127.0.0.1 on some VPS configurations.
-            return await Aria2WebsocketClient.new("http://127.0.0.1:6800/jsonrpc")
-        except (Aria2rpcException, ClientError, OSError, TimeoutError) as exc:
+            # Use IPv4 explicitly; Varno binds loopback 127.0.0.1:6800.
+            client = await Aria2WebsocketClient.new(
+                "http://127.0.0.1:6800/jsonrpc",
+                token=secret,
+            )
+            # Authenticate WebSocket immediately (Varno requires auth within 15s to subscribe to events).
+            ver = await client.getVersion()
+            LOGGER.info(f"Connected to Varno RPC v{ver.get('version', 'unknown')}")
+            return client
+        except (Aria2rpcException, ClientError, OSError, TimeoutError, Exception) as exc:
             last_error = exc
+            if client is not None:
+                with suppress(Exception):
+                    await client.close()
             if attempt + 1 < retries:
                 await sleep(min(delay * (attempt + 1), 5))
 
     raise RuntimeError(
-        "Unable to connect to aria2 RPC at 127.0.0.1:6800 after "
-        f"{retries} attempts. Check that aria2c is installed and setpkgs.sh "
+        "Unable to connect to Varno RPC at 127.0.0.1:6800 after "
+        f"{retries} attempts. Check that varno is installed and setpkgs.sh "
         f"started it successfully. Last error: {last_error}"
     ) from last_error
 
+
+_connect_varno = _connect_aria2
 
 
 async def _connect_qbit(retries=15, delay=1):
@@ -88,6 +276,7 @@ async def _connect_qbit(retries=15, delay=1):
 class TorrentManager:
     aria2 = None
     qbittorrent = None
+    direct_gids = set()
     _qbit_process = None
     _last_qbit_restart = 0
     _restart_debounce = 60
@@ -109,7 +298,7 @@ class TorrentManager:
             return
         try:
             cls.aria2 = await _connect_aria2()
-            LOGGER.info("Aria2 initialized successfully.")
+            LOGGER.info("Varno initialized successfully.")
 
             if Config.DISABLE_TORRENTS:
                 LOGGER.info("Torrents are disabled.")
@@ -194,11 +383,14 @@ class TorrentManager:
 
     @classmethod
     async def aria2_remove(cls, download):
+        gid = download.get("gid", "")
+        cls.direct_gids.discard(gid)
         if download.get("status", "") in ["active", "paused", "waiting"]:
-            await cls.aria2.forceRemove(download.get("gid", ""))
+            with suppress(Exception):
+                await cls.aria2.forceRemove(gid)
         else:
             with suppress(Exception):
-                await cls.aria2.removeDownloadResult(download.get("gid", ""))
+                await cls.aria2.removeDownloadResult(gid)
 
     @classmethod
     async def remove_all(cls):
@@ -220,6 +412,7 @@ class TorrentManager:
         tasks.extend(
             cls.aria2.forceRemove(download.get("gid")) for download in downloads
         )
+        cls.direct_gids.clear()
         with suppress(Exception):
             await gather(*tasks)
 
@@ -245,23 +438,29 @@ class TorrentManager:
 
     @classmethod
     async def change_aria2_option(cls, key, value):
-        downloads = []
-        results = await gather(cls.aria2.tellActive(), cls.aria2.tellWaiting(0, 1000))
-        for res in results:
-            downloads.extend(res)
-        tasks = [
-            cls.aria2.changeOption(download.get("gid"), {key: value})
-            for download in downloads
-            if download.get("status", "") != "complete"
-        ]
-        if tasks:
-            try:
-                await gather(*tasks)
-            except Exception as e:
-                LOGGER.error(e)
+        if key not in VARNO_GLOBAL_OPTIONS:
+            LOGGER.info(f"Skipping unsupported Varno option: {key}")
+            return
+        sanitized = sanitize_varno_options({key: value}, global_scope=True)
+        if not sanitized:
+            return
+        if key in VARNO_PER_DOWNLOAD_OPTIONS:
+            downloads = []
+            results = await gather(cls.aria2.tellActive(), cls.aria2.tellWaiting(0, 1000))
+            for res in results:
+                downloads.extend(res)
+            # Varno only allows changeOption on paused/waiting downloads; skip active ones cleanly.
+            tasks = [
+                cls.aria2.changeOption(download.get("gid"), sanitized)
+                for download in downloads
+                if download.get("status", "") in ("paused", "waiting")
+            ]
+            if tasks:
+                with suppress(Exception):
+                    await gather(*tasks, return_exceptions=True)
         if key not in ["checksum", "index-out", "out", "pause", "select-file"]:
-            await cls.aria2.changeGlobalOption({key: value})
-            aria2_options[key] = value
+            await cls.aria2.changeGlobalOption(sanitized)
+            aria2_options[key] = sanitized[key]
 
 
 def aria2_name(download_info):
@@ -273,9 +472,10 @@ def aria2_name(download_info):
         file_path = download_info["files"][0]["path"]
         dir_path = download_info["dir"]
         if file_path.startswith(dir_path):
-            return Path(file_path[len(dir_path) + 1 :]).parts[0]
+            parts = Path(file_path[len(dir_path) + 1 :]).parts
+            return parts[0] if parts else Path(file_path).name
         else:
-            return ""
+            return Path(file_path).name if file_path else ""
     else:
         return ""
 

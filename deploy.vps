@@ -30,7 +30,8 @@ Usage:
   ./deploy.vps --restart               Restart bot instance (lmb + tunnel + nzbhydra2)
   ./deploy.vps --stop                  Stop bot instance cleanly
   ./deploy.vps --remove [--purge]      Remove containers/network/tunnel volume (--purge deletes instance files)
-  ./deploy.vps --clean                 Prune dangling Docker images, build cache (>2GB), and stale temp files
+  ./deploy.vps --rebuild               Force rebuild of lmb-bot:latest even if build hash matches
+  ./deploy.vps --clean                 Prune dangling Docker images, build cache (>1GB), unused networks, and stale temp files
   ./deploy.vps --help                  Show this help
 
 Examples (Same Folder):
@@ -90,6 +91,10 @@ while [[ $# -gt 0 ]]; do
       ACTION="remove"
       shift
       ;;
+    --rebuild)
+      FORCE_BUILD="1"
+      shift
+      ;;
     --clean)
       ACTION="clean"
       shift
@@ -112,8 +117,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 [[ -f docker-compose.yml && -f Dockerfile && -f requirements.txt ]] || die "Run from the LMB project root; docker-compose.yml, Dockerfile, and requirements.txt must exist."
 
-sed -i 's/\r$//' start.sh deploy.vps deploy.sh deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
-chmod +x start.sh deploy.vps deploy.sh deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
+sed -i 's/\r$//' start.sh deploy.vps deploy.sh deploy-user.vps deploy-docker.sh deploy-heroku.sh one-click-deploy.sh setpkgs.sh tunnel.sh 2>/dev/null || true
+chmod +x start.sh deploy.vps deploy.sh deploy-user.vps deploy-docker.sh deploy-heroku.sh one-click-deploy.sh setpkgs.sh tunnel.sh 2>/dev/null || true
 
 # Sanitize optional instance name (empty = default root instance)
 if [[ -n "$INSTANCE_NAME" ]]; then
@@ -366,10 +371,15 @@ fi
 build_compose_cmd
 
 if [[ "$ACTION" == "clean" ]]; then
-  info "Pruning dangling Docker images and stale build cache (keeping up to 2GB cache for fast rebuilds)..."
+  info "Cleaning VPS: pruning dangling Docker images, build cache (>1GB), unused networks, and stale temp files..."
   "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
-  "${DOCKER[@]}" builder prune --keep-storage=2GB -f >/dev/null 2>&1 || true
-  info "VPS Docker cleanup complete."
+  "${DOCKER[@]}" builder prune --keep-storage=1GB -f >/dev/null 2>&1 || true
+  "${DOCKER[@]}" network prune -f >/dev/null 2>&1 || true
+  find /tmp -maxdepth 1 \( -name 'lmb_*' -o -name 'tmp_lmb_*' -o -name 'tmv_torrents_*' -o -name '.mega_account_*' -o -name 'varno-install*' \) -mmin +30 -exec rm -rf {} + 2>/dev/null || true
+  find "${SCRIPT_DIR}/thumbnails" "${SCRIPT_DIR}/.instances" -maxdepth 3 -type d -name 'auto_*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+  info "VPS cleanup complete. Current disk usage:"
+  df -h / 2>/dev/null || true
+  "${DOCKER[@]}" system df 2>/dev/null || true
   exit 0
 fi
 
@@ -619,10 +629,7 @@ for key in sorted(cfg_keys | extra_keys):
 
 values.setdefault('CBGRAM_RUST_CORE', '1')
 values.setdefault('CBGRAM_UVLOOP', '1')
-values.setdefault('CBGRAM_MAX_CONCURRENT', '32')
-values.setdefault('CBGRAM_WORKERS', '64')
-values.setdefault('CBGRAM_UPLOAD_WORKERS', '8')
-values.setdefault('CBGRAM_DOWNLOAD_WORKERS', '16')
+# Leave CBGRAM_MAX_CONCURRENT / CBGRAM_WORKERS unset unless explicitly configured so start.sh auto-tunes to VPS CPU/RAM
 values['CBGRAM_SESSION_DIR'] = '/usr/src/app/.sessions'
 values['LMB_ENV_FILE'] = os.environ['ENV_FILE']
 values['LMB_DATA_DIR'] = os.environ['DATA_DIR']
@@ -716,21 +723,22 @@ export COMPOSE_DOCKER_CLI_BUILD=1
 LMB_BUILD_HASH="$(python3 - <<'PYHASH'
 import hashlib, os, pathlib
 h = hashlib.sha256()
-for fname in ("Dockerfile", "requirements.txt", "start.sh", "setpkgs.sh"):
+for fname in ("Dockerfile", "requirements.txt", "start.sh", "setpkgs.sh", "wz_bin.py", "app.py", "alive.py", "cron_boot.py", "update.py"):
     p = pathlib.Path(fname)
     if p.is_file():
         h.update(fname.encode())
         h.update(p.read_bytes())
-bot_dir = pathlib.Path("bot")
-if bot_dir.is_dir():
-    for root, dirs, files in os.walk(bot_dir):
-        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
-        for f in sorted(files):
-            if f.endswith((".pyc", ".pyo")):
-                continue
-            fp = pathlib.Path(root) / f
-            h.update(fp.as_posix().encode())
-            h.update(fp.read_bytes())
+for sub in ("bot", "web"):
+    sub_dir = pathlib.Path(sub)
+    if sub_dir.is_dir():
+        for root, dirs, files in os.walk(sub_dir):
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+            for f in sorted(files):
+                if f.endswith((".pyc", ".pyo")):
+                    continue
+                fp = pathlib.Path(root) / f
+                h.update(fp.as_posix().encode())
+                h.update(fp.read_bytes())
 print(h.hexdigest()[:16])
 PYHASH
 )"
@@ -878,9 +886,10 @@ from bot.core.config_manager import Config
 print("[VERIFY] BotCommands.all_names:", hasattr(BotCommands, "all_names"), "| CMD_SUFFIX:", repr(Config.CMD_SUFFIX))
 PYEOF
     "${COMPOSE[@]}" ps
-    # Keep VPS disk lean automatically after successful deploy (remove untagged old images & trim >2GB build cache)
+    # Keep VPS disk lean automatically after successful deploy (remove untagged old images & trim >1GB build cache)
     "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
-    "${DOCKER[@]}" builder prune --keep-storage=2GB -f >/dev/null 2>&1 || true
+    "${DOCKER[@]}" builder prune --keep-storage=1GB -f >/dev/null 2>&1 || true
+    "${DOCKER[@]}" network prune -f >/dev/null 2>&1 || true
     info "Recent bot logs:"
     "${COMPOSE[@]}" logs --tail=20 lmb || true
     info "Manage this bot: ${MANAGE_HINT} --logs | --restart | --stop | --remove  (or ./deploy.vps --list)"
@@ -891,6 +900,8 @@ done
 
 if "${DOCKER[@]}" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --filter "label=com.docker.compose.service=lmb" --filter "status=running" --format "{{.ID}}" 2>/dev/null | grep -q . && \
    "${COMPOSE[@]}" exec -T lmb pgrep -f 'python.*-m bot' >/dev/null 2>&1; then
+  "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
+  "${DOCKER[@]}" builder prune --keep-storage=1GB -f >/dev/null 2>&1 || true
   warn "LMB container is running, but startup banner not seen yet. Recent logs:"
   "${COMPOSE[@]}" logs --tail=40 lmb || true
   info "Manage this bot: ${MANAGE_HINT} --logs | --restart | --stop | --remove  (or ./deploy.vps --list)"

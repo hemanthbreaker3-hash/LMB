@@ -7,8 +7,8 @@ fail(){ echo "ERROR: $*" >&2; exit 1; }
 info(){ echo "[LMB-nonroot] $*"; }
 warn(){ echo "[WARN] $*" >&2; }
 
-sed -i 's/\r$//' start.sh deploy.vps deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
-chmod +x start.sh deploy.vps deploy-user.vps one-click-deploy.sh setpkgs.sh 2>/dev/null || true
+sed -i 's/\r$//' start.sh deploy.vps deploy-user.vps deploy-docker.sh deploy-heroku.sh one-click-deploy.sh setpkgs.sh tunnel.sh 2>/dev/null || true
+chmod +x start.sh deploy.vps deploy-user.vps deploy-docker.sh deploy-heroku.sh one-click-deploy.sh setpkgs.sh tunnel.sh 2>/dev/null || true
 
 export PATH="$HOME/.local/bin:$PATH"
 mkdir -p "$HOME/.local/bin"
@@ -186,7 +186,7 @@ print("Core + IMDb/MediaInfo Python dependency preflight: OK")
 PY_DEPENDENCY_PREFLIGHT
 venv/bin/python -m py_compile config.py
 
-mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/sabnzbd configs/nzbhydra2 logs
+mkdir -p .sessions downloads thumbnails tokens rclone cookies Images configs/qbittorrent/qBittorrent/config configs/sabnzbd configs/nzbhydra2 logs
 chmod 700 .sessions 2>/dev/null || true
 
 # Install missing user-local static tools into ~/.local/bin (no sudo required).
@@ -346,8 +346,7 @@ for k in sorted(keys):
 
 merged.setdefault('CBGRAM_RUST_CORE', '1')
 merged.setdefault('CBGRAM_UVLOOP', '1')
-merged.setdefault('CBGRAM_MAX_CONCURRENT', '1024')
-merged.setdefault('CBGRAM_WORKERS', '256')
+# Leave CBGRAM_MAX_CONCURRENT / CBGRAM_WORKERS unset unless explicitly configured so start.sh auto-tunes to VPS CPU/RAM
 
 explicit_port = os.environ.get('EXPLICIT_PORT_SET', '0') == '1'
 try:
@@ -379,12 +378,31 @@ env_path.write_text('\n'.join(dot_lines) + '\n', encoding='utf-8')
 env_path.chmod(0o600)
 PYENV
 
+# Auto-install Varno (aria2 replacement) into ~/.local/bin if missing
+if ! command -v varno >/dev/null 2>&1 || ! varno --version >/dev/null 2>&1; then
+  _varch="$(uname -m)"
+  case "$_varch" in
+    x86_64)  _varch="amd64" ;;
+    aarch64) _varch="arm64" ;;
+    *)       _varch="" ;;
+  esac
+  if [[ -n "$_varch" ]]; then
+    mkdir -p "$HOME/.local/bin"
+    _vtmp="$(mktemp -d)"
+    if curl -fsSL "https://github.com/DownloaderZone/Varno/releases/latest/download/varno-linux-${_varch}.tar.gz" -o "$_vtmp/varno.tar.gz" &&        tar -xzf "$_vtmp/varno.tar.gz" -C "$_vtmp"; then
+      _vsrc="$(find "$_vtmp" -type f -name 'varno' | head -n 1)"
+      [[ -n "$_vsrc" ]] && install -m 0755 "$_vsrc" "$HOME/.local/bin/varno"
+    fi
+    rm -rf "$_vtmp"
+  fi
+fi
+
 # Check core external programs; warn only for tools that cannot be auto-fetched user-locally.
 missing=()
-for cmd in ffmpeg aria2c 7z rclone mediainfo; do command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd"); done
+for cmd in ffmpeg varno 7z rclone mediainfo; do command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd"); done
 if ((${#missing[@]})); then
   warn "Some system tools are not installed: ${missing[*]}"
-  warn "The VPS administrator may need to install these tools (aria2c/mediainfo); non-root mode cannot use apt/sudo."
+  warn "The VPS administrator may need to install these tools (mediainfo/ffmpeg); non-root mode cannot use apt/sudo."
 fi
 
 cat > run-user.sh <<'RUN'
@@ -401,10 +419,18 @@ exec bash "$APP_DIR/start.sh" "$@"
 RUN
 chmod 700 run-user.sh
 
-# Restart any previous user-mode instance owned by this account, then start one.
-if [[ -f .cdmlx-user.pid ]] && kill -0 "$(cat .cdmlx-user.pid)" 2>/dev/null; then
-  kill "$(cat .cdmlx-user.pid)" || true
-  sleep 2
+# Restart any previous user-mode instance owned by this account (and its child daemons), then start one.
+if [[ -f .cdmlx-user.pid ]]; then
+  _OLD_PID="$(cat .cdmlx-user.pid 2>/dev/null || true)"
+  if [[ -n "$_OLD_PID" ]] && kill -0 "$_OLD_PID" 2>/dev/null; then
+    pkill -P "$_OLD_PID" 2>/dev/null || true
+    kill "$_OLD_PID" 2>/dev/null || true
+    sleep 2
+  fi
+fi
+# Cap user-bot.log at 10MB so non-root deployments never fill VPS disk
+if [[ -f logs/user-bot.log ]] && (( $(wc -c < logs/user-bot.log 2>/dev/null || echo 0) > 10485760 )); then
+  tail -c 2097152 logs/user-bot.log > logs/user-bot.log.tmp && mv -f logs/user-bot.log.tmp logs/user-bot.log || : > logs/user-bot.log
 fi
 nohup ./run-user.sh >> logs/user-bot.log 2>&1 </dev/null &
 echo $! > .cdmlx-user.pid

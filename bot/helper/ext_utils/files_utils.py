@@ -703,7 +703,7 @@ async def sweep_orphan_storage(min_age_seconds=120, thumb_max_age=1800, tmp_max_
     # 3. Sweep stale bot temp dirs in /tmp
     try:
         if await aiopath.isdir("/tmp"):
-            tmp_prefixes = ("lmb_mi_", "lmb_hash_", "tmv_torrents_", ".mega_account_")
+            tmp_prefixes = ("lmb_mi_", "lmb_hash_", "lmb_cloudflared_", "tmp_lmb_", "varno-install", "tmv_torrents_", ".mega_account_")
             for entry in await listdir("/tmp"):
                 if not entry.startswith(tmp_prefixes):
                     continue
@@ -731,8 +731,37 @@ async def sweep_orphan_storage(min_age_seconds=120, thumb_max_age=1800, tmp_max_
             removed_dl, removed_thumbs, removed_tmp,
         )
 
-    # 4. When idle, release freed Python/glibc heap pages back to the OS
+    # 3b. Cap auxiliary service logs (>10 MB -> keep last 256 KB) so logs never bloat VPS disk
+    try:
+        aux_logs = (
+            "configs/sabnzbd/sabnzbd.log",
+            "configs/sabnzbd/sabnzbd.log.1",
+            "configs/qbittorrent/qBittorrent/data/logs/qbittorrent.log",
+            "logs/user-bot.log",
+        )
+        max_log_bytes = 10 * 1024 * 1024
+        keep_tail_bytes = 256 * 1024
+        for lpath in aux_logs:
+            try:
+                if ospath.isfile(lpath) and ospath.getsize(lpath) > max_log_bytes:
+                    with open(lpath, "rb") as rf:
+                        rf.seek(-keep_tail_bytes, 2)
+                        tail = rf.read()
+                    with open(lpath, "wb") as wf:
+                        wf.write(tail)
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+    # 4. When idle, purge Varno stopped history from RAM and return freed heap pages to Linux
     if not active_ids:
+        try:
+            from ...core.torrent_manager import TorrentManager
+            if TorrentManager.aria2 is not None:
+                await TorrentManager.aria2.purgeDownloadResult()
+        except Exception:
+            pass
         try:
             from .mem_guard import release_os_memory
             release_os_memory()
@@ -757,7 +786,7 @@ def _is_safe_cleanup_path(target_path):
         return True
     if abs_p.startswith("/tmp/"):
         base = ospath.basename(abs_p)
-        if base.startswith(("lmb_mi_", "lmb_hash_", "tmv_torrents_", ".mega_account_")):
+        if base.startswith(("lmb_mi_", "lmb_hash_", "lmb_cloudflared_", "tmp_lmb_", "varno-install", "tmv_torrents_", ".mega_account_")):
             return True
     return False
 

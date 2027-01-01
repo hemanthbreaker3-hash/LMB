@@ -15,7 +15,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     <<'APT_EOF'
 set -e
-NEEDED="build-essential gcc libc6-dev pkg-config libmagic1 libmagic-dev libffi-dev libssl-dev aria2 ffmpeg p7zip-full par2 rclone qbittorrent-nox sabnzbdplus cpulimit mediainfo curl procps lsof iproute2 git wget"
+NEEDED="build-essential gcc libc6-dev pkg-config libmagic1 libmagic-dev libffi-dev libssl-dev ffmpeg p7zip-full par2 rclone qbittorrent-nox sabnzbdplus cpulimit mediainfo curl procps lsof iproute2 git wget"
 MISSING=""
 for pkg in $NEEDED; do
   if ! dpkg -s "$pkg" >/dev/null 2>&1; then
@@ -31,10 +31,8 @@ if [ -n "$MISSING" ]; then
 else
   echo "All required apt packages are already installed — skipping bulk apt install."
 fi
-# Base image sometimes has dpkg metadata for aria2/ffmpeg/7z/rclone/qbittorrent-nox without working /usr/bin binaries.
 # Repair ONLY the specific missing/broken binary (never reinstall all packages).
 REPAIR=""
-if [ ! -x /usr/bin/aria2c ] || ! /usr/bin/aria2c --version >/dev/null 2>&1; then REPAIR="$REPAIR aria2"; fi
 if [ ! -x /usr/bin/ffmpeg ] && ! command -v ffmpeg >/dev/null 2>&1; then REPAIR="$REPAIR ffmpeg"; fi
 if [ ! -x /usr/bin/7z ] && ! command -v 7z >/dev/null 2>&1; then REPAIR="$REPAIR p7zip-full"; fi
 if [ ! -x /usr/bin/rclone ] && ! command -v rclone >/dev/null 2>&1; then REPAIR="$REPAIR rclone"; fi
@@ -48,13 +46,33 @@ fi
 if ! dpkg -s p7zip-rar >/dev/null 2>&1; then
   (apt-cache show p7zip-rar >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends p7zip-rar || true)
 fi
-rm -f /usr/local/bin/aria2c
+# Completely remove legacy aria2 binaries (replaced by Varno)
+rm -f /usr/bin/aria2c /usr/local/bin/aria2c /usr/local/bin/xaria2c
 for bin in ffmpeg 7z rclone qbittorrent-nox; do
   if [ -e "/usr/local/bin/$bin" ] && ! "/usr/local/bin/$bin" --version >/dev/null 2>&1 && [ -x "/usr/bin/$bin" ]; then
     rm -f "/usr/local/bin/$bin"
   fi
 done
-/usr/bin/aria2c --version >/dev/null
+# Install Varno (Rust replacement for aria2) from latest GitHub release if missing
+if [ ! -x /usr/local/bin/varno ] || ! /usr/local/bin/varno --version >/dev/null 2>&1; then
+  ARCH="$(uname -m)"
+  case "$ARCH" in
+    x86_64)  VARNO_ARCH="amd64" ;;
+    aarch64) VARNO_ARCH="arm64" ;;
+    *) echo "ERROR: unsupported arch for Varno: $ARCH" >&2; exit 1 ;;
+  esac
+  echo "Installing Varno (${VARNO_ARCH}) from DownloaderZone/Varno releases/latest..."
+  mkdir -p /tmp/varno-install
+  curl -fsSL "https://github.com/DownloaderZone/Varno/releases/latest/download/varno-linux-${VARNO_ARCH}.tar.gz" -o /tmp/varno-install/varno.tar.gz
+  tar -xzf /tmp/varno-install/varno.tar.gz -C /tmp/varno-install
+  VARNO_SRC="$(find /tmp/varno-install -type f -name 'varno' | head -n 1)"
+  test -n "$VARNO_SRC"
+  install -m 0755 "$VARNO_SRC" /usr/local/bin/varno
+  rm -rf /tmp/varno-install
+else
+  echo "Varno is already installed — skipping download."
+fi
+/usr/local/bin/varno --version
 ffmpeg -version >/dev/null
 7z --help >/dev/null
 rclone --version >/dev/null

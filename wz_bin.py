@@ -3,9 +3,8 @@
 Works across:
 1. Docker images (`mysterysd/wzmlx:wzadv` + `mysterysd/wzmlx:m-tools`) where a
    compiled `wz_bin*.so` extension or custom binary names may exist.
-2. Direct VPS / systemd / virtualenv deployments where standard Debian/Ubuntu
-   binaries (`aria2c`, `qbittorrent-nox`, `ffmpeg`, `rclone`, `sabnzbdplus`)
-   are installed.
+2. Direct VPS / systemd / virtualenv deployments where standard binaries
+   (`varno`, `qbittorrent-nox`, `ffmpeg`, `rclone`, `sabnzbdplus`) are installed.
 """
 
 from importlib.machinery import ExtensionFileLoader
@@ -15,7 +14,7 @@ import site
 import sys
 
 _DEFAULT_BINS = (
-    ("aria2c", "xaria2c"),
+    ("varno",),
     ("qbittorrent-nox", "xqbittorrent-nox", "qbit"),
     ("ffmpeg", "xffmpeg"),
     ("rclone", "xrclone"),
@@ -58,6 +57,9 @@ def _load_native_wz_bin():
 
 
 def bin_name(idx: int) -> str:
+    # Index 0 is strictly Varno (aria2 completely replaced).
+    if idx == 0:
+        return "varno"
     native_fn = _load_native_wz_bin()
     if callable(native_fn):
         try:

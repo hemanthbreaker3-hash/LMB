@@ -80,6 +80,7 @@ CF_WATCH_PID=""
 cleanup_tunnel() {
   [[ -n "$CF_WATCH_PID" ]] && kill "$CF_WATCH_PID" 2>/dev/null || true
   [[ -n "$CF_PID" ]] && kill "$CF_PID" 2>/dev/null || true
+  [[ -n "${CF_LOG:-}" ]] && rm -f "$CF_LOG" 2>/dev/null || true
 }
 trap cleanup_tunnel EXIT INT TERM
 

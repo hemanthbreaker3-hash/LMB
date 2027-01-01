@@ -199,9 +199,10 @@ http_session = None
 async def lifespan(app: FastAPI):
     global aria2, qbittorrent, http_session
     try:
-        aria2 = Aria2HttpClient("http://localhost:6800/jsonrpc")
+        _varno_secret = (environ.get("VARNO_RPC_SECRET") or "").strip() or _service_pwd("varno")
+        aria2 = Aria2HttpClient("http://127.0.0.1:6800/jsonrpc", token=_varno_secret)
     except Exception as e:
-        LOGGER.warning(f"Aria2 connection failed in lifespan: {e}")
+        LOGGER.warning(f"Varno connection failed in lifespan: {e}")
     try:
         qbittorrent = await create_client("http://localhost:8090/api/v2/")
     except Exception as e:
@@ -1062,7 +1063,7 @@ async def handle_torrent(request: Request):
                     "files": [],
                     "engine": "",
                     "error": "Rename failed.",
-                    "message": "Cannot rename aria2c torrent file",
+                    "message": "Cannot rename Varno download file",
                 }
         else:
             selected_files, unselected_files = extract_file_ids(data)
